@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PTunnel icon for Android 7 (Android 8+ uses the adaptive icon in mipmap-anydpi-v26) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#0F3D5E" android:pathData="M54,6a48,48 0,1 1,0 96a48,48 0,1 1,0 -96z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M30,78v-22a24,24 0,0 1,48 0v22h-10v-22a14,14 0,0 0,-28 0v22z" />
+    <path android:fillColor="#6FD3A6" android:pathData="M48,78l3,-22h6l3,22z" />
+</vector>

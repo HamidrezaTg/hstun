@@ -1,0 +1,12 @@
+PTunnel connects your phone to an hstun exit server that you or someone you trust runs. Traffic travels inside ordinary-looking HTTPS (WebSocket or HTTP requests, a browser-like TLS handshake), sealed with AES-256-GCM after a mutual handshake.
+
+* VPN mode for all apps, only chosen apps, or all apps except chosen ones
+* Proxy mode: a local SOCKS5 port for apps that support a proxy, no VPN permission needed
+* Add a server by scanning the QR code from hstun-ctl user add, pasting the code, or tapping a link
+* Codes are encrypted with a key kept in the Android Keystore; backups are off
+* Path test, live counters, log, quick settings tile, always-on VPN
+* English and Persian
+
+PTunnel has no servers of its own and collects nothing. It carries TCP only: voice and video calls and games do not pass through the tunnel. IPv6 is blocked while connected so it cannot leak around the tunnel.
+
+Source code and the server: https://github.com/HamidrezaTg/hstun (AGPL-3.0-or-later).

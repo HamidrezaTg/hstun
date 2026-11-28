@@ -24,3 +24,23 @@ gradle -p android assembleDebug
 ```
 
 Release signing is not set up yet (the key belongs to the maintainer; see phase 4 of the plan).
+
+## Releases and signing
+
+Tag `ptunnel-X.Y.Z` (or `ptunnel-X.Y.Z-test1` for a pre-release) to publish APKs: `.github/workflows/android-release.yml` builds the
+Go library and the app and attaches `PTunnel-X.Y.Z-arm64.apk`, `-armv7`, `-x86_64`, `-universal` and `SHA256SUMS`, with build
+provenance. `X.Y.Z` must equal `versionName` in `app/build.gradle.kts`; bump `versionCode` there with every release.
+
+The release key is yours and never leaves the repository secrets. Create it once, keep a backup offline (without it no update can be
+installed over an existing PTunnel; a lost key means every user reinstalls), then store it as four secrets:
+
+```bash
+keytool -genkeypair -v -keystore ptunnel-release.jks -alias ptunnel -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 ptunnel-release.jks | gh secret set PTUNNEL_KEYSTORE_BASE64 -R HamidrezaTg/hstun
+gh secret set PTUNNEL_KEY_ALIAS -R HamidrezaTg/hstun --body ptunnel
+gh secret set PTUNNEL_KEYSTORE_PASSWORD -R HamidrezaTg/hstun      # asks for the value
+gh secret set PTUNNEL_KEY_PASSWORD -R HamidrezaTg/hstun           # asks for the value
+```
+
+Without these secrets the workflow still publishes, but with debug-signed APKs (fine for testing; a signed release later will not install
+over them). Store listings (F-Droid reads them) are in `fastlane/metadata/android/` (English and Persian); `FDROID.md` has the draft recipe.

@@ -6,7 +6,9 @@ in-memory secret, with tests on Linux; the Android library is built by the CI jo
 with QR, `--socks-exit`. The "derived keys" step went in at once instead of one key file per user. **Phase 3, first build**
 (2026-11-28, branch `android-app`): the app is called **PTunnel** (package `org.ptunnel.android`), its code lives in `android/` of this
 repository (not a separate repo), and CI builds debug and unsigned release APKs (arm64 release 14 MB). Not run on a phone or an
-emulator yet. Phases 4-5 not started.
+emulator yet. **Since then:** it ran on the maintainer's phone against a test exit on Helsinki (2026-11-28); hstun 0.6.0 released
+with all of the above; phase 4 started: release workflow for `ptunnel-*` tags with optional release signing from repository secrets
+(the key is the maintainer's), adaptive icon, fastlane/F-Droid metadata and a draft F-Droid recipe (`android/FDROID.md`). Phase 5 not started.
 ## Context
 Today hstun is used host-to-host: an entry on a server inside Iran forwards to a VLESS inbound behind the exit, and phones use ordinary v2ray apps
 against that entry. The user wants GUI clients so a device can run hstun itself. Decisions (asked 2026-11-28): **Android first**

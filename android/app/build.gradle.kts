@@ -4,6 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Release signing comes from the environment (CI secrets); without it the release APK stays unsigned.
+val keystorePath: String? = System.getenv("PTUNNEL_KEYSTORE")
+
 android {
     namespace = "org.ptunnel.android"
     compileSdk = 35
@@ -12,14 +15,28 @@ android {
         applicationId = "org.ptunnel.android"
         minSdk = 24
         targetSdk = 35
+        // bump both for every release; the tag ptunnel-X.Y.Z must match versionName (checked by the release
+        // workflow). A pre-release tag (ptunnel-X.Y.Z-test2) only changes the displayed name.
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = System.getenv("PTUNNEL_VERSION_NAME") ?: "0.1.0"
+    }
+
+    signingConfigs {
+        if (keystorePath != null && file(keystorePath).exists()) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("PTUNNEL_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("PTUNNEL_KEY_ALIAS")
+                keyPassword = System.getenv("PTUNNEL_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
     compileOptions {
