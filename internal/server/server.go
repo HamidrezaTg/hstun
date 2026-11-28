@@ -63,7 +63,7 @@ type Server struct {
 	draining atomic.Bool
 
 	limitMu sync.Mutex
-	limits  map[byte]*keyLimit // per secret key; nil entries mean "no limit configured"
+	limits  map[string]*keyLimit // per secret key or user (LimitKey); nil entries mean "no limit configured"
 
 	// counters for /stats
 	hsOK, hsFail atomic.Int64
@@ -90,11 +90,24 @@ func New(cfg *config.ServerFile, logger *slog.Logger) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(cfg.Server.UserMasterFiles) > 0 {
+		var masters [][]byte
+		for _, p := range cfg.Server.UserMasterFiles {
+			k, err := auth.LoadKeyFile(p)
+			if err != nil {
+				return nil, err
+			}
+			masters = append(masters, k)
+		}
+		if kr.Users, err = auth.NewUsers(masters, cfg.Server.UsersRevokedFile); err != nil {
+			return nil, err
+		}
+	}
 	idle, _ := time.ParseDuration(cfg.Server.IdleTimeout)
 	drain, _ := time.ParseDuration(cfg.Server.DrainTimeout)
 	s := &Server{
 		drain:   drain,
-		limits:  map[byte]*keyLimit{},
+		limits:  map[string]*keyLimit{},
 		cfg:     cfg,
 		log:     logger,
 		started: time.Now(),
@@ -193,6 +206,9 @@ func (s *Server) SocksAddr() net.Addr { return s.entry.SocksAddr() }
 // Serve runs until ctx is cancelled.
 func (s *Server) Serve(ctx context.Context) error {
 	s.ctx = ctx
+	if s.kr.Users != nil {
+		go s.sweepUsers(ctx, 5*time.Second)
+	}
 	mux := http.NewServeMux()
 	if s.hasCarrier("ws") {
 		mux.Handle(s.cfg.Server.WSPath, ws.Handler(s.onWS))
@@ -269,6 +285,24 @@ func (s *Server) shutdown(srv *http.Server) {
 	s.hub.CloseAll()
 }
 
+// sweepUsers closes the sessions of users that were revoked or whose key
+// expired since they connected; a new handshake is refused for them anyway.
+func (s *Server) sweepUsers(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		n := s.hub.CloseWhere(func(se *entry.Session) bool { return se.User != nil && s.kr.Users.Allowed(*se.User) != nil })
+		if n > 0 {
+			s.log.Info("closed sessions of revoked or expired users", "sessions", n)
+		}
+	}
+}
+
 // active is the number of streams in flight: open on a session, or being served by the exit.
 func (s *Server) active() int {
 	n := s.hub.ActiveStreams()
@@ -278,20 +312,26 @@ func (s *Server) active() int {
 	return n
 }
 
-// limitsFor returns the shared budget of a key, or nil when no per-key limit is configured.
-func (s *Server) limitsFor(id byte) *keyLimit {
+// limitsFor returns the shared budget of a key or user, or nil when no limit
+// applies. A user's own speed limit (in its token) replaces max_mbit_per_key.
+func (s *Server) limitsFor(res *proto.ServerResult) *keyLimit {
 	sec := &s.cfg.Server
-	if sec.MaxMbitPerKey <= 0 && sec.MaxNewStreamsPerSecPerKey <= 0 {
+	mbit := sec.MaxMbitPerKey
+	if res.User != nil && res.User.Mbit > 0 {
+		mbit = float64(res.User.Mbit)
+	}
+	if mbit <= 0 && sec.MaxNewStreamsPerSecPerKey <= 0 {
 		return nil
 	}
+	id := res.LimitKey()
 	s.limitMu.Lock()
 	defer s.limitMu.Unlock()
 	if kl, ok := s.limits[id]; ok {
 		return kl
 	}
 	kl := &keyLimit{}
-	if sec.MaxMbitPerKey > 0 {
-		bps := sec.MaxMbitPerKey * 1e6 / 8
+	if mbit > 0 {
+		bps := mbit * 1e6 / 8
 		burst := max(bps/4, 64<<10) // a quarter second, at least one big write
 		kl.rx, kl.tx = netx.NewBucket(bps, burst), netx.NewBucket(bps, burst)
 	}
@@ -388,7 +428,7 @@ func (s *Server) onHTTPSession(c net.Conn, res *proto.ServerResult, ip string) {
 // runSession owns an authenticated carrier conn until the mux session ends.
 func (s *Server) runSession(c net.Conn, res *proto.ServerResult, ip string) {
 	defer c.Close()
-	kl := s.limitsFor(res.KeyID)
+	kl := s.limitsFor(res)
 	if kl != nil {
 		c = netx.Throttle(c, kl.rx, kl.tx)
 	}
@@ -409,7 +449,7 @@ func (s *Server) runSession(c net.Conn, res *proto.ServerResult, ip string) {
 		s.log.Error("mux setup failed", "err", err)
 		return
 	}
-	sess := &entry.Session{Name: res.Name, KeyID: res.KeyID, Carrier: res.Carrier, IP: ip, Since: time.Now(), Mux: ms, Padding: padSeen.Load}
+	sess := &entry.Session{Name: res.Name, KeyID: res.KeyID, LimitKey: res.LimitKey(), User: res.User, Carrier: res.Carrier, IP: ip, Since: time.Now(), Mux: ms, Padding: padSeen.Load}
 	if err := s.hub.Add(sess); err != nil {
 		s.log.Warn("session refused", "ip", ip, "name", res.Name, "err", err)
 		_ = ms.Close()
@@ -440,6 +480,9 @@ func (s *Server) Throttled() int64 { return s.throttled.Load() }
 
 // Sessions returns the number of live tunnel sessions.
 func (s *Server) Sessions() int { return s.hub.Count() }
+
+// HandshakeFailures counts refused handshakes (tests, stats).
+func (s *Server) HandshakeFailures() int64 { return s.hsFail.Load() }
 
 // SessionList describes the live sessions (for tests and tools).
 func (s *Server) SessionList() []entry.SessionInfo { return s.hub.Snapshot() }

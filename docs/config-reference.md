@@ -53,14 +53,16 @@ Traffic shaping (see [security](security.md) and [stealth plan](stealth-plan.md)
 
 The mux keepalive interval is varied by +-40 % (never above 55 s), and the http carrier sends its session id and sequence numbers in cookies named from the secret `http_path`, not in `X-Hs-*` headers (a client or server that predates this still works with a new one).
 
-These are per *key*, so with several entries that each have their own secret (several `secret_files`), one noisy entry cannot starve the others.
+These are per *key*, so with several entries that each have their own secret (several `secret_files`), one noisy entry cannot starve the others. With per-user keys they are per *user*, and a user's own speed limit (from `hstun-ctl user add --mbit`) replaces `max_mbit_per_key` for that user.
+
+Per-user keys (exit): `user_master_files` (one key file, two while you change the master) switches them on; every user's key is derived from it and a 16-byte token the user sends in place of its name (id, expiry, speed limit; the handshake authenticates it, so a user cannot extend its own key). `users_revoked_file` lists revoked user ids, one per line, `#` comments allowed; the exit re-reads it when it changes and closes the sessions of revoked or expired users within about five seconds. `hstun-ctl user add|list|revoke` manages both. A client using a user key sets `user_token` (32 hex characters, from the pair code's `user=` line) next to its `secret_file`.
 
 Client (`deploy/client.example.toml`): `role`, `server`, optional `connect` (dial an IP
 while keeping the hostname for SNI/Host), `carrier` (`ws`, `http`, `chunk` or `auto`, which fails over ws → http → chunk; `auto_order` sets the list), `conns` (2 is enough; more connections did not measure faster), `dial_stagger`
 (spreads the first dials, default `2s`), `user_agent`, `tls_verify`
 (`system`, `ca_file` or `spki`; never off), `tls_fingerprint` (the ClientHello: `chrome` by default, `chrome_nopq`, `firefox`, `safari`, `ios`, `android` or `go`; see [security](security.md)), `tls_mlkem` (only for `tls_fingerprint = "go"`; default false; it worked to one host and broke the upgrade to another, so test each path before enabling; the `chrome` profile carries the post-quantum share like real Chrome, use `chrome_nopq` if a path cuts the large hello), `drain_timeout`, `[[forward]]`
 (`name` -> local `target`), `[socks_exit]` (`deny_private` refuses loopback,
-private, CGNAT, link-local and the host's own addresses).
+private, CGNAT, link-local and the host's own addresses; port 25 is refused unless it is listed in `allow_ports`).
 
 Forwards are matched by **name**: the server only names a forward, the client maps
 it to a fixed local target from its own config. A compromised server cannot make

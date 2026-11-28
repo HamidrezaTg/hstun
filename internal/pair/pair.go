@@ -30,6 +30,7 @@ type Code struct {
 	TLS      string // system (CA certificate) or spki (pinned key)
 	SPKI     string // hex sha256 of the exit's public key, with TLS = spki
 	Secret   string // hex key; empty in a join code
+	User     string // hex user token (hstun-ctl user add); the secret is then that user's key
 }
 
 // HasSecret reports whether the code carries the secret (a pair code).
@@ -82,6 +83,8 @@ func Parse(s string) (*Code, error) {
 			c.SPKI = v
 		case "secret":
 			c.Secret = v
+		case "user":
+			c.User = v
 		}
 	}
 	if strings.HasPrefix(s, PrefixPair) && c.Secret == "" {
@@ -119,6 +122,11 @@ func (c *Code) Validate() error {
 			return err
 		}
 	}
+	if c.User != "" {
+		if _, err := auth.ParseUserTokenHex(c.User); err != nil {
+			return fmt.Errorf("pair: user: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -130,6 +138,9 @@ func (c *Code) String() string {
 	if c.Secret != "" {
 		fmt.Fprintf(&b, "secret=%s\n", c.Secret)
 		prefix = PrefixPair
+	}
+	if c.User != "" {
+		fmt.Fprintf(&b, "user=%s\n", c.User)
 	}
 	return prefix + base64.StdEncoding.EncodeToString([]byte(b.String()))
 }

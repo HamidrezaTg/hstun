@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -32,6 +34,7 @@ func usage() {
   hstun server -config FILE     run the tunnel server (listening side)
   hstun client -config FILE     run the tunnel client (dialing side)
   hstun probe  -config FILE     measure the path to the exit (carrier, fingerprint, sizes, soak, speed)
+  hstun userkey -master FILE    make one per-user key (-expires 30d|2027-01-31, -mbit N); prints it: keep the output private
   hstun version
 `)
 	os.Exit(2)
@@ -52,6 +55,8 @@ func main() {
 		runClient(os.Args[2:])
 	case "probe":
 		runProbe(os.Args[2:])
+	case "userkey":
+		userkey(os.Args[2:])
 	case "version":
 		fmt.Println("hstun", version)
 	default:
@@ -84,6 +89,57 @@ func keygen(args []string) {
 	}
 	// The key is never printed; the id only helps to tell keys apart.
 	fmt.Printf("wrote %s (key id %02x)\n", *out, auth.KeyID(k))
+}
+
+// userkey derives one user's key from the exit's user master (hstun-ctl user add calls it).
+func userkey(args []string) {
+	fs := flag.NewFlagSet("userkey", flag.ExitOnError)
+	master := fs.String("master", "", "the exit's user master key file")
+	expires := fs.String("expires", "", "how long the key works: a duration such as 30d or 720h, or a date YYYY-MM-DD (UTC); empty = no expiry")
+	mbit := fs.Uint("mbit", 0, "speed limit for this user in Mbit/s each way (0 = the exit's max_mbit_per_key)")
+	_ = fs.Parse(args)
+	if *master == "" {
+		fatal(fmt.Errorf("userkey needs -master"))
+	}
+	m, err := auth.LoadKeyFile(*master)
+	if err != nil {
+		fatal(err)
+	}
+	if *mbit > 65535 {
+		fatal(fmt.Errorf("-mbit must be 0..65535"))
+	}
+	var until time.Time
+	if *expires != "" {
+		if until, err = parseExpiry(*expires, time.Now()); err != nil {
+			fatal(err)
+		}
+	}
+	t, err := auth.NewUserToken(until, uint16(*mbit))
+	if err != nil {
+		fatal(err)
+	}
+	exp := "never"
+	if !until.IsZero() {
+		exp = until.UTC().Format(time.RFC3339)
+	}
+	fmt.Printf("id=%s\ntoken=%s\nsecret=%s\nexpires=%s\nmbit=%d\n", t.IDHex(), t.Hex(), hex.EncodeToString(auth.UserKey(m, t)), exp, *mbit)
+}
+
+// parseExpiry reads "30d", any Go duration ("720h") or a UTC date (the key ends at the start of that day).
+func parseExpiry(s string, now time.Time) (time.Time, error) {
+	if d, ok := strings.CutSuffix(s, "d"); ok {
+		var n int
+		if _, err := fmt.Sscanf(d, "%d", &n); err == nil && n > 0 && fmt.Sprint(n) == d {
+			return now.Add(time.Duration(n) * 24 * time.Hour), nil
+		}
+	}
+	if dur, err := time.ParseDuration(s); err == nil && dur > 0 {
+		return now.Add(dur), nil
+	}
+	if t, err := time.Parse("2006-01-02", s); err == nil && t.After(now) {
+		return t, nil
+	}
+	return time.Time{}, fmt.Errorf("-expires %q: use 30d, 720h or a future date YYYY-MM-DD", s)
 }
 
 func check(args []string) {

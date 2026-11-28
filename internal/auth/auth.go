@@ -75,6 +75,8 @@ func LoadKeyFile(path string) ([]byte, error) {
 // Keyring maps key ids to keys so keys can be rotated without downtime.
 type Keyring struct {
 	keys map[byte][]byte
+	// Users, when set, also accepts per-user keys derived from a master key.
+	Users *Users
 }
 
 func NewKeyring(keys ...[]byte) (*Keyring, error) {
@@ -95,6 +97,27 @@ func NewKeyring(keys ...[]byte) (*Keyring, error) {
 func (kr *Keyring) Get(id byte) ([]byte, bool) {
 	k, ok := kr.keys[id]
 	return k, ok
+}
+
+// Lookup finds the key for a hello: a per-user key when the name field is a
+// user token (and users are enabled), else the static key with that id. The
+// returned token is nil for static keys.
+func (kr *Keyring) Lookup(id byte, name []byte) ([]byte, *UserToken, error) {
+	if IsUserToken(name) {
+		if kr.Users == nil {
+			return nil, nil, errors.New("user keys are not enabled on this exit")
+		}
+		k, t, err := kr.Users.Key(id, name)
+		if err != nil {
+			return nil, nil, err
+		}
+		return k, &t, nil
+	}
+	k, ok := kr.keys[id]
+	if !ok {
+		return nil, nil, errors.New("unknown key id")
+	}
+	return k, nil, nil
 }
 
 // Mac is HMAC-SHA256(key, label || parts...). Labels give domain separation

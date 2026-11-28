@@ -11,6 +11,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"hstun/internal/auth"
 	"hstun/internal/carrier"
 	"hstun/internal/decoy"
 )
@@ -49,6 +50,11 @@ type ServerSection struct {
 	HTTPPath    string   `toml:"http_path"`
 	DecoyDir    string   `toml:"decoy_dir"` // static site shown to everyone who is not the tunnel; empty = built-in page
 	SecretFiles []string `toml:"secret_files"`
+	// UserMasterFiles turns on per-user keys (hstun-ctl user add): each user's key is
+	// derived from one of these masters; two during a master rotation.
+	UserMasterFiles []string `toml:"user_master_files"`
+	// UsersRevokedFile lists revoked user ids, one per line; the exit re-reads it when it changes.
+	UsersRevokedFile string `toml:"users_revoked_file"`
 
 	TrustProxy   string `toml:"trust_proxy"`
 	CFRangesFile string `toml:"cf_ranges_file"`
@@ -123,7 +129,10 @@ type ClientSection struct {
 	SecretFile  string `toml:"secret_file"`
 	// Secret is the key itself, for clients that keep it in memory (the device
 	// app); it is never read from or written to a config file.
-	Secret    []byte `toml:"-"`
+	Secret []byte `toml:"-"`
+	// UserToken (32 hex characters) is set for a per-user key from hstun-ctl user add;
+	// it is sent in place of the name, and the secret is that user's derived key.
+	UserToken string `toml:"user_token"`
 	Name      string `toml:"name"`
 	WSPath    string `toml:"ws_path"`
 	HTTPPath  string `toml:"http_path"`
@@ -386,6 +395,11 @@ func (f *ClientFile) validate() error {
 	}
 	if _, _, err := net.SplitHostPort(c.Server); err != nil {
 		return fmt.Errorf("client: server: %w", err)
+	}
+	if c.UserToken != "" {
+		if _, err := auth.ParseUserTokenHex(c.UserToken); err != nil {
+			return fmt.Errorf("client: user_token: %w", err)
+		}
 	}
 	if c.Connect != "" {
 		if _, _, err := net.SplitHostPort(c.Connect); err != nil {

@@ -72,6 +72,10 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
 - **Handshake:** the secret never crosses the wire. HMAC challenge/response with
   fresh 32-byte nonces from both sides, labelled per direction: mutual, replay-
   proof without clocks, reflection-proof (tests for replay, reflection, bad hello).
+- **Per-user keys:** a user's key is HMAC-SHA256(master, label | token); the 16-byte token (marker, version, random user id, expiry, speed
+  limit) travels in the hello's name field, which the proof covers, so a changed token derives another key and fails. The exit stores no
+  user table; it checks expiry and a revocation list it re-reads on change, and closes sessions of revoked or expired users within about
+  five seconds. The master key never leaves the exit; a leaked user code exposes only that user (revoke it).
 - **Sealed stream (protocol v2):** after the handshake all traffic is wrapped in
   AES-256-GCM frames. Keys are HKDF-derived from the handshake session key, one
   per direction; the nonce is a strict per-direction counter. A middlebox cannot

@@ -156,6 +156,10 @@ func (x *Exit) dialExit(ctx context.Context, hostport string) (net.Conn, byte) {
 	if len(x.allow) > 0 && !x.allow[port] {
 		return nil, proto.ReplyNotAllowed
 	}
+	if len(x.allow) == 0 && port == 25 {
+		// mail relay: the classic abuse of an open exit; list 25 in allow_ports to permit it
+		return nil, proto.ReplyNotAllowed
+	}
 	var ips []net.IP
 	if ip := net.ParseIP(host); ip != nil {
 		ips = []net.IP{ip}

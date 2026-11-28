@@ -140,6 +140,18 @@ func (c *Client) Dial(ctx context.Context, addr string) (net.Conn, error) {
 	return st, nil
 }
 
+// helloName is what goes in the hello's name field: the user token for a
+// per-user key, else the configured name.
+func (c *Client) helloName() string {
+	if c.cfg.Client.UserToken != "" {
+		if t, err := auth.ParseUserTokenHex(c.cfg.Client.UserToken); err == nil {
+			b := t.Bytes()
+			return string(b[:])
+		}
+	}
+	return c.cfg.Client.Name
+}
+
 // Reconnect closes every session so the slots dial again at once, as after a
 // network change (Wi-Fi to mobile data) where old connections are dead but
 // would take a keepalive timeout to notice.
@@ -356,7 +368,7 @@ func (c *Client) dialCarrier(ctx context.Context, name string) (seal.Conn, error
 	opts := c.opts
 	opts.Chunk = name == "chunk"
 	if name == "http" || name == "chunk" {
-		conn, sk, err = httpmode.Dial(dctx, opts, c.key, c.cfg.Client.Name)
+		conn, sk, err = httpmode.Dial(dctx, opts, c.key, c.helloName())
 		if err != nil {
 			return nil, err
 		}
@@ -365,7 +377,7 @@ func (c *Client) dialCarrier(ctx context.Context, name string) (seal.Conn, error
 			return nil, err
 		}
 		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-		res, err := proto.ClientHandshake(conn, c.key, proto.CarrierWS, c.cfg.Client.Name)
+		res, err := proto.ClientHandshake(conn, c.key, proto.CarrierWS, c.helloName())
 		if err != nil {
 			_ = conn.Close()
 			return nil, fmt.Errorf("handshake: %w", err)

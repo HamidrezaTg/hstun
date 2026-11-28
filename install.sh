@@ -223,6 +223,7 @@ ROLE="" MODE="" FORWARD_TARGET="" PORT="" DOMAIN="" CERT="" KEY="" ACME="" EMAIL
 JOIN="" JOIN_SECRET="" NO_SECRET=0 SERVER="" CARRIER="" WS_PATH="" HTTP_PATH="" SECRET_FILE="" SECRET_FROM="" TLS_VERIFY="" SPKI="" CONNECT="" SNI=""
 FORWARD_LISTEN="" FORWARD_NAME="" CONNS="" CHUNK_PARALLEL="" SOCKS_LISTEN="" NO_FW="" ADMIN_PORT="" SELF_SIGNED="" PUBLIC_ADDR=""
 MAX_MBIT="" MAX_NEW_STREAMS="" DRAIN_TIMEOUT="" TLS_FINGERPRINT="" PADDING="" TLS_FRAGMENT="" SESSION_AGE="" MATRIX=0 QUICK=0
+SOCKS_EXIT="" USERS="" USER_TOKEN="" USER_SUB="" USER_LABEL="" EXPIRES="" USER_MBIT=""
 FOLLOW=0 PURGE=0 ALL=0 IPV6="" FINISH=0 SECRET_OVERRIDE="" EDIT_MODE=0 FILE="" FILE_TEST=0 FORCE=0 RECONFIGURE=0 REINSTALL=0 NEW_CERT=0 CUSTOMIZE=0 SKIP_LOAD="" DRY_RUN=0 ADOPT_ONLY=""
 ADOPTED="" ADOPT_UNITS="" ADOPT_BIN=""
 
@@ -233,7 +234,8 @@ set_paths() {
 }
 CONF_KEYS=(ROLE MODE FORWARD_TARGET PORT DOMAIN CERT KEY BACKEND_PORT ADMIN_PORT WS_PATH HTTP_PATH SERVER CARRIER TLS_VERIFY SPKI CONNECT SNI
   FORWARD_LISTEN FORWARD_NAME CONNS CHUNK_PARALLEL SOCKS_LISTEN ALLOW_FROM PUBLIC_ADDR FW_PORTS CONNLIMIT_PORT SELF_SIGNED
-  ADOPTED ADOPT_UNITS ADOPT_BIN IPV6 MAX_MBIT MAX_NEW_STREAMS DRAIN_TIMEOUT TLS_FINGERPRINT PADDING TLS_FRAGMENT SESSION_AGE)
+  ADOPTED ADOPT_UNITS ADOPT_BIN IPV6 MAX_MBIT MAX_NEW_STREAMS DRAIN_TIMEOUT TLS_FINGERPRINT PADDING TLS_FRAGMENT SESSION_AGE
+  SOCKS_EXIT USERS USER_TOKEN)
 FW_PORTS="" CONNLIMIT_PORT=""
 load_conf() { # saved values only fill what is still empty (flags win)
   [ -f "$ETC/install.conf" ] || return 0
@@ -265,6 +267,87 @@ guard_existing() { # ROLE-WANTED
     else die "found an hstun setup in $ETC with a service that was not installed by hstun-ctl. To manage it run: hstun-ctl adopt   (or choose another --name)"; fi
   fi
 }
+# ---------- per-user keys (device apps) ----------
+# Each user gets a key derived from $ETC/user-master plus a token with its id, expiry and speed limit
+# (hstun userkey). The exit needs no table to check them; users.tsv is only for listing, and
+# users-revoked holds the ids the exit refuses (it re-reads the file when it changes).
+users_on() { # switch on per-user keys and the SOCKS exit for this exit; restarts it the first time
+  local changed=0
+  if [ ! -s "$ETC/user-master" ]; then
+    "$BIN_DIR/hstun" keygen -out "$ETC/user-master" >/dev/null
+    own "$SVC_USER:$SVC_USER" "$ETC/user-master"; chmod 0600 "$ETC/user-master"
+  fi
+  if [ ! -e "$ETC/users-revoked" ]; then
+    printf '# revoked user ids (hstun-ctl user revoke); the exit re-reads this file when it changes\n' >"$ETC/users-revoked"
+    own "$SVC_USER:$SVC_USER" "$ETC/users-revoked"; chmod 0600 "$ETC/users-revoked"
+  fi
+  [ "$USERS" = 1 ] || { USERS=1; changed=1; }
+  if [ "$SOCKS_EXIT" != 1 ]; then
+    SOCKS_EXIT=1; changed=1
+    info "turning on the SOCKS exit: a device app sends each connection to its own destination (private addresses and port 25 stay refused)"
+  fi
+  if [ "$changed" = 1 ]; then
+    render_server_toml; own "root:$SVC_USER" "$ETC/server.toml"; chmod 0640 "$ETC/server.toml"
+    check_conf "$ETC/server.toml" server
+    save_conf
+    sysd restart "$UNIT-server.service"
+    info "per-user keys are on (restarted $UNIT-server; entries reconnect by themselves)"
+  fi
+}
+user_state() { # ID EXPIRES: active, expired or revoked
+  if grep -qs "^$1" "$ETC/users-revoked"; then echo revoked; return; fi
+  if [ "$2" != never ] && [ "$(date -u -d "$2" +%s 2>/dev/null || echo 0)" -le "$(date -u +%s)" ]; then echo expired; return; fi
+  echo active
+}
+cmd_user() {
+  need_root; set_paths; need_installed
+  [ "$ROLE" = exit ] || die "users are added on an exit"
+  [ -z "$ADOPTED" ] || die "per-user keys need an exit installed by hstun-ctl (an adopted config is never rewritten). Add user_master_files and users_revoked_file to its server.toml by hand"
+  local db="$ETC/users.tsv" line id label created exp mbit
+  case "$USER_SUB" in
+    add)
+      [ -n "$USER_LABEL" ] || die "usage: hstun-ctl user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N]"
+      [[ "$USER_LABEL" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || die "a user name is 1-32 letters, digits, dot, dash or underscore"
+      if [ -f "$db" ]; then
+        while IFS=$'\t' read -r id label created exp mbit; do
+          [ "$label" = "$USER_LABEL" ] && [ "$(user_state "$id" "$exp")" = active ] && die "user $USER_LABEL exists (revoke it first, or pick another name)"
+        done <"$db"
+      fi
+      [ -z "$USER_MBIT" ] || [[ "$USER_MBIT" =~ ^[0-9]+$ ]] || die "--mbit must be a whole number"
+      users_on
+      local out tok sec
+      out=$("$BIN_DIR/hstun" userkey -master "$ETC/user-master" ${EXPIRES:+-expires "$EXPIRES"} ${USER_MBIT:+-mbit "$USER_MBIT"}) || die "could not make the user key"
+      id=$(sed -n 's/^id=//p' <<<"$out"); tok=$(sed -n 's/^token=//p' <<<"$out"); sec=$(sed -n 's/^secret=//p' <<<"$out"); exp=$(sed -n 's/^expires=//p' <<<"$out")
+      [ -f "$db" ] || { : >"$db"; chmod 0600 "$db"; }
+      printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$USER_LABEL" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$exp" "${USER_MBIT:-0}" >>"$db"
+      local code; code=$(USER_SECRET_HEX=$sec USER_TOKEN_OUT=$tok make_join secret)
+      info "user $USER_LABEL added (id $id, expires $exp${USER_MBIT:+, ${USER_MBIT} Mbit/s})"
+      warn "this code contains the user's key: give it only to that person, over a private channel"
+      echo; echo "$code"; echo
+      if have qrencode; then qrencode -t ANSIUTF8 "$code"; else info "install qrencode to show it as a QR code for the phone app"; fi
+      ;;
+    list | "")
+      [ -s "$db" ] || { info "no users yet (hstun-ctl user add NAME)"; return 0; }
+      printf '%-14s %-20s %-22s %-22s %-6s %s\n' ID NAME CREATED EXPIRES MBIT STATE
+      while IFS=$'\t' read -r id label created exp mbit; do
+        printf '%-14s %-20s %-22s %-22s %-6s %s\n' "$id" "$label" "$created" "$exp" "$mbit" "$(user_state "$id" "$exp")"
+      done <"$db"
+      ;;
+    revoke)
+      [ -n "$USER_LABEL" ] || die "usage: hstun-ctl user revoke NAME|ID"
+      [ -s "$db" ] || die "no users"
+      local hit=""
+      while IFS=$'\t' read -r id label created exp mbit; do
+        { [ "$label" = "$USER_LABEL" ] || [ "$id" = "$USER_LABEL" ]; } && [ "$(user_state "$id" "$exp")" != revoked ] && hit="$hit $id"
+      done <"$db"
+      [ -n "$hit" ] || die "no active user named $USER_LABEL"
+      for id in $hit; do printf '%s  # %s, revoked %s\n' "$id" "$USER_LABEL" "$(date -u +%Y-%m-%d)" >>"$ETC/users-revoked"; done
+      info "revoked $USER_LABEL ($(echo "$hit" | xargs)); the exit closes its sessions within a few seconds"
+      ;;
+    *) die "usage: hstun-ctl user add NAME [--expires 30d] [--mbit N] | user list | user revoke NAME" ;;
+  esac
+}
+
 # ---------- failed installs and leftovers ----------
 # Test hook: HSTUN_TEST_FAIL_AT=check|units|firewall makes the install fail at that step, check-int|units-int sends it Ctrl+C there (staging tests only).
 fail_at() {
@@ -683,7 +766,9 @@ check_limits() { # --max-mbit, --max-new-streams and --drain-timeout, whichever 
   case "$TLS_FINGERPRINT" in "" | go | chrome | chrome_nopq | firefox | safari | ios | android) ;; *) die "--tls-fingerprint must be chrome, chrome_nopq, firefox, safari, ios, android or go" ;; esac
 }
 render_server_toml() {
-  local listen tls="" trust="" allow="" lim=""
+  local listen tls="" trust="" allow="" lim="" users=""
+  [ "$USERS" = 1 ] && users="user_master_files = [\"$ETC/user-master\"]
+users_revoked_file = \"$ETC/users-revoked\""
   check_limits
   [ -n "$MAX_MBIT" ] && lim="${lim}max_mbit_per_key = $MAX_MBIT
 "
@@ -719,6 +804,7 @@ ws_path      = "$WS_PATH"
 http_path    = "$HTTP_PATH"
 decoy_dir    = "$DECOY_TARGET"
 secret_files = ["$ETC/secret"]
+$users
 
 max_conns       = 512
 max_conns_per_ip = 64
@@ -733,7 +819,9 @@ name   = "x1"
 target = "$FORWARD_TARGET"
 
 [socks_exit]
-enabled      = false
+# on for device apps (hstun-ctl user add, --socks-exit): each connection goes to its own destination;
+# private and loopback addresses and port 25 stay refused
+enabled      = $([ "$SOCKS_EXIT" = 1 ] && echo true || echo false)
 deny_private = true
 allow_ports  = []
 EOF
@@ -771,6 +859,7 @@ http_path   = "$HTTP_PATH"
 conns       = $conns
 $ch
 secret_file = "$ETC/secret"
+$([ -n "$USER_TOKEN" ] && echo "user_token  = \"$USER_TOKEN\"")
 name        = "$(hostname -s 2>/dev/null || echo entry)${NAME:+-$NAME}"
 $verify
 $fp
@@ -841,9 +930,10 @@ make_join() { # [secret]: prints the join string (everything the entry needs, se
   local text kind=join
   text=$(printf 'server=%s\ncarrier=%s\nws_path=%s\nhttp_path=%s\ntls=%s\nspki=%s\n' "$srv" "$car" "$WS_PATH" "$HTTP_PATH" "$tls" "$spki")
   if [ "${1:-}" = secret ]; then
-    local sf=${SECRET_OVERRIDE:-$ETC/secret}
-    [ -r "$sf" ] || die "cannot read $sf (run as root)"
-    text=$(printf '%s\nsecret=%s\n' "$text" "$(tr -d '\n' <"$sf")"); kind=pair
+    local sf=${SECRET_OVERRIDE:-$ETC/secret} sv=${USER_SECRET_HEX:-}
+    if [ -z "$sv" ]; then [ -r "$sf" ] || die "cannot read $sf (run as root)"; sv=$(tr -d '\n' <"$sf"); fi
+    text=$(printf '%s\nsecret=%s\n' "$text" "$sv"); kind=pair
+    if [ -n "${USER_TOKEN_OUT:-}" ]; then text=$(printf '%s\nuser=%s\n' "$text" "$USER_TOKEN_OUT"); fi
   fi
   printf 'hstun-%s:%s' "$kind" "$(printf '%s\n' "$text" | base64 -w0)"
 }
@@ -1007,6 +1097,7 @@ parse_join() {
       tls) [ -n "$TLS_VERIFY" ] || TLS_VERIFY=$v ;;
       spki) [ -n "$SPKI" ] || SPKI=$v ;;
       secret) JOIN_SECRET=$v ;;
+      user) USER_TOKEN=$v ;;
     esac
   done <<<"$text"
 }
@@ -1817,6 +1908,20 @@ act_restore() { local f=""; ask f "Backup file" ""; FILE=$f; if confirm "Only ch
 act_restart() { pick_instance && cmd_restart; }
 act_update() { local n; n=$(list_instances | wc -l); [ "$n" -gt 1 ] && ALL=1; pick_instance || return 0; cmd_update; }
 act_uninstall() { pick_instance || return 0; confirm "Also delete its configuration, secret and certificate?" n && PURGE=1; cmd_uninstall; }
+act_user_add() {
+  pick_instance exit || return 0
+  USER_SUB=add; USER_LABEL=""; EXPIRES=""; USER_MBIT=""
+  ask USER_LABEL "Name for this user (for your list, for example ali-phone)" ""
+  ask EXPIRES "Valid for (30d, 90d, a date YYYY-MM-DD; empty = no end)" "" opt
+  ask USER_MBIT "Speed limit in Mbit/s (empty = the exit's limit)" "" opt
+  cmd_user
+}
+act_users() {
+  pick_instance exit || return 0
+  USER_SUB=list; cmd_user
+  local r=""; ask r "Revoke a user? Name or id (empty = no)" "" opt
+  [ -z "$r" ] || { USER_SUB=revoke; USER_LABEL=$r; cmd_user; }
+}
 act_install_exit() { NAME=""; set_paths; install_exit; }
 act_install_entry() { NAME=""; set_paths; install_entry; }
 act_install_more() {
@@ -1852,6 +1957,8 @@ menu() {
       labels+=("Check for problems"); actions+=(act_doctor); hints+=("ports, firewall, certificate, DNS, clock, configuration")
       if have_role exit; then
         labels+=("Show the pair code"); actions+=(act_pair); hints+=("the one command that connects an entry to this exit")
+        labels+=("Add a device user"); actions+=(act_user_add); hints+=("own key, pair code and QR for one person's phone or PC app")
+        labels+=("Users"); actions+=(act_users); hints+=("list the device users, revoke one")
       fi
       labels+=("Live log"); actions+=(act_logs); hints+=("follow the journal, Ctrl+C returns here")
       labels+=("Settings"); actions+=(act_edit); hints+=("change port, domain, target...; undone automatically if it breaks")
@@ -1895,16 +2002,19 @@ hstun installer/manager $INSTALLER_VERSION
   install.sh exit  [flags]            install the server side
   install.sh entry [flags]            install the client side
   install.sh adopt [--dry-run] [--unit U]   register hand-installed hstun units (writes one small file per instance, changes nothing else)
-  hstun-ctl status|test|doctor|logs|restart|edit|update|rollback|show-join|show-secret|backup|restore|uninstall|clean|forget|version   (installed by the first run)
+  hstun-ctl status|test|doctor|logs|restart|edit|update|rollback|show-join|show-secret|backup|restore|user|uninstall|clean|forget|version   (installed by the first run)
     test       end-to-end check of the tunnel         doctor   checks of this host, certificate, DNS, firewall, then test
     edit       change settings, undone if the tunnel does not come back
     clean      remove leftovers of an install that stopped half-way (backs them up first)
     rollback   go back to the previous binary          backup FILE / restore FILE [--test]   all instances in one private archive
     rotate-secret [--finish | --join CODE]   new secret without downtime (exit starts, entries follow, exit finishes)
     pin VERSION | pin --clear   make update install exactly one release (keep every host on the same one)
+    user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N] | user list | user revoke NAME
+               one key and pair code (and QR) per person for the device apps; revoking takes effect in seconds
 
 Common:    --name NAME   --yes   --version X.Y.Z   --repo OWNER/REPO   --no-firewall
-Exit:      --mode nginx|direct|cloudflared   --forward-target HOST:PORT   --port N   --domain D
+Exit:      --socks-exit (let device apps reach any public destination; user add turns it on)
+           --mode nginx|direct|cloudflared   --forward-target HOST:PORT   --port N   --domain D
            --cert FILE --key FILE | --acme [--email E]   --allow-from CIDR[,CIDR]   --decoy-dir DIR   --public-addr ADDR   --backend-port N
 Entry:     --join STRING   --server HOST:PORT   --carrier ws|http|chunk|auto   --ws-path P   --http-path P
            --secret-file FILE | --secret-from USER@HOST[:SSHPORT]   --tls-verify system|spki   --spki HEX
@@ -1928,7 +2038,7 @@ EOF
 CMD=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    exit | entry | status | logs | restart | update | show-join | show-secret | uninstall | clean | adopt | forget | test | doctor | edit | rollback | backup | restore | rotate-secret | pin | version | menu | help) CMD=$1 ;;
+    exit | entry | status | logs | restart | update | show-join | show-secret | uninstall | clean | adopt | forget | test | doctor | edit | rollback | backup | restore | rotate-secret | pin | user | version | menu | help) CMD=$1 ;;
     install) ;;
     --name) NAME=$2; shift ;;
     --yes | -y) YES=1 ;;
@@ -1970,6 +2080,9 @@ while [ $# -gt 0 ]; do
     --matrix) MATRIX=1 ;;
     --quick) QUICK=1 ;;
     --max-mbit) MAX_MBIT=$2; shift ;;
+    --socks-exit) SOCKS_EXIT=1 ;;
+    --expires) EXPIRES=$2; shift ;;
+    --mbit) USER_MBIT=$2; shift ;;
     --max-new-streams) MAX_NEW_STREAMS=$2; shift ;;
     --drain-timeout) DRAIN_TIMEOUT=$2; shift ;;
     --purge) PURGE=1 ;;
@@ -1990,7 +2103,10 @@ while [ $# -gt 0 ]; do
     --unit) ADOPT_ONLY=$2; shift ;;
     -f) FOLLOW=1 ;;
     -h | --help) CMD=help ;;
-    *) if { [ "$CMD" = backup ] || [ "$CMD" = restore ] || [ "$CMD" = pin ]; } && [ -z "$FILE" ]; then FILE=$1; else die "unknown argument: $1 (see: install.sh help)"; fi ;;
+    *) if { [ "$CMD" = backup ] || [ "$CMD" = restore ] || [ "$CMD" = pin ]; } && [ -z "$FILE" ]; then FILE=$1
+       elif [ "$CMD" = user ] && [ -z "$USER_SUB" ]; then USER_SUB=$1
+       elif [ "$CMD" = user ] && [ -z "$USER_LABEL" ]; then USER_LABEL=$1
+       else die "unknown argument: $1 (see: install.sh help)"; fi ;;
   esac
   shift
 done
@@ -2008,6 +2124,7 @@ case "$CMD" in
   show-secret) cmd_show_secret ;;
   uninstall) cmd_uninstall ;;
   clean) cmd_clean ;;
+  user) cmd_user ;;
   adopt) cmd_adopt ;;
   forget) cmd_forget ;;
   test) cmd_test ;;

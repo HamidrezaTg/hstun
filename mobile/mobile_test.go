@@ -42,7 +42,10 @@ import (
 
 // exitFor starts an exit with a SOCKS exit (private targets allowed, since
 // the test targets live on 127.0.0.1) and returns a pair code for it.
-func exitFor(t *testing.T) string {
+func exitFor(t *testing.T) string { return exitWith(t, false) }
+
+// exitWith starts the exit; with users it also has per-user keys and the code is a user's.
+func exitWith(t *testing.T, users bool) string {
 	t.Helper()
 	certPath, keyPath := testutil.Cert(t)
 	secret := filepath.Join(t.TempDir(), "secret")
@@ -57,6 +60,15 @@ func exitFor(t *testing.T) string {
 			MaxConns: 256, MaxSessionsPerKey: 16, MaxStreamsPerSession: 256, AuthFailPerMinPerIP: 50, IdleTimeout: "30s",
 		},
 		SocksExit: config.SocksExit{Enabled: true, DenyPrivate: false},
+	}
+	var master []byte
+	if users {
+		master, _ = auth.Generate()
+		mp := filepath.Join(t.TempDir(), "master")
+		if err := auth.WriteKeyFile(mp, master); err != nil {
+			t.Fatal(err)
+		}
+		cfg.Server.UserMasterFiles = []string{mp}
 	}
 	srv, err := server.New(cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
@@ -77,7 +89,12 @@ func exitFor(t *testing.T) string {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
-	return (&pair.Code{Server: srv.Addr().String(), Carrier: "ws", WSPath: "/m1/ws", HTTPPath: "/m1/h", TLS: "spki", SPKI: hex.EncodeToString(sum[:]), Secret: hex.EncodeToString(k)}).String()
+	code := &pair.Code{Server: srv.Addr().String(), Carrier: "ws", WSPath: "/m1/ws", HTTPPath: "/m1/h", TLS: "spki", SPKI: hex.EncodeToString(sum[:]), Secret: hex.EncodeToString(k)}
+	if users {
+		tok, _ := auth.NewUserToken(time.Now().Add(time.Hour), 0)
+		code.Secret, code.User = hex.EncodeToString(auth.UserKey(master, tok)), tok.Hex()
+	}
+	return code.String()
 }
 
 func profileJSON(t *testing.T, m map[string]any) string {
@@ -293,4 +310,20 @@ func TestProfilesAndCodes(t *testing.T) {
 	if !strings.Contains(res, `"connected":true`) {
 		t.Fatalf("probe: %s", res)
 	}
+}
+
+func TestAUserCodeConnects(t *testing.T) {
+	code := exitWith(t, true)
+	echo := testutil.Echo(t)
+	proxy := freePort(t)
+	if err := Start(profileJSON(t, map[string]any{"code": code, "proxy_listen": proxy}), -1, nil); err != nil {
+		t.Fatal(err)
+	}
+	defer Stop()
+	waitStats(t, func(m map[string]any) bool { s, _ := m["sessions"].(float64); return s >= 1 })
+	c, err := socks(proxy, echo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
 }

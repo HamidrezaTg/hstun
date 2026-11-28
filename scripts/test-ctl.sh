@@ -151,4 +151,32 @@ if "$T/bin/hstun-ctl" pin not-a-version >/dev/null 2>&1; then fail "pin accepted
 "$T/bin/hstun-ctl" pin --clear >/dev/null 2>&1; [ ! -e "$T/etc/hstun.pin" ] || fail "pin --clear"
 ok "pin, show and clear work, bad versions are refused"
 
+# --- per-user keys: add, connect with the user's own code, revoke ---
+"$T/bin/hstun-ctl" user add phone1 --expires 30d --mbit 50 --yes >"$T/uadd.log" 2>&1 || { cat "$T/uadd.log"; fail "user add"; }
+ucode=$(grep -o 'hstun-pair:[A-Za-z0-9+/=]*' "$T/uadd.log" | head -1)
+[ -n "$ucode" ] || { cat "$T/uadd.log"; fail "user add printed no pair code"; }
+echo "${ucode#hstun-pair:}" | base64 -d | grep -q '^user=ff01' || fail "the user's code has no user token"
+[ "$(echo "${ucode#hstun-pair:}" | base64 -d | sed -n 's/^secret=//p')" != "$(cat "$T/etc/hstun/secret")" ] || fail "the user's code carries the exit's own secret"
+grep -q '^user_master_files = \[' "$T/etc/hstun/server.toml" && grep -q '^enabled      = true' "$T/etc/hstun/server.toml" || fail "user keys or the SOCKS exit are not on in server.toml"
+"$T/bin/hstun" check -config "$T/etc/hstun/server.toml" -mode server >/dev/null || fail "server.toml with users is invalid"
+restart_server
+./install.sh entry --yes --name ue --join "$ucode" --forward-listen "127.0.0.1:$((base + 40))" >"$T/ue.log" 2>&1 || { cat "$T/ue.log"; fail "entry from a user code"; }
+grep -q '^user_token  = "ff01' "$T/etc/hstun-ue/client.toml" || fail "the entry did not keep the user token"
+"$T/bin/hstun" client -config "$T/etc/hstun-ue/client.toml" >"$T/ue-client.log" 2>&1 & upid=$!; pids+=("$upid")
+uadmin=$(sed -n 's/^admin_listen = "\(.*\)"/\1/p' "$T/etc/hstun-ue/client.toml")
+usess() { curl -s -m 2 "http://$uadmin/stats" 2>/dev/null | grep -o '"id":' | wc -l; }
+for _ in $(seq 1 30); do [ "$(usess)" -ge 1 ] && break; sleep 0.5; done
+[ "$(usess)" -ge 1 ] || { tail "$T/ue-client.log" "$T/server.log"; fail "no session with the user key"; }
+"$T/bin/hstun-ctl" --name ue test >"$T/uetest.log" 2>&1 || { cat "$T/uetest.log"; fail "test through the user's tunnel"; }
+"$T/bin/hstun-ctl" user list >"$T/ulist.log" 2>&1 && grep -Eq '^[0-9a-f]{12} +phone1 .* 50 +active$' "$T/ulist.log" || { cat "$T/ulist.log"; fail "user list"; }
+if "$T/bin/hstun-ctl" user add phone1 --yes >/dev/null 2>&1; then fail "a second active user with the same name was added"; fi
+ok "user add: own key and code, the SOCKS exit and user keys switched on, an entry connects with it"
+"$T/bin/hstun-ctl" user revoke phone1 >"$T/urev.log" 2>&1 || { cat "$T/urev.log"; fail "user revoke"; }
+for _ in $(seq 1 30); do [ "$(usess)" -eq 0 ] && break; sleep 0.5; done
+[ "$(usess)" -eq 0 ] || fail "the revoked user still has a session"
+grep -Eq 'phone1 .* revoked$' <("$T/bin/hstun-ctl" user list 2>&1) || fail "user list does not show the revocation"
+"$T/bin/hstun-ctl" user add phone1 --yes >/dev/null 2>&1 || fail "a revoked name could not be used again"
+kill "$upid" 2>/dev/null || true
+ok "user revoke closes the user's sessions within seconds and keeps them out"
+
 echo "test-ctl: all passed"

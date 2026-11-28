@@ -6,6 +6,7 @@ package entry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/hashicorp/yamux"
 
+	"hstun/internal/auth"
 	"hstun/internal/mux"
 	"hstun/internal/proto"
 )
@@ -24,9 +26,13 @@ var (
 
 // Session is one authenticated carrier session registered with the hub.
 type Session struct {
-	id      uint64
-	Name    string
-	KeyID   byte
+	id    uint64
+	Name  string
+	KeyID byte
+	// LimitKey is what the per-key session cap counts by (user id or key id); empty = the key id.
+	LimitKey string
+	// User is the per-user token of the session (nil for a static key).
+	User    *auth.UserToken
 	Carrier byte
 	IP      string
 	Since   time.Time
@@ -42,7 +48,7 @@ type Hub struct {
 	mu           sync.Mutex
 	next         uint64
 	sessions     map[uint64]*Session
-	perKey       map[byte]int
+	perKey       map[string]int
 	maxPerKey    int
 	maxStreams   int
 	openTimeout  time.Duration
@@ -53,7 +59,7 @@ type Hub struct {
 func NewHub(maxPerKey, maxStreams int) *Hub {
 	return &Hub{
 		sessions:     map[uint64]*Session{},
-		perKey:       map[byte]int{},
+		perKey:       map[string]int{},
 		maxPerKey:    maxPerKey,
 		maxStreams:   maxStreams,
 		openTimeout:  10 * time.Second,
@@ -65,14 +71,33 @@ func NewHub(maxPerKey, maxStreams int) *Hub {
 func (h *Hub) Add(s *Session) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.maxPerKey > 0 && h.perKey[s.KeyID] >= h.maxPerKey {
+	if s.LimitKey == "" {
+		s.LimitKey = fmt.Sprintf("k%02x", s.KeyID)
+	}
+	if h.maxPerKey > 0 && h.perKey[s.LimitKey] >= h.maxPerKey {
 		return ErrKeyCap
 	}
 	h.next++
 	s.id = h.next
 	h.sessions[s.id] = s
-	h.perKey[s.KeyID]++
+	h.perKey[s.LimitKey]++
 	return nil
+}
+
+// CloseWhere closes every session for which drop returns true and says how many.
+func (h *Hub) CloseWhere(drop func(*Session) bool) int {
+	h.mu.Lock()
+	var hit []*Session
+	for _, s := range h.sessions {
+		if drop(s) {
+			hit = append(hit, s)
+		}
+	}
+	h.mu.Unlock()
+	for _, s := range hit {
+		_ = s.Mux.Close()
+	}
+	return len(hit)
 }
 
 // Remove unregisters a session.
@@ -81,7 +106,7 @@ func (h *Hub) Remove(s *Session) {
 	defer h.mu.Unlock()
 	if _, ok := h.sessions[s.id]; ok {
 		delete(h.sessions, s.id)
-		h.perKey[s.KeyID]--
+		h.perKey[s.LimitKey]--
 	}
 }
 
@@ -101,6 +126,7 @@ type SessionInfo struct {
 	Since   time.Time `json:"since"`
 	Streams int       `json:"streams"`
 	Padding bool      `json:"padding"`
+	User    string    `json:"user,omitempty"`
 }
 
 // Snapshot lists live sessions.
@@ -113,7 +139,11 @@ func (h *Hub) Snapshot() []SessionInfo {
 		if s.Carrier == proto.CarrierHTTP {
 			c = "http"
 		}
-		out = append(out, SessionInfo{s.id, s.Name, c, s.IP, s.Since, s.Mux.NumStreams(), s.Padding != nil && s.Padding()})
+		u := ""
+		if s.User != nil {
+			u = s.User.IDHex()
+		}
+		out = append(out, SessionInfo{s.id, s.Name, c, s.IP, s.Since, s.Mux.NumStreams(), s.Padding != nil && s.Padding(), u})
 	}
 	return out
 }

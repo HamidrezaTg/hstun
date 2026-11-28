@@ -1,7 +1,9 @@
 # Plan: hstun Android client (Windows later)
 
 Written 2026-11-28. Status: **phase 1 built** (2026-11-28): `mobile/`, `internal/tun`, `internal/pair`, the dial hooks and an
-in-memory secret, with tests on Linux; the Android library is built by the CI job `android` (not yet run). Phases 2-5 not started.
+in-memory secret, with tests on Linux; the Android library is built by the CI job `android` (green on 2026-11-28). **Phase 2 built** (2026-11-28): derived per-user keys
+(no wire change), revocation and expiry with session sweep, per-user limits, port 25 refused, `hstun userkey`, `hstun-ctl user add|list|revoke`
+with QR, `--socks-exit`. The "derived keys" step went in at once instead of one key file per user. Phases 3-5 not started.
 ## Context
 Today hstun is used host-to-host: an entry on a server inside Iran forwards to a VLESS inbound behind the exit, and phones use ordinary v2ray apps
 against that entry. The user wants GUI clients so a device can run hstun itself. Decisions (asked 2026-11-28): **Android first**

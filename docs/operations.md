@@ -64,6 +64,25 @@ While draining, `/stats` shows `"draining": true`, and the log says how many str
 
 `--max-mbit N` and `--max-new-streams N` on the exit (installer flags, also `hstun-ctl edit`) cap one secret key's bandwidth and stream rate, see [config reference](config-reference.md). They protect the exit when an entry misbehaves or its secret leaks; they are not traffic shaping for fairness between your own users, who all share the entry's key.
 
+## Device users (the phone and PC apps)
+
+A device app talks to the exit directly and sends each connection to its real destination, so it needs the SOCKS exit and its own key.
+One command on the exit does both:
+
+```
+hstun-ctl user add ali-phone --expires 90d --mbit 20   # prints the pair code (and a QR code when qrencode is installed)
+hstun-ctl user list                                      # id, name, created, expires, limit, active/expired/revoked
+hstun-ctl user revoke ali-phone                          # takes effect within seconds, also for connected sessions
+```
+
+The first `user add` creates `/etc/hstun/user-master` and `users-revoked`, turns on `[socks_exit]` (private addresses and port 25 stay refused) and
+restarts the exit once; entries reconnect by themselves. Each code carries only that user's key, never the exit's own secret, and a user cannot
+change its expiry or limit. Give each code to one person over a private channel. `--socks-exit` on `install.sh exit` turns the SOCKS exit on
+without users. The menu has "Add a device user" and "Users". An entry installed from a user's code (`install.sh entry --join`) works too.
+
+Before you hand codes to people you do not know: the exit's IP then carries their traffic (abuse reports, blocklists, the law where the exit
+runs), and the speed limit per user is the only fairness control. Keep the per-user `--mbit` and `--expires` short at first.
+
 ## Rotating the secret
 
 The exit accepts several secrets at once, so nothing has to be interrupted:

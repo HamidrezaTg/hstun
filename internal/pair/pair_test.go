@@ -82,3 +82,15 @@ func TestRejectsBadCodes(t *testing.T) {
 		t.Fatalf("key: %v", err)
 	}
 }
+
+func TestUserLine(t *testing.T) {
+	c := &Code{Server: "a.example:443", Carrier: "ws", TLS: "system", Secret: testSecret, User: "ff01aabbccddeeff0000000000000000"}
+	back, err := Parse(c.String())
+	if err != nil || back.User != c.User {
+		t.Fatalf("user line: %v %+v", err, back)
+	}
+	c.User = "ff01"
+	if _, err := Parse(c.String()); err == nil {
+		t.Fatal("a broken user token was accepted")
+	}
+}

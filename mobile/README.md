@@ -36,7 +36,7 @@ enabled      = true
 deny_private = true   # keep: strangers must not reach the exit's own network
 ```
 
-(`hstun-ctl` does not set this yet; it is the first item of phase 2 of `docs/android-client-plan.md`.)
+`hstun-ctl user add NAME` on the exit turns this on and prints a per-user pair code for the app (see `docs/operations.md`, "Device users").
 
 ## Limits
 

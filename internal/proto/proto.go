@@ -245,14 +245,26 @@ type ServerResult struct {
 	Name       string
 	Carrier    byte
 	SessionKey []byte
+	// User is set for a per-user key (its id, expiry and speed limit); Name is then "user-<id>".
+	User *auth.UserToken
+}
+
+// LimitKey is what per-key limits and session caps count by: the user id for
+// a per-user key, else the key id.
+func (r *ServerResult) LimitKey() string {
+	if r.User != nil {
+		return "u" + r.User.IDHex()
+	}
+	return fmt.Sprintf("k%02x", r.KeyID)
 }
 
 // ServerState is the server side of a handshake in progress.
 type ServerState struct {
-	key []byte
-	h   *Hello
-	hb  []byte
-	ns  []byte
+	key  []byte
+	user *auth.UserToken // set for a per-user key
+	h    *Hello
+	hb   []byte
+	ns   []byte
 }
 
 // ServerBegin validates the hello and returns the challenge body. Errors
@@ -262,15 +274,18 @@ func ServerBegin(hb []byte, kr *auth.Keyring) (*ServerState, []byte, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("bad_hello: %w", err)
 	}
-	key, ok := kr.Get(h.KeyID)
-	if !ok {
-		return nil, nil, fmt.Errorf("unknown_key_id %02x: %w", h.KeyID, ErrUnknownKey)
+	key, user, err := kr.Lookup(h.KeyID, h.Name[:])
+	if err != nil {
+		if user == nil && !auth.IsUserToken(h.Name[:]) {
+			return nil, nil, fmt.Errorf("unknown_key_id %02x: %w", h.KeyID, ErrUnknownKey)
+		}
+		return nil, nil, fmt.Errorf("user_key: %v: %w", err, ErrUnknownKey)
 	}
 	ns := make([]byte, NonceLen)
 	if _, err := rand.Read(ns); err != nil {
 		return nil, nil, err
 	}
-	return &ServerState{key: key, h: h, hb: append([]byte(nil), hb...), ns: ns}, ns, nil
+	return &ServerState{key: key, user: user, h: h, hb: append([]byte(nil), hb...), ns: ns}, ns, nil
 }
 
 // Finish verifies the proof and returns the accept body.
@@ -284,7 +299,11 @@ func (s *ServerState) Finish(proof []byte) (*ServerResult, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return &ServerResult{KeyID: s.h.KeyID, Name: NameString(s.h.Name), Carrier: s.h.Carrier, SessionKey: sk}, acc, nil
+	name := NameString(s.h.Name)
+	if s.user != nil {
+		name = "user-" + s.user.IDHex()
+	}
+	return &ServerResult{KeyID: s.h.KeyID, Name: name, Carrier: s.h.Carrier, SessionKey: sk, User: s.user}, acc, nil
 }
 
 // ServerHandshake runs all server steps over a connected carrier conn. The

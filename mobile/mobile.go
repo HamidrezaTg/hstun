@@ -120,6 +120,7 @@ func buildConfig(profileJSON string) (*config.ClientFile, *profile, error) {
 	cl.Name = "device"
 	cl.Server = c.Server
 	cl.Secret = key
+	cl.UserToken = c.User
 	cl.Carrier = orStr(p.Carrier, orStr(c.Carrier, "ws"))
 	if c.WSPath != "" {
 		cl.WSPath = c.WSPath
