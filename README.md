@@ -16,7 +16,7 @@ recognise and block, and the [stealth plan](docs/stealth-plan.md) lists what is 
 - **Exit**: the host outside the restricted network. It receives the tunnel and passes the traffic to your proxy.
 - **Entry**: the host inside. Your users (or your proxy clients) connect to it.
 
-Version 0.5.1. Pre-release, not independently audited. Details: [docs/security.md](docs/security.md).
+Version 0.6.0. Pre-release, not independently audited. Details: [docs/security.md](docs/security.md).
 
 ## Quick start
 
@@ -58,6 +58,7 @@ More: [docs/modes-and-carriers.md](docs/modes-and-carriers.md). Each carrier wor
 | `hstun-ctl backup` / `restore FILE [--test]` | one private archive of every instance / check and restore it |
 | `hstun-ctl rotate-secret` / `pin VERSION` | new secret without downtime / keep every host on one release |
 | `hstun-ctl uninstall [--purge]` / `clean` | remove an instance / remove leftovers of an install that stopped half-way |
+| `hstun-ctl user add NAME` / `list` / `revoke NAME` | (exit) one key, pair code and QR per person for the phone app; revoking takes effect in seconds |
 
 Everything has flags too, so it runs unattended (`--yes`): [docs/install.md](docs/install.md). Re-running the installer on an installed host asks
 whether to keep, change or reinstall: the certificate, secret and paths survive a change, so paired entries keep working. Services you set up by hand
@@ -66,6 +67,12 @@ can be taken over with `hstun-ctl adopt` ([docs/operations.md](docs/operations.m
 Against traffic analysis it also pads small records, varies the keepalive timing, replaces carrier sessions on a random timer, can split the first TLS record (`tls_fragment`), and keeps its HTTP metadata out of tool-specific headers; what each does and costs is in [docs/security.md](docs/security.md).
 
 A restart is graceful: user ports close first and connections in flight get `drain_timeout` (10 s by default) to finish. A transfer that is cut (a reset on one side, or the tunnel dying) reaches the other side as a reset, not as a complete one. On the exit, `--max-mbit` and `--max-new-streams` cap what one secret key can use. See [docs/operations.md](docs/operations.md).
+
+## Phones (PTunnel)
+
+**PTunnel** is the Android app ([android/](android/README.md)): it runs the hstun core on the phone, as a VPN for all or chosen apps or as a
+local SOCKS5 proxy, and connects straight to an exit. On the exit run `hstun-ctl user add NAME` and scan the QR code it prints. TCP only:
+calls and games do not pass through the tunnel. Test builds are on the releases page (tags `ptunnel-*`).
 
 ## Requirements
 
