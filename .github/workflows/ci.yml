@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [main]
+    branches: [main, android-app]
   pull_request:
 permissions:
   contents: read
@@ -70,10 +70,23 @@ jobs:
           go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
           gomobile init
           gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 24 -javapkg org.hstun \
-            -ldflags "-X hstun/mobile.version=${GITHUB_SHA::7}" -o hstun-core.aar ./mobile
+            -ldflags "-s -w -X hstun/mobile.version=${GITHUB_SHA::7}" -o hstun-core.aar ./mobile
           unzip -l hstun-core.aar | grep -E 'classes.jar|libgojni.so'
+          mkdir -p android/app/libs && cp hstun-core.aar android/app/libs/
       - uses: actions/upload-artifact@v4
         with:
           name: hstun-core-aar
           path: hstun-core.aar
+          retention-days: 14
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build the PTunnel app (debug, and an unsigned release to check minification)
+        run: gradle -p android --no-daemon assembleDebug assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ptunnel-apk
+          path: |
+            android/app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/apk/release/*.apk
           retention-days: 14
