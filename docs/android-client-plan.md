@@ -1,6 +1,7 @@
 # Plan: hstun Android client (Windows later)
 
-Written 2026-11-28. Status: plan only, nothing built yet.
+Written 2026-11-28. Status: **phase 1 built** (2026-11-28): `mobile/`, `internal/tun`, `internal/pair`, the dial hooks and an
+in-memory secret, with tests on Linux; the Android library is built by the CI job `android` (not yet run). Phases 2-5 not started.
 ## Context
 Today hstun is used host-to-host: an entry on a server inside Iran forwards to a VLESS inbound behind the exit, and phones use ordinary v2ray apps
 against that entry. The user wants GUI clients so a device can run hstun itself. Decisions (asked 2026-11-28): **Android first**

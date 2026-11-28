@@ -9,10 +9,19 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"strings"
+	"syscall"
+	"time"
 )
+
+// NetDialer is the dialer every carrier uses: timeout and keepalive as given,
+// plus the Control hook and Resolver when the client set them.
+func (o Options) NetDialer(timeout, keepAlive time.Duration) net.Dialer {
+	return net.Dialer{Timeout: timeout, KeepAlive: keepAlive, Control: o.Control, Resolver: o.Resolver}
+}
 
 // Options describe how a client reaches the server.
 type Options struct {
@@ -44,6 +53,14 @@ type Options struct {
 	ChunkUp   int
 	ChunkDown int
 	ChunkPar  int
+
+	// Control, when set, runs on every socket the carriers open before it
+	// connects. A device client uses it to keep the tunnel's own sockets out of
+	// its VPN (Android VpnService.protect).
+	Control func(network, address string, c syscall.RawConn) error
+	// Resolver, when set, looks up the server name instead of the system
+	// resolver (a device whose system DNS goes through the tunnel itself).
+	Resolver *net.Resolver
 }
 
 // ClientTLS builds the client TLS config. Verification is never disabled:

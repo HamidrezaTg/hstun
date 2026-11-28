@@ -55,9 +55,7 @@ func wrap(c *websocket.Conn) net.Conn {
 // Dial opens the websocket to the server and returns the raw byte-stream conn
 // (the hstun handshake is run by the caller).
 func Dial(ctx context.Context, o carrier.Options) (net.Conn, error) {
-	var d net.Dialer
-	d.Timeout = 10 * time.Second
-	d.KeepAlive = netx.KeepAlive
+	d := o.NetDialer(10*time.Second, netx.KeepAlive)
 	tr := &http.Transport{
 		// net/http drops ALPN from the ClientHello for websocket upgrades. A
 		// browser always sends it, so the TLS handshake is done here instead.

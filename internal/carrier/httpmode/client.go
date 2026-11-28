@@ -82,9 +82,7 @@ type clientConn struct {
 // Dial runs the handshake over /o and /a and returns an authenticated
 // byte-stream conn backed by upload workers and download pollers.
 func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.Conn, []byte, error) {
-	var d net.Dialer
-	d.Timeout = 10 * time.Second
-	d.KeepAlive = netx.KeepAlive
+	d := o.NetDialer(10*time.Second, netx.KeepAlive)
 	nUp, nDown, upSize, downMax, attempt := upWorkers, downPollers, upChunk, 0, 30*time.Second
 	fail := failAfter
 	tlsTimeout := 10 * time.Second

@@ -121,10 +121,13 @@ type ClientSection struct {
 	// quarter of this value and the value itself. "0s" dials them all together.
 	DialStagger string `toml:"dial_stagger"`
 	SecretFile  string `toml:"secret_file"`
-	Name        string `toml:"name"`
-	WSPath      string `toml:"ws_path"`
-	HTTPPath    string `toml:"http_path"`
-	UserAgent   string `toml:"user_agent"` // empty = a common browser string
+	// Secret is the key itself, for clients that keep it in memory (the device
+	// app); it is never read from or written to a config file.
+	Secret    []byte `toml:"-"`
+	Name      string `toml:"name"`
+	WSPath    string `toml:"ws_path"`
+	HTTPPath  string `toml:"http_path"`
+	UserAgent string `toml:"user_agent"` // empty = a common browser string
 
 	TLSVerify  string `toml:"tls_verify"`
 	CAFile     string `toml:"ca_file"`
@@ -342,6 +345,19 @@ func validateRole(role string, fws []Forward, socks SocksSection, se SocksExit) 
 }
 
 func LoadClient(path string) (*ClientFile, error) {
+	f := DefaultClient()
+	if err := decode(path, f); err != nil {
+		return nil, err
+	}
+	return f, f.validate()
+}
+
+// Validate checks a client config built in code (LoadClient checks files itself).
+func (f *ClientFile) Validate() error { return f.validate() }
+
+// DefaultClient is a client config with every default set, as LoadClient
+// starts from before it reads the file.
+func DefaultClient() *ClientFile {
 	f := &ClientFile{}
 	f.Client.Role = RoleExit
 	f.Client.MaxStreamsPerSession = 256
@@ -360,15 +376,12 @@ func LoadClient(path string) (*ClientFile, error) {
 	f.Client.Padding = "light"
 	f.Client.SessionAge = "auto"
 	f.SocksExit.DenyPrivate = true
-	if err := decode(path, f); err != nil {
-		return nil, err
-	}
-	return f, f.validate()
+	return f
 }
 
 func (f *ClientFile) validate() error {
 	c := &f.Client
-	if c.Server == "" || c.SecretFile == "" {
+	if c.Server == "" || (c.SecretFile == "" && len(c.Secret) == 0) {
 		return errors.New("client: server and secret_file are required")
 	}
 	if _, _, err := net.SplitHostPort(c.Server); err != nil {

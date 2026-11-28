@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"hstun/internal/auth"
@@ -56,8 +57,14 @@ type Client struct {
 }
 
 func New(cfg *config.ClientFile, logger *slog.Logger) (*Client, error) {
-	key, err := auth.LoadKeyFile(cfg.Client.SecretFile)
-	if err != nil {
+	var key []byte
+	var err error
+	if len(cfg.Client.Secret) > 0 {
+		if len(cfg.Client.Secret) != auth.KeyLen {
+			return nil, fmt.Errorf("client: secret must be %d bytes, got %d", auth.KeyLen, len(cfg.Client.Secret))
+		}
+		key = append([]byte(nil), cfg.Client.Secret...)
+	} else if key, err = auth.LoadKeyFile(cfg.Client.SecretFile); err != nil {
 		return nil, err
 	}
 	host, _, err := net.SplitHostPort(cfg.Client.Server)
@@ -112,6 +119,51 @@ func New(cfg *config.ClientFile, logger *slog.Logger) (*Client, error) {
 		c.exit.SetProbe(!cfg.Client.DisableProbe)
 	}
 	return c, nil
+}
+
+// Dial opens one stream to addr ("host:port") through the tunnel; the exit
+// dials the target (its [socks_exit] must be enabled). Entry role only.
+func (c *Client) Dial(ctx context.Context, addr string) (net.Conn, error) {
+	if c.hub == nil {
+		return nil, errors.New("client: Dial needs the entry role")
+	}
+	st, code, err := c.hub.OpenStream(ctx, proto.OpenHeader{Kind: proto.KindConnect, Payload: addr})
+	if err != nil {
+		c.entry.StreamErr.Add(1)
+		return nil, err
+	}
+	if st == nil {
+		c.entry.StreamErr.Add(1)
+		return nil, fmt.Errorf("client: the exit refused %s (reply %d)", addr, code)
+	}
+	c.entry.Streams.Add(1)
+	return st, nil
+}
+
+// Reconnect closes every session so the slots dial again at once, as after a
+// network change (Wi-Fi to mobile data) where old connections are dead but
+// would take a keepalive timeout to notice.
+func (c *Client) Reconnect() {
+	if c.hub != nil {
+		c.hub.CloseAll()
+	}
+}
+
+// Carrier is the carrier in use now (with carrier = "auto" it changes).
+func (c *Client) Carrier() string { return currentName(c.pick) }
+
+// StreamCounts returns the streams opened and the ones that failed (entry role).
+func (c *Client) StreamCounts() (opened, failed int64) {
+	if c.entry == nil {
+		return 0, 0
+	}
+	return c.entry.Streams.Load(), c.entry.StreamErr.Load()
+}
+
+// SetDialer makes every tunnel socket run control before it connects and
+// look the server up with resolver (either may be nil). Call it before Run.
+func (c *Client) SetDialer(control func(network, address string, rc syscall.RawConn) error, resolver *net.Resolver) {
+	c.opts.Control, c.opts.Resolver = control, resolver
 }
 
 // Listen binds the entry-role listeners (forwards, SOCKS5, admin) so a busy

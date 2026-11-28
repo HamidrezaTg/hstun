@@ -1,0 +1,296 @@
+//go:build linux
+
+package mobile
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+	"gvisor.dev/gvisor/pkg/tcpip/header"
+	"gvisor.dev/gvisor/pkg/tcpip/link/fdbased"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
+
+	"hstun/internal/auth"
+	"hstun/internal/config"
+	"hstun/internal/pair"
+	"hstun/internal/server"
+	"hstun/internal/testutil"
+)
+
+// exitFor starts an exit with a SOCKS exit (private targets allowed, since
+// the test targets live on 127.0.0.1) and returns a pair code for it.
+func exitFor(t *testing.T) string {
+	t.Helper()
+	certPath, keyPath := testutil.Cert(t)
+	secret := filepath.Join(t.TempDir(), "secret")
+	k, _ := auth.Generate()
+	if err := auth.WriteKeyFile(secret, k); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.ServerFile{
+		Server: config.ServerSection{
+			Role: config.RoleExit, Listen: "127.0.0.1:0", TLSCert: certPath, TLSKey: keyPath,
+			Carriers: []string{"ws", "http"}, WSPath: "/m1/ws", HTTPPath: "/m1/h", SecretFiles: []string{secret},
+			MaxConns: 256, MaxSessionsPerKey: 16, MaxStreamsPerSession: 256, AuthFailPerMinPerIP: 50, IdleTimeout: "30s",
+		},
+		SocksExit: config.SocksExit{Enabled: true, DenyPrivate: false},
+	}
+	srv, err := server.New(cfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); _ = srv.Serve(ctx) }()
+	t.Cleanup(func() { cancel(); wg.Wait() })
+	raw, _ := os.ReadFile(certPath)
+	blk, _ := pem.Decode(raw)
+	cert, err := x509.ParseCertificate(blk.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	return (&pair.Code{Server: srv.Addr().String(), Carrier: "ws", WSPath: "/m1/ws", HTTPPath: "/m1/h", TLS: "spki", SPKI: hex.EncodeToString(sum[:]), Secret: hex.EncodeToString(k)}).String()
+}
+
+func profileJSON(t *testing.T, m map[string]any) string {
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func freePort(t *testing.T) string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().String()
+}
+
+func waitStats(t *testing.T, f func(map[string]any) bool) map[string]any {
+	t.Helper()
+	var m map[string]any
+	for i := 0; i < 100; i++ {
+		_ = json.Unmarshal([]byte(Stats()), &m)
+		if f(m) {
+			return m
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("stats never matched: %v", m)
+	return nil
+}
+
+func socks(addr, target string) (net.Conn, error) {
+	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	host, port, _ := net.SplitHostPort(target)
+	var p int
+	fmt.Sscanf(port, "%d", &p)
+	_, _ = c.Write([]byte{5, 1, 0})
+	var r [2]byte
+	if _, err := io.ReadFull(c, r[:]); err != nil {
+		return nil, err
+	}
+	req := append([]byte{5, 1, 0, 1}, net.ParseIP(host).To4()...)
+	_, _ = c.Write(append(req, byte(p>>8), byte(p)))
+	var rep [10]byte
+	if _, err := io.ReadFull(c, rep[:]); err != nil || rep[1] != 0 {
+		return nil, fmt.Errorf("socks reply %d %v", rep[1], err)
+	}
+	_ = c.SetDeadline(time.Time{})
+	return c, nil
+}
+
+func TestProxyModeCarriesTrafficToAnyTarget(t *testing.T) {
+	code := exitFor(t)
+	echo := testutil.Echo(t)
+	proxy := freePort(t)
+	if err := Start(profileJSON(t, map[string]any{"code": code, "proxy_listen": proxy}), -1, nil); err != nil {
+		t.Fatal(err)
+	}
+	defer Stop()
+	waitStats(t, func(m map[string]any) bool { s, _ := m["sessions"].(float64); return s >= 1 })
+	c, err := socks(proxy, echo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	want := bytes.Repeat([]byte("mobile "), 100000)
+	go func() { _, _ = c.Write(want) }()
+	got := make([]byte, len(want))
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.ReadFull(c, got); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("echo through the proxy mode: %v", err)
+	}
+	m := waitStats(t, func(m map[string]any) bool { s, _ := m["streams"].(float64); return s >= 1 })
+	if m["carrier"] != "ws" || m["running"] != true {
+		t.Fatalf("stats: %v", m)
+	}
+	Stop()
+	if Running() {
+		t.Fatal("still running after Stop")
+	}
+}
+
+type countingProtector struct {
+	n  atomic.Int64
+	ok bool
+}
+
+func (p *countingProtector) Protect(int) bool { p.n.Add(1); return p.ok }
+
+// dnsServer answers every DNS-over-TCP query with "ans:" + the query.
+func dnsServer(t *testing.T) string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				var h [2]byte
+				if _, err := io.ReadFull(c, h[:]); err != nil {
+					return
+				}
+				q := make([]byte, binary.BigEndian.Uint16(h[:]))
+				_, _ = io.ReadFull(c, q)
+				a := append([]byte("ans:"), q...)
+				_, _ = c.Write(append([]byte{byte(len(a) >> 8), byte(len(a))}, a...))
+			}()
+		}
+	}()
+	return l.Addr().String()
+}
+
+func device(t *testing.T, fd int) *stack.Stack {
+	ep, err := fdbased.New(&fdbased.Options{FDs: []int{fd}, MTU: 1500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := stack.New(stack.Options{NetworkProtocols: []stack.NetworkProtocolFactory{ipv4.NewProtocol}, TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol}})
+	if e := s.CreateNIC(1, ep); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.AddProtocolAddress(1, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber, AddressWithPrefix: tcpip.AddrFrom4([4]byte{10, 0, 0, 2}).WithPrefix()}, stack.AddressProperties{}); e != nil {
+		t.Fatal(e)
+	}
+	s.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: 1}})
+	t.Cleanup(s.Close)
+	return s
+}
+
+func TestVPNModeAnswersDNSThroughTheTunnelAndProtectsSockets(t *testing.T) {
+	code := exitFor(t)
+	dns := dnsServer(t)
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prot := &countingProtector{ok: true}
+	if err := Start(profileJSON(t, map[string]any{"code": code, "dns": dns}), fds[0], prot); err != nil {
+		t.Fatal(err)
+	}
+	defer Stop()
+	waitStats(t, func(m map[string]any) bool { s, _ := m["sessions"].(float64); return s >= 1 })
+	if prot.n.Load() == 0 {
+		t.Fatal("the tunnel's sockets were not protected")
+	}
+	dev := device(t, fds[1])
+	u, err := gonet.DialUDP(dev, nil, &tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4([4]byte{1, 1, 1, 1}), Port: 53}, ipv4.ProtocolNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	q := []byte("0123456789abQUERY")
+	_, _ = u.Write(q)
+	_ = u.SetReadDeadline(time.Now().Add(10 * time.Second))
+	buf := make([]byte, 512)
+	n, err := u.Read(buf)
+	if err != nil || string(buf[:n]) != "ans:"+string(q) {
+		t.Fatalf("dns through the tunnel: %q %v", buf[:n], err)
+	}
+	m := waitStats(t, func(m map[string]any) bool { s, _ := m["dns_queries"].(float64); return s >= 1 })
+	if s, _ := m["streams"].(float64); s < 1 {
+		t.Fatalf("the DNS query did not use a tunnel stream: %v", m)
+	}
+}
+
+func TestAFailingProtectorKeepsTheTunnelDown(t *testing.T) {
+	code := exitFor(t)
+	prot := &countingProtector{ok: false}
+	if err := Start(profileJSON(t, map[string]any{"code": code, "proxy_listen": freePort(t)}), -1, prot); err != nil {
+		t.Fatal(err)
+	}
+	defer Stop()
+	time.Sleep(1500 * time.Millisecond)
+	var m map[string]any
+	_ = json.Unmarshal([]byte(Stats()), &m)
+	if s, _ := m["sessions"].(float64); s != 0 || prot.n.Load() == 0 {
+		t.Fatalf("a socket that could not be protected was used: %v (protect calls %d)", m, prot.n.Load())
+	}
+}
+
+func TestProfilesAndCodes(t *testing.T) {
+	code := exitFor(t)
+	info, err := ParsePair(code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(info, "secret\":\"") || !strings.Contains(info, `"has_secret":true`) {
+		t.Fatalf("ParsePair output: %s", info)
+	}
+	c, _ := pair.Parse(code)
+	if err := Start(profileJSON(t, map[string]any{"code": c.Join(), "proxy_listen": freePort(t)}), -1, nil); err == nil || !strings.Contains(err.Error(), "no secret") {
+		t.Fatalf("a join code without a secret was accepted: %v", err)
+	}
+	if err := Start(profileJSON(t, map[string]any{"code": code}), -1, nil); err == nil {
+		t.Fatal("a profile with neither a TUN nor a proxy was accepted")
+	}
+	if err := Start(`{"code": "vless://x"}`, -1, nil); err == nil {
+		t.Fatal("a foreign link was accepted")
+	}
+	res := Probe(profileJSON(t, map[string]any{"code": code}), "ws", nil)
+	if !strings.Contains(res, `"connected":true`) {
+		t.Fatalf("probe: %s", res)
+	}
+}

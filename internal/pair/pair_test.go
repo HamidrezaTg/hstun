@@ -1,0 +1,84 @@
+package pair
+
+import (
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+const testSecret = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+
+// The same text install.sh's make_join produces (printf of the lines, then base64 -w0).
+func bashCode(t *testing.T, withSecret bool) string {
+	t.Helper()
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	script := `text=$(printf 'server=%s\ncarrier=%s\nws_path=%s\nhttp_path=%s\ntls=%s\nspki=%s\n' "ex.example.org:2083" ws /a1/ws /a1/h spki "$SPKI")
+kind=join
+if [ -n "$SEC" ]; then text=$(printf '%s\nsecret=%s\n' "$text" "$SEC"); kind=pair; fi
+printf 'hstun-%s:%s' "$kind" "$(printf '%s\n' "$text" | base64 -w0)"`
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = []string{"SPKI=" + strings.Repeat("ab", 32)}
+	if withSecret {
+		cmd.Env = append(cmd.Env, "SEC="+testSecret)
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func TestMatchesTheInstaller(t *testing.T) {
+	want := &Code{Server: "ex.example.org:2083", Carrier: "ws", WSPath: "/a1/ws", HTTPPath: "/a1/h", TLS: "spki", SPKI: strings.Repeat("ab", 32), Secret: testSecret}
+	for _, withSecret := range []bool{true, false} {
+		bc := bashCode(t, withSecret)
+		got, err := Parse(bc)
+		if err != nil {
+			t.Fatalf("parse %q: %v", bc, err)
+		}
+		w := *want
+		if !withSecret {
+			w.Secret = ""
+		}
+		if *got != w {
+			t.Fatalf("parsed %+v, want %+v", *got, w)
+		}
+		if got.String() != bc {
+			t.Fatalf("re-encoded differently:\n got %s\nwant %s", got.String(), bc)
+		}
+		if got.HasSecret() != withSecret {
+			t.Fatal("HasSecret")
+		}
+	}
+	if p, _ := Parse(bashCode(t, true)); p.Join() != bashCode(t, false) {
+		t.Fatal("Join() differs from the installer's join string")
+	}
+}
+
+func TestRejectsBadCodes(t *testing.T) {
+	good := &Code{Server: "a.example:443", Carrier: "chunk", TLS: "system", Secret: testSecret}
+	bad := []string{
+		"vless://whatever",
+		"hstun-pair:%%%",
+		strings.Replace((&Code{Server: "a.example:443"}).String(), PrefixJoin, PrefixPair, 1), // pair code without a secret
+		(&Code{Server: "nohost", Carrier: "ws"}).String(),
+		(&Code{Server: "a:1", Carrier: "quic"}).String(),
+		(&Code{Server: "a:1", TLS: "spki", SPKI: "12"}).String(),
+		(&Code{Server: "a:1", Secret: "beef"}).String(),
+		(&Code{Server: "a:1", WSPath: "ws"}).String(),
+	}
+	for _, s := range bad {
+		if _, err := Parse(s); err == nil {
+			t.Errorf("bad code accepted: %s", s)
+		}
+	}
+	c, err := Parse("  " + good.String() + "\n")
+	if err != nil || c.Server != good.Server {
+		t.Fatalf("code with whitespace: %v", err)
+	}
+	if k, err := c.Key(); err != nil || len(k) != 32 {
+		t.Fatalf("key: %v", err)
+	}
+}

@@ -1,0 +1,60 @@
+# mobile: the hstun core for device apps
+
+This package is what the Android app (and later the Windows app) links. It runs an hstun **entry** inside the app and turns the
+device's traffic into tunnel streams:
+
+```
+VPN interface (TUN fd) -> internal/tun (gVisor netstack) -> one tunnel stream per TCP connection -> exit -> the destination
+                                    DNS (UDP 53) -> DNS over TCP through the tunnel
+local SOCKS5 (proxy mode) ----------------------------------^
+```
+
+Every socket the tunnel itself opens goes through `Protector.Protect(fd)` first (Android: `VpnService.protect`), and the exit's name is
+looked up through protected "bootstrap" resolvers, so the tunnel never loops into its own VPN.
+
+## API (gomobile types only)
+
+| Call | Does |
+|---|---|
+| `Start(profileJSON, tunFd, protector) error` | start; `tunFd >= 0` = VPN mode, `tunFd < 0` = proxy mode (needs `proxy_listen`) |
+| `Stop()`, `Running() bool` | stop (waits up to 5 s) / state |
+| `Reconnect()` | drop all sessions now (call on a network change) |
+| `Stats() string` | JSON: running, carrier, sessions, streams, stream_errors, uptime_s, and in VPN mode tcp_opened, tcp_failed, ipv6_refused, dns_queries, dns_failed, udp_dropped |
+| `Probe(profileJSON, carrier, protector) string` | path test (echo ladder, soak, speed) as JSON, without a running tunnel |
+| `ParsePair(code) (string, error)` | check a code, JSON without the secret |
+| `SetLogger(logger)`, `Version()` | log lines to the app / core version |
+
+The profile JSON is documented at the top of `mobile.go`. Only a pair code (`hstun-pair:`, with the secret) can start a tunnel.
+
+## What the exit needs
+
+The device sends each connection to its real destination, so the exit must allow that: in its `server.toml`
+
+```toml
+[socks_exit]
+enabled      = true
+deny_private = true   # keep: strangers must not reach the exit's own network
+```
+
+(`hstun-ctl` does not set this yet; it is the first item of phase 2 of `docs/android-client-plan.md`.)
+
+## Limits
+
+TCP only: UDP other than DNS is refused, so apps that need UDP (calls, games) do not work and QUIC falls back to TCP. IPv6
+connections are refused so they cannot leak around the tunnel; apps use IPv4.
+
+## Build
+
+Tests (Linux, no root: the TUN is a socket pair and a second netstack plays the device):
+
+```bash
+go test -race ./mobile/ ./internal/tun/ ./internal/pair/
+```
+
+Android library (needs the Android SDK and NDK; CI job `android` builds it on every push):
+
+```bash
+GOFLAGS=-mod=mod go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+gomobile init
+gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 24 -javapkg org.hstun -o hstun-core.aar ./mobile
+```

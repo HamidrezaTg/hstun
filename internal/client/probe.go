@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"sort"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -29,6 +31,9 @@ type ProbeOptions struct {
 	Soak        time.Duration // one small echo per second for this long (0 = skip)
 	BulkDown    int           // bytes downloaded for the speed figure (0 = skip)
 	BulkUp      int           // bytes uploaded for the speed figure (0 = skip)
+	// Control and Resolver are passed to SetDialer (a device keeps the probe's sockets out of its VPN).
+	Control  func(network, address string, rc syscall.RawConn) error
+	Resolver *net.Resolver
 }
 
 // DefaultSizes is the escalation ladder: the per-connection cuts seen on real
@@ -90,6 +95,7 @@ func Probe(ctx context.Context, cfg *config.ClientFile, log *slog.Logger, po Pro
 		res.Error = err.Error()
 		return res
 	}
+	c.SetDialer(po.Control, po.Resolver)
 	t0 := time.Now()
 	conn, err := c.dialCarrier(ctx, po.Carrier)
 	if err != nil {
