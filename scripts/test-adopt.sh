@@ -115,6 +115,34 @@ J=$("$T/bin/hstun-ctl" show-join --no-secret); [ "${J#hstun-join:}" != "$J" ] ||
 echo "${J#hstun-join:}" | base64 -d | grep -q "server=hel.example.org:2083" || fail "join content"
 ok "status and show-join work on adopted instances"
 
+# 3b. decoy regenerate on adopted exits: only into an existing decoy_dir, never editing their config
+echo "old page" >"$T/www/decoy/index.html"
+cp "$T/etc/hstun/server.toml" "$T/server.mid"
+"$T/bin/hstun-ctl" decoy regenerate --kind blog >"$T/regen.log" 2>&1 || { cat "$T/regen.log"; fail "regenerate on the adopted exit"; }
+[ -s "$T/www/decoy/404.html" ] && [ "$(cat "$T/www/decoy.prev/index.html")" = "old page" ] || fail "regenerate did not write the new site or keep the old one as .prev"
+cmp -s "$T/etc/hstun/server.toml" "$T/server.mid" || fail "regenerate changed the adopted config"
+cp -p "$T/bin/hstun" "$T/bin.real"
+printf '#!/bin/sh\n[ "$1" = decoy ] && { echo "usage: hstun keygen ..." >&2; exit 2; }\nexec %s "$@"\n' "$T/bin.real" >"$T/bin/hstun"
+"$T/bin/hstun-ctl" decoy regenerate >"$T/regen-old.log" 2>&1 || { cat "$T/regen-old.log"; fail "regenerate with a binary that has no generator"; }
+has "$T/regen-old.log" "using the one in the release"
+grep -q 'exec ' "$T/bin/hstun" || fail "regenerate replaced the binary the units run"
+cp -p "$T/bin.real" "$T/bin/hstun"
+mv "$T/www/decoy" "$T/www/decoy.away"
+if "$T/bin/hstun-ctl" decoy regenerate >"$T/regen2.log" 2>&1; then fail "regenerate created a missing decoy_dir of an adopted exit"; fi
+has "$T/regen2.log" "only regenerates into an existing directory"
+[ ! -e "$T/www/decoy" ] || fail "regenerate created the directory anyway"
+mv "$T/www/decoy.away" "$T/www/decoy"
+mkdir -p "$T/etc/hstun-nd"; "$T/old/hstun" keygen -out "$T/etc/hstun-nd/secret" >/dev/null
+sed -e '/^decoy_dir/d' -e "s#$T/etc/hstun/secret#$T/etc/hstun-nd/secret#" -e 's/24083/24084/' -e 's/9199/9197/' "$T/etc/hstun/server.toml" >"$T/etc/hstun-nd/server.toml"
+printf '[Service]\nExecStart=%s/bin/hstun server -config %s/etc/hstun-nd/server.toml\n' "$T" "$T" >"$T/systemd/hstun-nd-server.service"
+./install.sh adopt --unit hstun-nd-server.service >/dev/null 2>&1 || fail "adopt of the exit without decoy_dir"
+cp "$T/etc/hstun-nd/server.toml" "$T/nd.before"
+if "$T/bin/hstun-ctl" --name nd decoy regenerate >"$T/regen3.log" 2>&1; then fail "regenerate ran on an exit without decoy_dir"; fi
+has "$T/regen3.log" "no decoy_dir"
+cmp -s "$T/etc/hstun-nd/server.toml" "$T/nd.before" || fail "regenerate edited the config of an exit without decoy_dir"
+"$T/bin/hstun-ctl" --name nd forget --yes >/dev/null 2>&1; rm -rf "$T/etc/hstun-nd" "$T/systemd/hstun-nd-server.service"
+ok "decoy regenerate on adopted exits: into the existing decoy_dir with .prev; no decoy_dir or a missing one is refused, configs untouched"
+
 # 4. an install must never overwrite an adopted or unmanaged setup
 if ./install.sh exit --yes --forward-target 127.0.0.1:1 >"$T/guard.log" 2>&1; then fail "install over adopted succeeded"; fi
 has "$T/guard.log" "was adopted"

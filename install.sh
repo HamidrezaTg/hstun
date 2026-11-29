@@ -227,6 +227,7 @@ SOCKS_EXIT="" UDP="" USERS="" USER_TOKEN="" USER_SUB="" USER_LABEL="" EXPIRES=""
 SCAN_TRIES="" DOCTOR_RUNNING="" SCAN_ARGS=()
 FOLLOW=0 PURGE=0 ALL=0 IPV6="" FINISH=0 SECRET_OVERRIDE="" EDIT_MODE=0 FILE="" FILE_TEST=0 FORCE=0 RECONFIGURE=0 REINSTALL=0 NEW_CERT=0 CUSTOMIZE=0 SKIP_LOAD="" DRY_RUN=0 ADOPT_ONLY=""
 ADOPTED="" ADOPT_UNITS="" ADOPT_BIN=""
+CLEAN="" DECOY_KIND="" DECOY_SEED="" DECOY_SUB="" CLEAN_HTTP_PORT="${HSTUN_CLEAN_HTTP_PORT:-80}"
 
 set_paths() {
   ETC="$ETC_BASE/hstun${NAME:+-$NAME}"
@@ -236,7 +237,7 @@ set_paths() {
 CONF_KEYS=(ROLE MODE FORWARD_TARGET PORT DOMAIN CERT KEY BACKEND_PORT ADMIN_PORT WS_PATH HTTP_PATH SERVER CARRIER TLS_VERIFY SPKI CONNECT SNI
   FORWARD_LISTEN FORWARD_NAME CONNS CHUNK_PARALLEL SOCKS_LISTEN ALLOW_FROM PUBLIC_ADDR FW_PORTS CONNLIMIT_PORT SELF_SIGNED
   ADOPTED ADOPT_UNITS ADOPT_BIN IPV6 MAX_MBIT MAX_NEW_STREAMS DRAIN_TIMEOUT TLS_FINGERPRINT PADDING TLS_FRAGMENT SESSION_AGE
-  SOCKS_EXIT USERS USER_TOKEN UDP)
+  SOCKS_EXIT USERS USER_TOKEN UDP CLEAN)
 FW_PORTS="" CONNLIMIT_PORT=""
 load_conf() { # saved values only fill what is still empty (flags win)
   [ -f "$ETC/install.conf" ] || return 0
@@ -378,7 +379,7 @@ remove_instance_files() { # units, firewall rules and the certificate hook of th
   done
   sysd daemon-reload
   fw_remove
-  rm -f "/etc/letsencrypt/renewal-hooks/deploy/${UNIT:?}.sh"
+  rm -f "/etc/letsencrypt/renewal-hooks/deploy/${UNIT:?}.sh" "/etc/letsencrypt/renewal-hooks/pre/$UNIT.sh" "/etc/letsencrypt/renewal-hooks/post/$UNIT.sh"
 }
 rollback_fresh() {
   [ "$FRESH" = 1 ] || return 0
@@ -700,6 +701,7 @@ http {
     limit_conn_zone \$binary_remote_addr zone=perip:1m;
     ssl_session_cache shared:SSL:2m;
     ssl_session_timeout 10m;
+$(nginx_clean_http)
     sendfile on;
     keepalive_timeout 75s;
     client_header_timeout 10s;   # also bounds the TLS handshake
@@ -715,6 +717,7 @@ $([ "$IPV6" = 1 ] && echo "        listen [::]:$PORT ssl http2;")
         ssl_protocols TLSv1.2 TLSv1.3;
         limit_conn perip 64;
         client_max_body_size 16m;
+$(nginx_clean_main)
 
         root $DECOY_TARGET;
         index index.html;
@@ -724,11 +727,11 @@ $([ "$IPV6" = 1 ] && echo "        listen [::]:$PORT ssl http2;")
         proxy_buffers 4 64k;
         proxy_busy_buffers_size 64k;
         client_body_buffer_size 128k;
-        error_page 404 @nf;
-        location @nf { return 404; }
+$(nginx_error_page "        ")
 
         location / {
             try_files \$uri \$uri/ =404;
+$(nginx_static "            ")
         }
 
         # WebSocket carrier: only a real upgrade request reaches hstun.
@@ -759,6 +762,7 @@ $([ "$IPV6" = 1 ] && echo "        listen [::]:$PORT ssl http2;")
             proxy_send_timeout 120s;
         }
     }
+$(nginx_clean_servers)
 }
 EOF
 }
@@ -916,13 +920,215 @@ check_conf() { # file mode
 install_decoy() {
   if [ -n "$DECOY_DIR" ]; then DECOY_TARGET="$DECOY_DIR"; return 0; fi
   [ -d "$DECOY_TARGET" ] && return 0
-  install -d -m 0755 "$DECOY_TARGET"; DECOY_CREATED=1
+  DECOY_CREATED=1
+  decoy_generate "$DECOY_TARGET" "${DECOY_SEED:-$(decoy_host_seed)}" || decoy_copy_example
+}
+
+# ---------- decoy site (generated) and clean exit ----------
+decoy_host_seed() { # the default seed: this host and instance, so every host (and every instance on it) has its own site
+  printf '%s/%s%s' "$(hostname 2>/dev/null || echo host)" "$(cat /etc/machine-id 2>/dev/null || true)" "${NAME:+/$NAME}"
+}
+decoy_find_bin() { # [fetch]: sets DECOY_BIN to an hstun that has the decoy command: the installed one, the instance's, or the release's
+  local b
+  DECOY_BIN=""
+  for b in "$BIN_DIR/hstun" "$(inst_bin)"; do
+    if [ -x "$b" ] && "$b" decoy -h 2>&1 | grep -q -- '-kind'; then DECOY_BIN=$b; return 0; fi
+  done
+  [ "${1:-}" = fetch ] || return 1
+  info "the installed hstun has no decoy generator; using the one in the release (the binary your units run is not replaced)"
+  fetch_release
+  [ -x "$STAGE/hstun" ] && "$STAGE/hstun" decoy -h 2>&1 | grep -q -- '-kind' || return 1
+  DECOY_BIN="$STAGE/hstun"
+}
+decoy_generate() { # DIR SEED [replace]: write a generated site to DIR
+  local dir=$1 seed=$2 args=()
+  case "$DECOY_KIND" in "" | blog | docs | portfolio | smallbiz) ;; *) die "--kind must be blog, docs, portfolio or smallbiz" ;; esac
+  decoy_find_bin "${3:+fetch}" || return 1
+  [ -n "$DECOY_KIND" ] && args+=(-kind "$DECOY_KIND")
+  case "$DOMAIN" in "" | *[!A-Za-z0-9.-]*) ;; *) args+=(-domain "$DOMAIN") ;; esac
+  [ -n "${3:-}" ] && args+=(-replace)
+  install -d -m 0755 "${dir%/*}"
+  "$DECOY_BIN" decoy -out "$dir" -seed "$seed" "${args[@]}" >/dev/null || return 1
+  chmod -R u=rwX,go=rX "$dir"
+}
+decoy_copy_example() { # the old static example, for a release without the generator
+  install -d -m 0755 "$DECOY_TARGET"
   cp "$SHARE_DIR/decoy-example/"* "$DECOY_TARGET/"
   # a decoy identical on every host is itself a fingerprint: give each host its own title
   local titles=("Workshop notes" "Garden log" "Bench notes" "Study notes" "Trail journal" "Kitchen notes") t
   t=${titles[$((RANDOM % ${#titles[@]}))]}
   sed -i "s/Field notes/$t/g" "$DECOY_TARGET/index.html" "$DECOY_TARGET/notes.html" "$DECOY_TARGET/about.html" 2>/dev/null || true
   chmod 0644 "$DECOY_TARGET"/*
+}
+# hstun-ctl decoy regenerate [--kind K] [--seed S]: write the site again into the instance's decoy_dir, swapped in at once, the old one kept as DIR.prev
+cmd_decoy() {
+  case "$DECOY_SUB" in
+    regenerate) ;;
+    *) die "usage: hstun-ctl [--name NAME] decoy regenerate [--kind blog|docs|portfolio|smallbiz] [--seed TEXT]" ;;
+  esac
+  need_root; set_paths; need_installed
+  [ "$ROLE" = exit ] || die "the decoy site belongs to an exit; ${NAME:-default} is an entry"
+  local dir prev
+  dir=$(toml_val "$ETC/server.toml" decoy_dir server)
+  if [ -z "$dir" ]; then
+    die "$ETC/server.toml has no decoy_dir: this exit serves the site hstun generates in memory (hstun 0.9 and later; older binaries show a one-page site, so 'hstun-ctl${NAME:+ --name $NAME} update' is all it needs). To serve files instead, write them with '$BIN_DIR/hstun decoy -out $WWW_DIR/hstun${NAME:+-$NAME}-decoy${DOMAIN:+ -domain $DOMAIN}', set decoy_dir in $ETC/server.toml yourself and restart; hstun-ctl does not edit that file here."
+  fi
+  case "$dir" in / | /etc | /etc/* | /usr | /usr/* | /bin | /sbin | /root | /home) die "decoy_dir $dir is not a directory hstun-ctl will replace" ;; esac
+  if [ ! -d "$dir" ]; then
+    [ -n "$ADOPTED" ] && die "decoy_dir $dir does not exist; for an adopted exit hstun-ctl only regenerates into an existing directory"
+    install -d -m 0755 "$dir"
+  fi
+  # the host's seed by default: the same site with newer articles (a maintained site); --seed TEXT for a different one
+  decoy_generate "$dir" "${DECOY_SEED:-$(decoy_host_seed)}" replace || die "could not generate the site"
+  prev="$dir.prev"
+  info "new ${DECOY_KIND:-generated} site in $dir$([ -d "$prev" ] && echo " (the previous one is in $prev)"); it is served at once, no restart needed"
+  if [ -z "$DOMAIN" ]; then info "no domain is known for this exit, so the site has no sitemap.xml"; fi
+  # a managed nginx front written before the site had a 404 page: give it the site's 404 page too
+  if [ -z "$ADOPTED" ] && [ "$MODE" = nginx ] && [ -f "$ETC/nginx.conf" ] && [ -f "$dir/404.html" ] && ! grep -q 'error_page 404 /404.html' "$ETC/nginx.conf"; then
+    DECOY_TARGET=$dir
+    cp -p "$ETC/nginx.conf" "$ETC/nginx.conf.prev"
+    render_nginx_conf
+    if [ "$TEST" != 1 ] && have nginx && ! nginx -t -c "$ETC/nginx.conf" >/dev/null 2>&1; then
+      mv -f "$ETC/nginx.conf.prev" "$ETC/nginx.conf"; warn "the new nginx configuration was rejected; kept the old one (nginx shows its own 404 page)"
+    else
+      sysd reload "$UNIT-nginx.service" || true
+      info "nginx now answers missing paths with the site's 404 page (old configuration: $ETC/nginx.conf.prev)"
+    fi
+  fi
+}
+clean_check_flags() { # --clean: nginx mode on 443 with its own domain, port 80 for the redirect
+  [ "$CLEAN" = 1 ] || return 0
+  [ "$MODE" = nginx ] || die "--clean needs --mode nginx (nginx answers every name and port 80 like an ordinary web server)"
+  [ -n "$DOMAIN" ] || die "--clean needs --domain"
+  [ "$PORT" = 443 ] || warn "--clean on port $PORT: a website lives on 443; anything else stands out (see docs/clean-exit.md)"
+  if port_busy "$CLEAN_HTTP_PORT" && ! [ -f "$ETC/install.conf" ]; then die "--clean serves port $CLEAN_HTTP_PORT (redirect to https), but it is in use; free it first"; fi
+}
+clean_default_cert() { # the certificate for names other than DOMAIN: self-made, names nothing
+  [ "$CLEAN" = 1 ] || return 0
+  if [ -s "$ETC/default-cert.pem" ] && [ -s "$ETC/default-key.pem" ]; then return 0; fi
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$ETC/default-key.pem" -out "$ETC/default-cert.pem" \
+    -days 3650 -subj "/CN=localhost" 2>/dev/null
+  chmod 0600 "$ETC/default-key.pem"; chmod 0644 "$ETC/default-cert.pem"
+}
+clean_acme_hooks() { # certbot --standalone needs port 80, which nginx holds in a clean exit: stop it around a renewal
+  [ "$CLEAN" = 1 ] && [ -n "$ACME" ] && [ -d /etc/letsencrypt ] && [ "$TEST" != 1 ] || return 0
+  install -d /etc/letsencrypt/renewal-hooks/pre /etc/letsencrypt/renewal-hooks/post
+  printf '#!/bin/sh\n# hstun clean exit: free port 80 for certbot --standalone\nsystemctl stop %s-nginx.service\n' "$UNIT" >"/etc/letsencrypt/renewal-hooks/pre/$UNIT.sh"
+  printf '#!/bin/sh\nsystemctl start %s-nginx.service\n' "$UNIT" >"/etc/letsencrypt/renewal-hooks/post/$UNIT.sh"
+  chmod 0755 "/etc/letsencrypt/renewal-hooks/pre/$UNIT.sh" "/etc/letsencrypt/renewal-hooks/post/$UNIT.sh"
+}
+nginx_static() { # INDENT: how nginx serves the decoy files (charset and gzip as the Go server's decoy does)
+  local i=$1
+  printf '%scharset utf-8;\n%sgzip on;\n%sgzip_vary on;\n%sgzip_min_length 256;\n%sgzip_comp_level 1;\n%sgzip_types text/css text/plain text/xml image/svg+xml application/javascript application/json;\n' "$i" "$i" "$i" "$i" "$i" "$i"
+}
+nginx_error_page() { # INDENT: the site's own 404 page for every missing path and every refused tunnel request
+  local i=$1
+  if [ -f "$DECOY_TARGET/404.html" ]; then
+    printf '%serror_page 404 /404.html;\n%slocation = /404.html { internal; charset utf-8; }\n' "$i" "$i"
+  else
+    printf '%serror_page 404 @nf;\n%slocation @nf { return 404; }\n' "$i" "$i"
+  fi
+}
+nginx_clean_http() { if [ "$CLEAN" = 1 ]; then printf '    ssl_session_tickets on;\n'; fi; }
+nginx_clean_main() { if [ "$CLEAN" = 1 ]; then printf '        add_header Strict-Transport-Security "max-age=31536000" always;\n'; fi; }
+nginx_clean_servers() { # the default server (unknown or no SNI) and port 80, both the decoy
+  [ "$CLEAN" = 1 ] || return 0
+  local v6="" v680="" v6r="" redir="https://$DOMAIN"
+  if [ "$IPV6" = 1 ]; then
+    v6="        listen [::]:$PORT ssl http2 default_server;"
+    v680="        listen [::]:$CLEAN_HTTP_PORT default_server;"
+    v6r="        listen [::]:$CLEAN_HTTP_PORT;"
+  fi
+  [ "$PORT" = 443 ] || redir="$redir:$PORT"
+  cat <<NGX
+
+    # clean exit: a client that does not name $DOMAIN (a scanner that only knows the IP) gets the same decoy
+    # with a self-made certificate, so the real name is never shown to it
+    server {
+        listen 0.0.0.0:$PORT ssl http2 default_server;
+$v6
+        server_name _;
+        ssl_certificate     $ETC/default-cert.pem;
+        ssl_certificate_key $ETC/default-key.pem;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        limit_conn perip 64;
+        root $DECOY_TARGET;
+        index index.html;
+$(nginx_error_page "        ")
+        location / {
+            try_files \$uri \$uri/ =404;
+$(nginx_static "            ")
+        }
+    }
+
+    # port $CLEAN_HTTP_PORT: the domain is redirected to https, anything else sees the decoy over plain http
+    server {
+        listen 0.0.0.0:$CLEAN_HTTP_PORT default_server;
+$v680
+        server_name _;
+        root $DECOY_TARGET;
+        index index.html;
+$(nginx_error_page "        ")
+        location / {
+            try_files \$uri \$uri/ =404;
+$(nginx_static "            ")
+        }
+    }
+    server {
+        listen 0.0.0.0:$CLEAN_HTTP_PORT;
+$v6r
+        server_name $DOMAIN;
+        location / { return 301 $redir\$request_uri; }
+    }
+NGX
+}
+ss_listeners() { # "address port" of every listening TCP socket (HSTUN_TEST_SS: a file with ss -ltnH output, for tests)
+  local out
+  if [ -n "${HSTUN_TEST_SS:-}" ]; then out=$(cat "$HSTUN_TEST_SS"); else out=$(ss -ltnH 2>/dev/null || true); fi
+  awk '{ la=$4; n=split(la, a, ":"); port=a[n]; addr=substr(la, 1, length(la) - length(port) - 1); gsub(/[][]/, "", addr); sub(/%.*/, "", addr); print addr, port }' <<<"$out"
+}
+private_addr() { # true for loopback, private, CGNAT/Tailscale and link-local addresses
+  case "$1" in
+    127.* | 10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | 169.254.* | ::1 | fe80:* | fc* | fd*) return 0 ;;
+    100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*) return 0 ;;
+  esac
+  return 1
+}
+doctor_clean_exit() { # hstun-ctl doctor --clean (always for an exit installed with --clean)
+  echo "Clean exit (docs/clean-exit.md):"
+  local addr port others="" seen=" " p
+  if [ "${PORT:-}" = 443 ]; then chk ok "clean exit: the public port is 443"; else chk warn "clean exit: the public port is ${PORT:-unknown}, not 443" "a website lives on 443; another port is easy to single out"; fi
+  while read -r addr port; do
+    [ -n "$port" ] || continue
+    if private_addr "$addr"; then continue; fi
+    case " $port " in " ${PORT:-x} " | " 22 ") continue ;; esac
+    if [ "$CLEAN" = 1 ] && [ "$MODE" = nginx ] && [ "$port" = "$CLEAN_HTTP_PORT" ]; then continue; fi
+    p="$(bracket "${addr:-*}"):$port"
+    case "$seen" in *" $p "*) continue ;; esac
+    seen="$seen$p "; others="$others $p"
+  done < <(ss_listeners)
+  if [ -z "$others" ]; then chk ok "clean exit: no other public listeners (ssh on 22 aside)"
+  else chk warn "clean exit: other public listeners:$others" "an address that also answers on proxy-like ports is easy to classify; move them to another host or bind them to loopback or Tailscale"; fi
+  local cert=${CERT:-$ETC/cert.pem}
+  if [ -r "$cert" ]; then
+    if openssl verify -untrusted "$cert" "$cert" >/dev/null 2>&1; then chk ok "clean exit: the certificate is from a CA"
+    else chk warn "clean exit: the certificate is not from a CA (self-signed or incomplete chain)" "use --acme (Let's Encrypt) or a CA-issued certificate for the domain"; fi
+  else chk warn "clean exit: cannot read the certificate $cert" "run as root"; fi
+  if [ -z "$DOMAIN" ]; then chk warn "clean exit: no domain" "a clean exit is a website under its own name"
+  else
+    local ips mine ip bad=""
+    ips=$(getent ahostsv4 "$DOMAIN" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ')
+    mine=" ${HSTUN_TEST_ADDRS:-$(ip -4 -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | tr '\n' ' ') $(detect_addr)} "
+    if [ -z "$ips" ]; then chk warn "clean exit: $DOMAIN does not resolve" "create its A record"
+    else
+      for ip in $ips; do [[ "$mine" == *" $ip "* ]] || bad="$bad $ip"; done
+      if [ -z "$bad" ]; then chk ok "clean exit: $DOMAIN resolves to this host"; else chk warn "clean exit: $DOMAIN resolves to$bad, not to this host" "point the A record at this host (no CDN in front of a clean exit)"; fi
+    fi
+  fi
+  if [ "$MODE" = nginx ] && [ -r "$ETC/nginx.conf" ]; then
+    if grep -q 'default_server' "$ETC/nginx.conf" && grep -q 'ssl_session_tickets on' "$ETC/nginx.conf"; then chk ok "clean exit: nginx answers unknown names with the decoy (own certificate), session tickets on"
+    else chk warn "clean exit: nginx is not set up as a clean exit" "install.sh exit --reconfigure --mode nginx --port 443 --domain D --clean"; fi
+  fi
 }
 
 # ---------- roles ----------
@@ -999,6 +1205,7 @@ install_exit() {
   case "$MODE" in
     nginx)
       ask DOMAIN "Domain that points at this host (for the certificate)" ""
+      if [ "$CLEAN" = 1 ]; then PORT=${PORT:-443}; fi
       ask PORT "Public TLS port" "$(port_busy 443 && echo 2083 || echo 443)"
       BACKEND_PORT=${BACKEND_PORT:-$(free_port 24083)}
       ensure_cmds nginx openssl ;;
@@ -1015,11 +1222,13 @@ install_exit() {
       ensure_cmds openssl ;;
   esac
   [ "$MODE" != cloudflared ] && port_busy "$PORT" && ! [ -f "$ETC/install.conf" ] && die "port $PORT is already in use; pick another with --port"
+  clean_check_flags
 
   fetch_release; install_files; ensure_user_account
   prepare_dirs
   WS_PATH=${WS_PATH:-$(rand_path)}; HTTP_PATH=${HTTP_PATH:-$(rand_path)}
   make_secret
+  clean_default_cert
   ADMIN_PORT=${ADMIN_PORT:-9109}
 
   case "$MODE" in
@@ -1059,9 +1268,10 @@ systemctl restart $UNIT-server.service
 EOF
     chmod 0755 "/etc/letsencrypt/renewal-hooks/deploy/$UNIT.sh"
   fi
+  clean_acme_hooks
 
   case "$MODE" in
-    nginx) fw_allow "$PORT"; fw_connlimit "$PORT" ;;
+    nginx) fw_allow "$PORT"; fw_connlimit "$PORT"; if [ "$CLEAN" = 1 ]; then fw_allow "$CLEAN_HTTP_PORT"; fi ;;
     direct) fw_allow "$PORT"; [ -z "$ALLOW_FROM" ] && fw_connlimit "$PORT" || true ;;
   esac
   save_conf
@@ -1388,7 +1598,7 @@ cmd_uninstall() {
   [ -n "$ADOPTED" ] && info "firewall rules and certificates of an adopted instance were not created by hstun-ctl and are left in place"
   if [ "$PURGE" = 1 ]; then
     [ -n "$ADOPT_BIN" ] && [ "$ADOPT_BIN" != "$BIN_DIR/hstun" ] && rm -f "$ADOPT_BIN" "$ADOPT_BIN.prev"
-    rm -rf "${ETC:?}"; [ -d "$DECOY_TARGET" ] && [ -z "$DECOY_DIR" ] && rm -rf "${DECOY_TARGET:?}"
+    rm -rf "${ETC:?}"; [ -d "$DECOY_TARGET" ] && [ -z "$DECOY_DIR" ] && rm -rf "${DECOY_TARGET:?}" "${DECOY_TARGET:?}.prev"
     info "removed $ETC (configuration, secret and certificate)"
     case "$ORIG_PWD/" in "$ETC"/*) warn "your shell was inside $ETC, which no longer exists. Run: cd /" ;; esac
     local left=0 d
@@ -1736,6 +1946,7 @@ cmd_doctor() { # read-only checks of this host and one instance
       elif [[ " $mine " == *" $ip "* ]]; then chk ok "$DOMAIN resolves to this host ($ip)"
       else chk warn "$DOMAIN resolves to $ip, not to an address of this host" "fine behind NAT or a CDN, otherwise fix the DNS record"; fi
     fi
+    if [ "$CLEAN" = 1 ]; then doctor_clean_exit; fi
     if [ "$TEST" != 1 ] && ufw_active && [ "$MODE" != cloudflared ]; then
       if ufw status | grep -qE "^$port(/tcp)?[[:space:]]"; then chk ok "ufw allows port $port"; else chk warn "no ufw rule for port $port" "ufw allow $port/tcp"; fi
     fi
@@ -2107,12 +2318,13 @@ hstun installer/manager $INSTALLER_VERSION
   install.sh entry [flags]            install the client side
   install.sh adopt [--dry-run] [--unit U]   register hand-installed hstun units (writes one small file per instance, changes nothing else)
   hstun-ctl status|test|doctor|logs|restart|edit|update|rollback|show-join|show-secret|backup|restore|user|scan-edges|uninstall|clean|forget|version   (installed by the first run)
-    test       end-to-end check of the tunnel         doctor   checks of this host, certificate, DNS, firewall, then test
+    test       end-to-end check of the tunnel         doctor [--clean]   checks of this host, certificate, DNS, firewall, then test
     edit       change settings, undone if the tunnel does not come back
     clean      remove leftovers of an install that stopped half-way (backs them up first)
     rollback   go back to the previous binary          backup FILE / restore FILE [--test]   all instances in one private archive
     rotate-secret [--finish | --join CODE]   new secret without downtime (exit starts, entries follow, exit finishes)
     pin VERSION | pin --clear   make update install exactly one release (keep every host on the same one)
+    decoy regenerate [--kind blog|docs|portfolio|smallbiz] [--seed S]   (exit) write the generated decoy again (newer articles; --seed S for another look), old one kept as .prev
     scan-edges [IP | CIDR | A.B.C.D-N ...] [--tries N]   (entry) rank edge IPs for --connect from this host; changes nothing
     user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N] [--connect IP:443,...] | user list | user revoke NAME
                one key and pair code (and QR) per person for the device apps; revoking takes effect in seconds
@@ -2122,6 +2334,8 @@ Exit:      --socks-exit (let device apps reach any public destination; user add 
            --udp off|dns|on (UDP through the SOCKS exit: dns = port 53 only, the default; on = calls and games too)
            --mode nginx|direct|cloudflared   --forward-target HOST:PORT   --port N   --domain D
            --cert FILE --key FILE | --acme [--email E]   --allow-from CIDR[,CIDR]   --decoy-dir DIR   --public-addr ADDR   --backend-port N
+           --decoy-kind blog|docs|portfolio|smallbiz (the generated decoy site; default: picked per host)
+           --clean (nginx on 443: unknown names get the decoy with a self-made certificate, port 80 redirects, HSTS; docs/clean-exit.md)
 Entry:     --join STRING   --server HOST:PORT   --carrier ws|http|chunk|auto   --ws-path P   --http-path P
            (through a CDN from Iran only chunk works: the path cuts every connection after a few tens of KB)
            --secret-file FILE | --secret-from USER@HOST[:SSHPORT]   --tls-verify system|spki   --spki HEX
@@ -2146,7 +2360,7 @@ EOF
 CMD=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    exit | entry | status | logs | restart | update | show-join | show-secret | uninstall | clean | adopt | forget | test | doctor | edit | rollback | backup | restore | rotate-secret | pin | user | scan-edges | version | menu | help) CMD=$1 ;;
+    exit | entry | status | logs | restart | update | show-join | show-secret | uninstall | clean | adopt | forget | test | doctor | edit | rollback | backup | restore | rotate-secret | pin | user | scan-edges | decoy | version | menu | help) CMD=$1 ;;
     install) ;;
     --name) NAME=$2; shift ;;
     --yes | -y) YES=1 ;;
@@ -2164,6 +2378,9 @@ while [ $# -gt 0 ]; do
     --email) EMAIL=$2; shift ;;
     --allow-from) ALLOW_FROM=$2; shift ;;
     --decoy-dir) DECOY_DIR=$2; shift ;;
+    --kind | --decoy-kind) DECOY_KIND=$2; shift ;;
+    --seed) DECOY_SEED=$2; shift ;;
+    --clean) CLEAN=1 ;;
     --public-addr) PUBLIC_ADDR=$2; shift ;;
     --join) JOIN=$2; shift ;;
     --server) SERVER=$2; shift ;;
@@ -2218,6 +2435,7 @@ while [ $# -gt 0 ]; do
        elif [ "$CMD" = user ] && [ -z "$USER_SUB" ]; then USER_SUB=$1
        elif [ "$CMD" = user ] && [ -z "$USER_LABEL" ]; then USER_LABEL=$1
        elif [ "$CMD" = scan-edges ]; then SCAN_ARGS+=("$1")
+       elif [ "$CMD" = decoy ] && [ -z "$DECOY_SUB" ]; then DECOY_SUB=$1
        else die "unknown argument: $1 (see: install.sh help)"; fi ;;
   esac
   shift
@@ -2248,6 +2466,7 @@ case "$CMD" in
   rotate-secret) cmd_rotate_secret ;;
   pin) cmd_pin ;;
   scan-edges) cmd_scan_edges ;;
+  decoy) cmd_decoy ;;
   version) cmd_version ;;
   help) usage ;;
   menu | "") if [ -n "$TTY" ]; then menu; else usage; fi ;;
