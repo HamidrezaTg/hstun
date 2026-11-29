@@ -3,7 +3,11 @@
 # on every carrier, each moving 1 MB through the tunnel and back. Padding, cookies, the browser ClientHello, session
 # rotation and the capability stream all have to degrade quietly against a peer that does not know them.
 # UDP (0.7.0): a new exit announces udp, an old entry ignores it; a new entry against an old exit sees no udp and
-# refuses SOCKS5 UDP ASSOCIATE (command not supported) while TCP keeps working; new against new carries UDP.
+# refuses SOCKS5 UDP ASSOCIATE (command not supported) while TCP keeps working; new against new carries UDP. Against a
+# 0.7.x peer, which carries UDP itself, both directions carry it.
+# Realtime (0.8): a new entry opens a second session for a call (SOCKS5 UDP to a STUN port); an old exit takes it as
+# just another session and the call's datagrams go over it (needs 127.0.0.1:3478 free; skipped otherwise). The probe's
+# UDP echo: an old exit refuses it ("udp: not supported").
 #
 #   HSTUN_OLD=/path/to/older/hstun scripts/test-compat.sh        (needs the new binary: scripts/package.sh, or go build)
 #
@@ -18,6 +22,10 @@ trap cleanup EXIT
 NEW="$T/hstun-new"
 go build -mod=vendor -o "$NEW" ./cmd/hstun
 echo "new: $("$NEW" version), old: $("$HSTUN_OLD" version)"
+# does the old binary carry UDP itself (0.7.0 and later)?
+OLD_UDP=0
+old_v=$("$HSTUN_OLD" version | grep -o '[0-9]*\.[0-9]*\.[0-9]*' | head -1)
+if [ "$(printf '%s\n0.7.0\n' "$old_v" | sort -V | head -1)" = 0.7.0 ]; then OLD_UDP=1; fi
 base=$((20000 + RANDOM % 20000))
 ok() { echo "ok   $*"; }
 fail() { echo "FAIL $*" >&2; exit 1; }
@@ -139,8 +147,8 @@ EOF
     if python3 "$T/rt.py" "$fwd" 2048 2>/dev/null; then up=1; break; fi
     sleep 0.5
   done
-  [ "$up" = 1 ] || { cat "$T/s$i.log" "$T/c$i.log" | tail -20; fail "$label ($carrier): no traffic"; }
-  python3 "$T/rt.py" "$fwd" 1048576 || { tail -20 "$T/s$i.log" "$T/c$i.log"; fail "$label ($carrier): 1 MB did not come back intact"; }
+  [ "$up" = 1 ] || { cat "$T/s$i.log" "$T/c$i.log" | tail -n 20; fail "$label ($carrier): no traffic"; }
+  python3 "$T/rt.py" "$fwd" 1048576 || { tail -n 20 "$T/s$i.log" "$T/c$i.log"; fail "$label ($carrier): 1 MB did not come back intact"; }
   # a second burst after a pause: the capability stream and padding must not disturb a running session
   sleep 2; python3 "$T/rt.py" "$fwd" 300000 || fail "$label ($carrier): second transfer failed"
   kill "$cp" "$sp" 2>/dev/null || true; wait "$cp" "$sp" 2>/dev/null || true
@@ -150,7 +158,7 @@ EOF
 udp_scenario() {
   local xbin=$1 ebin=$2 carrier=$3 expect=$4 label=$5 i port sp udpkey=""
   i=$((i_next++)); port=$((base + 10 + i * 4)); sp=$((port + 1))
-  [ "$xbin" = "$NEW" ] && udpkey='udp          = "on"'
+  if [ "$xbin" = "$NEW" ] || [ "$OLD_UDP" = 1 ]; then udpkey='udp          = "on"'; fi
   cat >"$T/s$i.toml" <<EOF
 [server]
 role         = "exit"
@@ -192,19 +200,102 @@ EOF
   done
   if [ "$up" != 1 ]; then
     python3 "$T/socksudp.py" "$sp" $((base + 2)) $((base + 1)) "$expect" || true
-    tail -20 "$T/s$i.log" "$T/c$i.log"
+    tail -n 20 "$T/s$i.log" "$T/c$i.log"
     fail "$label ($carrier): udp $expect"
   fi
   kill "$cp" "$xp" 2>/dev/null || true; wait "$cp" "$xp" 2>/dev/null || true
   ok "$label, carrier $carrier, udp $expect"
 }
+# A call through a new entry: SOCKS5 UDP to 127.0.0.1:3478 (a STUN port, so the association is realtime) must go over a
+# second session (the realtime session) and work. $1 = exit binary, $2 = carrier, $3 = label
+rt_scenario() {
+  local xbin=$1 carrier=$2 label=$3 i port sp xa ca
+  i=$((i_next++)); port=$((base + 10 + i * 4)); sp=$((port + 1)); xa=$((port + 2)); ca=$((port + 3))
+  cat >"$T/s$i.toml" <<EOF
+[server]
+role         = "exit"
+listen       = "127.0.0.1:$port"
+tls_cert     = "$T/cert.pem"
+tls_key      = "$T/key.pem"
+carriers     = ["ws", "http"]
+ws_path      = "/q1/ws$i"
+http_path    = "/q1/h$i"
+secret_files = ["$T/secret"]
+admin_listen = "127.0.0.1:$xa"
+[socks_exit]
+enabled      = true
+deny_private = false
+udp          = "on"
+EOF
+  cat >"$T/c$i.toml" <<EOF
+[client]
+role         = "entry"
+server       = "127.0.0.1:$port"
+carrier      = "$carrier"
+ws_path      = "/q1/ws$i"
+http_path    = "/q1/h$i"
+conns        = 1
+secret_file  = "$T/secret"
+name         = "compat"
+tls_verify   = "ca_file"
+ca_file      = "$T/cert.pem"
+admin_listen = "127.0.0.1:$ca"
+[socks]
+enabled = true
+listen  = "127.0.0.1:$sp"
+EOF
+  "$xbin" server -config "$T/s$i.toml" >"$T/s$i.log" 2>&1 & local xp=$!; pids+=("$xp")
+  sleep 0.7
+  "$NEW" client -config "$T/c$i.toml" >"$T/c$i.log" 2>&1 & local cp=$!; pids+=("$cp")
+  local up=0
+  for _ in $(seq 1 40); do
+    if python3 "$T/socksudp.py" "$sp" 3478 $((base + 1)) echo 2>/dev/null; then up=1; break; fi
+    sleep 0.5
+  done
+  [ "$up" = 1 ] || { tail -n 20 "$T/s$i.log" "$T/c$i.log"; fail "$label ($carrier): the call's datagrams did not come back"; }
+  python3 "$T/rtcheck.py" "$ca" "$xa" || { tail -n 20 "$T/s$i.log" "$T/c$i.log"; fail "$label ($carrier): the call did not use a second session"; }
+  # the probe's UDP echo: a new exit answers it, an old one refuses it and the probe says "not supported"
+  local want=true; [ "$xbin" = "$NEW" ] || want=false
+  "$NEW" probe -config "$T/c$i.toml" -carrier "$carrier" -soak 0 -idle 0 -bulk 0 -udp 1s -json 2>/dev/null >"$T/p$i.json" || true
+  python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); sys.exit(0 if str(r["udp"]["supported"]).lower() == sys.argv[2] else 1)' "$T/p$i.json" "$want" \
+    || { cat "$T/p$i.json"; fail "$label ($carrier): probe udp supported should be $want"; }
+  kill "$cp" "$xp" 2>/dev/null || true; wait "$cp" "$xp" 2>/dev/null || true
+  ok "$label, carrier $carrier, a call on its own session, probe udp supported=$want"
+}
+cat >"$T/rtcheck.py" <<'PY'
+import json, sys, urllib.request
+get = lambda p: json.load(urllib.request.urlopen("http://127.0.0.1:%s/stats" % p, timeout=5))
+e, x = get(sys.argv[1]), get(sys.argv[2])
+u = e["udp"]
+assert u["realtime"] >= 1 and u["realtime_on_session"] >= 1 and u["realtime_sessions"] == 1, u
+assert len(x["sessions"]) == 2, x["sessions"]
+PY
 i_next=0
+old_udp="refused"; if [ "$OLD_UDP" = 1 ]; then old_udp="echo"; fi
 for c in ws http chunk; do
   scenario "$NEW" "$HSTUN_OLD" "$c" "new exit, old entry"
   scenario "$HSTUN_OLD" "$NEW" "$c" "old exit, new entry"
-  udp_scenario "$NEW" "$HSTUN_OLD" "$c" refused "new exit (udp on), old entry"
-  udp_scenario "$HSTUN_OLD" "$NEW" "$c" refused "old exit, new entry"
+  udp_scenario "$NEW" "$HSTUN_OLD" "$c" "$old_udp" "new exit (udp on), old entry"
+  udp_scenario "$HSTUN_OLD" "$NEW" "$c" "$old_udp" "old exit, new entry"
 done
 udp_scenario "$NEW" "$NEW" ws echo "new exit, new entry"
 udp_scenario "$NEW" "$NEW" chunk echo "new exit, new entry"
+if python3 -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", 3478))' 2>/dev/null; then
+  cat >"$T/stun.py" <<'PY'
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(("127.0.0.1", 3478))
+while True:
+    d, a = s.recvfrom(65535)
+    s.sendto(b"echo:" + d, a)
+PY
+  python3 "$T/stun.py" & pids+=($!); sleep 0.3
+  rt_scenario "$NEW" ws "new exit, new entry"
+  if [ "$OLD_UDP" = 1 ]; then
+    rt_scenario "$HSTUN_OLD" ws "old exit, new entry"
+    rt_scenario "$HSTUN_OLD" http "old exit, new entry"
+  fi
+else
+  echo "skip realtime scenarios: 127.0.0.1:3478 is in use"
+fi
 echo "test-compat: all passed"
