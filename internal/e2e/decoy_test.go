@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"hstun/internal/config"
+	"hstun/internal/decoy"
 )
 
 // To anyone who is not the tunnel, the server is a small static website: the
@@ -71,6 +72,51 @@ func TestServerLooksLikeAWebsite(t *testing.T) {
 	}
 }
 
+// With a generated site in decoy_dir (what the installer writes), every probe of
+// the tunnel paths gets the site's own 404 page, the same bytes as a missing path,
+// and the site itself answers with its files.
+func TestGeneratedSiteProbes(t *testing.T) {
+	dir := t.TempDir()
+	files, err := decoy.Generate(decoy.Options{Seed: "e2e", Kind: "smallbiz", Domain: "shop.example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := decoy.WriteDir(dir, files); err != nil {
+		t.Fatal(err)
+	}
+	page, _ := os.ReadFile(filepath.Join(dir, "404.html"))
+	e := startServerOpt(t, []string{"ws", "http"}, func(c *config.ServerFile) { c.Server.DecoyDir = dir })
+	hc := &http.Client{
+		Timeout:       10 * time.Second,
+		Transport:     &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	do := func(method, path, body string) (int, string, http.Header) {
+		t.Helper()
+		req, _ := http.NewRequest(method, "https://"+e.tunnel+path, strings.NewReader(body))
+		resp, err := hc.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b), resp.Header
+	}
+	for _, p := range []string{"/", "/robots.txt", "/sitemap.xml", "/favicon.ico"} {
+		if code, _, h := do("GET", p, ""); code != 200 || h.Get("ETag") == "" || h.Get("Last-Modified") == "" {
+			t.Errorf("GET %s: %d %v", p, code, h)
+		}
+	}
+	for _, p := range []struct{ method, path, body string }{
+		{"GET", "/nothing-here", ""}, {"GET", "/hs/ws", ""}, {"POST", "/hs/ws", "x"}, {"GET", "/hs/h/o", ""},
+		{"POST", "/hs/h/o", strings.Repeat("A", 70)}, {"POST", "/", "x"}, {"GET", "/404.html", ""}, {"GET", "/.env", ""},
+	} {
+		if code, body, _ := do(p.method, p.path, p.body); code != 404 || body != string(page) {
+			t.Errorf("%s %s: %d, want the site's 404 page", p.method, p.path, code)
+		}
+	}
+}
+
 // Behind a local proxy the server may speak plain HTTP on loopback (no TLS
 // certificate). It must serve the decoy and refuse the tunnel paths the same way.
 func TestPlainBackendBehindLoopbackProxy(t *testing.T) {
@@ -85,7 +131,7 @@ func TestPlainBackendBehindLoopbackProxy(t *testing.T) {
 	}
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(string(b), "Welcome") {
+	if resp.StatusCode != 200 || !strings.Contains(string(b), "<!DOCTYPE html>") { // the built-in generated site
 		t.Fatalf("plain backend / : %d %q", resp.StatusCode, b)
 	}
 	resp, err = hc.Get("http://" + e.tunnel + "/hs/ws")

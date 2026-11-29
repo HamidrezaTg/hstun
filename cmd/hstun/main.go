@@ -39,6 +39,7 @@ func usage() {
   hstun edges  -config FILE [ADDR|CIDR|A.B.C.D-N ...]
                                 rank edge IPs for connect: TLS handshakes with the config's name, loss and time; changes nothing
   hstun userkey -master FILE    make one per-user key (-expires 30d|2027-01-31, -mbit N); prints it: keep the output private
+  hstun decoy  -out DIR          write a generated decoy website (-kind blog|docs|portfolio|smallbiz, -seed S, -domain D, -replace)
   hstun version
 `)
 	os.Exit(2)
@@ -63,6 +64,8 @@ func main() {
 		runEdges(os.Args[2:])
 	case "userkey":
 		userkey(os.Args[2:])
+	case "decoy":
+		runDecoy(os.Args[2:])
 	case "version":
 		fmt.Println("hstun", version)
 	default:
