@@ -60,6 +60,7 @@ More: [docs/modes-and-carriers.md](docs/modes-and-carriers.md). Each carrier wor
 | `hstun-ctl rotate-secret` / `pin VERSION` | new secret without downtime / keep every host on one release |
 | `hstun-ctl uninstall [--purge]` / `clean` | remove an instance / remove leftovers of an install that stopped half-way |
 | `hstun-ctl user add NAME` / `list` / `revoke NAME` | (exit) one key, pair code and QR per person for the phone app; revoking takes effect in seconds |
+| `hstun-ctl watch --status` / `--enable` / `--disable` | down alerts: every 5 min a `test` of each instance, one warning in the journal (`journalctl -t hstun-watch`) when one stays down |
 
 Everything has flags too, so it runs unattended (`--yes`): [docs/install.md](docs/install.md). Re-running the installer on an installed host asks
 whether to keep, change or reinstall: the certificate, secret and paths survive a change, so paired entries keep working. Services you set up by hand
