@@ -47,9 +47,18 @@ What is done (each has a test):
 - **Connection lifetimes.** `session_age` replaces carrier sessions on a random timer, gracefully, so no connection lives for days.
 - **Metadata of the http carrier** travels in cookies named from the secret path, not in `X-Hs-*` headers, and its error
   answers are HTML pages in the decoy's style, not plain-text words. A test checks both.
-- **Browser-like headers** on the http and WebSocket requests follow the chosen profile (User-Agent, Accept-Language,
+- **Browser-like headers** on the http requests follow the chosen profile (User-Agent, Accept-Language,
   Sec-CH-UA and Sec-Fetch-* for Chrome profiles). Go's HTTP client sends headers in alphabetical order, which a browser does not;
   that is only visible after TLS ends (a CDN).
+- **The WebSocket upgrade is Chrome's**, for the Chrome profiles: the 13 header lines Chrome 158 sends, in its order, written by hstun
+  itself on the TLS connection (`internal/carrier/ws/upgrade.go`, golden test against `profiles/chrome158/ws-upgrade.txt`). It offers
+  `permessage-deflate` as Chrome does, but compression is never used: hstun servers decline it, and a server that accepted it makes
+  the dial fail (compressing attacker-influenced data next to secrets leaks lengths, CRIME-style; and ciphertext does not compress).
+  `Origin` is the host name without the port, which a server that checks Origin against an nginx-forwarded Host accepts.
+- **Stream padding** (`vpad1`): the first 8 writes of every tunnelled stream leave as records of drawn sizes, so an inner TLS
+  handshake does not show its ClientHello/ServerHello/Finished pattern in the outer record sizes (see config-reference, `padding`).
+- **Fewer chunk handshakes** (`chunk_reuse`): a chunk connection carries requests up to a byte budget below the path's cut instead of
+  one each, about a quarter of the handshakes per second in the loopback measurement.
 - **Failover by soak.** `carrier = "auto"` counts a carrier as working only after its session stayed up for 20 seconds, so a path
   that lets a few packets through and then drops the flow is left, not kept.
 
@@ -63,10 +72,11 @@ What is **not** done, on purpose or for lack of a way to do it cleanly:
 - With `tls_fingerprint = "go"` the ClientHello is Go's own, so a JA3/JA4 fingerprint identifies "a Go program".
   The default is a browser profile instead (see below). Only the ClientHello is a browser's: after it the
   handshake and the sealed stream are hstun's, and the server side is Go's `crypto/tls` (or nginx).
-- Shaping is light. Padding covers small records and the start of a session (`strong`), not bulk transfers; the inner
-  traffic's own shape (an inner TLS handshake in the first records, many parallel streams) still shows through. A sophisticated
-  classifier could still separate this from web browsing by volume and timing. What would help further is listed in
-  [stealth-plan.md](stealth-plan.md) (Vision-style padding of the first packets of each stream, ECH, pinning).
+- Shaping is light. Padding covers small records, the start of a session (`strong`) and the first 8 writes of each stream
+  (`vpad1`), not bulk transfers; the inner traffic's timing and volume (many parallel streams, request/response rhythm) still show
+  through, and a handshake split over more than 8 writes or one that is padded past its 4 KB budget keeps part of its shape. A
+  sophisticated classifier could still separate this from web browsing by volume and timing. What would help further is listed in
+  [stealth-plan.md](stealth-plan.md) (ECH, pinning).
 - The SNI is sent in clear (TLS 1.3 without ECH); choose a hostname you control.
 
 

@@ -65,8 +65,10 @@ JA4_c is computed with the GREASE signature algorithm dropped; kept, it changes 
   No padding extension (the hello is far over 512 bytes). Extension order is a new permutation on every connection, GREASE first and last.
 - Headers (from the same capture): Sec-CH-UA is `"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"` on fetches. The
   WebSocket upgrade carries **no** `Sec-CH-UA*`, `Sec-Fetch-*` or `Accept` header, but `Origin`, `Cache-Control: no-cache`,
-  `Pragma: no-cache`, `Accept-Encoding: gzip, deflate, br, zstd` and `Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits`;
-  hstun's ws upgrade still sends the fetch-style set (Phase 2).
+  `Pragma: no-cache`, `Accept-Encoding: gzip, deflate, br, zstd` and `Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits`.
+  Status (2026-11-29): the raw request is in `profiles/chrome158/ws-upgrade.txt` (`scripts/capture-chrome-hello.sh -u`), and the ws
+  carrier sends exactly that set in Chrome's order for the Chrome profiles (`TestUpgradeMatchesCapturedChrome`); compression offered,
+  never negotiated.
 - Limits of the measurement: headless Chrome with a fresh profile has no field-trial seed, so a desktop Chrome in an experiment group can
   differ; the certificate was accepted by SPKI hash (`--ignore-certificate-errors-spki-list`), which leaves the hello untouched.
 
@@ -113,8 +115,10 @@ kept, same SNI (over h2 once Phase 2 exists). Tunnel connections then look like 
 ## Phase 4: traffic shape (3 days)
 
 - Vision-style padding of the first records of each tunnelled stream (T12): hides the inner TLS handshake pattern; measured with the TLS-in-TLS metric.
+  Status (2026-11-29): built (`vpad1`, `internal/mux/shape.go`), loopback test `TestShaperHidesTLSHandshakeRecordSizes`; the metric on a real path is not run.
 - Tune `padding = strong` against the Phase 0 browsing reference (size histogram, inter-arrival), reporting a distance score per setting, not by feel.
 - Chunk: a larger per-connection budget wherever the path allows it (adaptive tuning exists, T11), fewer and longer connections; report handshakes per second before and after.
+  Status (2026-11-29): `chunk_reuse` built, default on; loopback through a 20/48 KB cut: 44 handshakes/s off, 12 on. Not yet measured from Iran.
 - Ceiling: a long-lived bidirectional tunnel never matches browsing statistically. This narrows the gap; REALITY-style direct mode (T17) is a separate experiment.
 
 ## Phase 5: server and deployment parity (operational, needs decisions)
