@@ -27,7 +27,7 @@ import (
 	"hstun/internal/server"
 )
 
-var version = "0.6.0"
+var version = "0.7.0"
 
 func usage() {
 	fmt.Fprint(os.Stderr, `usage:
