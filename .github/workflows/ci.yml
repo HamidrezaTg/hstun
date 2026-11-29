@@ -20,6 +20,8 @@ jobs:
           [ "$(printf '%s\n1.26.11\n' "$v" | sort -V | head -1)" = "1.26.11" ] || { echo "Go $v is too old"; exit 1; }
       - run: go vet ./...
       - run: go build -mod=vendor ./...
+      - name: Cross-build and vet for Windows (the desktop core, Wintun)
+        run: GOOS=windows GOARCH=amd64 go build ./... && GOOS=windows GOARCH=amd64 go vet ./...
       - run: scripts/test.sh -short
   shell:
     runs-on: ubuntu-latest
@@ -72,7 +74,7 @@ jobs:
           gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 24 -javapkg org.hstun \
             -ldflags "-s -w -X hstun/mobile.version=${GITHUB_SHA::7}" -o hstun-core.aar ./mobile
           unzip -l hstun-core.aar | grep -E 'classes.jar|libgojni.so'
-          mkdir -p android/app/libs && cp hstun-core.aar android/app/libs/
+          mkdir -p android/androidApp/libs && cp hstun-core.aar android/androidApp/libs/
       - uses: actions/upload-artifact@v4
         with:
           name: hstun-core-aar
@@ -87,6 +89,51 @@ jobs:
         with:
           name: ptunnel-apk
           path: |
-            android/app/build/outputs/apk/debug/*.apk
-            android/app/build/outputs/apk/release/*.apk
+            android/androidApp/build/outputs/apk/debug/*.apk
+            android/androidApp/build/outputs/apk/release/*.apk
+          retention-days: 14
+  windows:
+    # PTunnel for Windows: the core as ptunnel-core.dll (cgo with the runner's MinGW gcc), a smoke test that loads the DLL
+    # and fetches through it in proxy mode against a local exit built from this tree, then the desktop app's tests and
+    # the MSI (unsigned).
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build ptunnel-core.dll and the smoke-test exit
+        shell: bash
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          go build -buildmode=c-shared -ldflags "-s -w -X hstun/mobile.version=${GITHUB_SHA::7}" -o ptunnel-core.dll ./desktop/cdll
+          go build -o smokeexit.exe ./desktop/smokeexit
+          go vet ./desktop/... ./internal/wintun/ ./mobile/
+      - name: Smoke test (the DLL in proxy mode against a local exit)
+        shell: bash
+        run: python scripts/desktop-smoke.py ptunnel-core.dll smokeexit.exe
+      - name: Put the DLLs where the MSI takes them from
+        shell: bash
+        run: |
+          mkdir -p android/desktopApp/native/windows-x64
+          cp ptunnel-core.dll android/desktopApp/native/windows-x64/
+          scripts/fetch-wintun.sh android/desktopApp/native/windows-x64
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Desktop app tests and the MSI
+        shell: bash
+        env:
+          PTUNNEL_NATIVE: ${{ github.workspace }}/android/desktopApp/native/windows-x64
+        run: gradle -p android --no-daemon -Pptunnel.desktopOnly=true :desktopApp:test :desktopApp:packageMsi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ptunnel-msi
+          path: android/desktopApp/build/compose/binaries/main/msi/*.msi
           retention-days: 14
