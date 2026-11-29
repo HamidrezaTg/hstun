@@ -26,6 +26,10 @@ data class Profile(
     val proxyPort: Int = 10808,
     val split: Split = Split.ALL,
     val apps: Set<String> = emptySet(),
+    /** "auto": UDP (and DNS as UDP) when the exit carries it; "off": never. */
+    val udp: String = UDP_AUTO,
+    /** "block": refuse UDP 443 so browsers use TCP; "allow": carry QUIC. */
+    val quic: String = QUIC_BLOCK,
 ) {
     /** The profile JSON the Go core reads (mobile/mobile.go). */
     fun coreJson(): String {
@@ -35,6 +39,8 @@ data class Profile(
         if (padding.isNotEmpty()) o.put("padding", padding)
         if (dns.isNotEmpty()) o.put("dns", dns)
         if (mode == Mode.PROXY) o.put("proxy_listen", "127.0.0.1:$proxyPort")
+        if (udp != UDP_AUTO) o.put("udp", udp)
+        if (quic != QUIC_BLOCK) o.put("quic", quic)
         return o.toString()
     }
 
@@ -43,8 +49,14 @@ data class Profile(
         .put("carrier", carrier).put("fingerprint", fingerprint).put("padding", padding).put("dns", dns)
         .put("mode", mode.name).put("proxyPort", proxyPort).put("split", split.name)
         .put("apps", JSONArray(apps.toList()))
+        .put("udp", udp).put("quic", quic)
 
     companion object {
+        const val UDP_AUTO = "auto"
+        const val UDP_OFF = "off"
+        const val QUIC_BLOCK = "block"
+        const val QUIC_ALLOW = "allow"
+
         fun fromJson(o: JSONObject): Profile {
             val apps = o.optJSONArray("apps")
             return Profile(
@@ -60,6 +72,9 @@ data class Profile(
                 proxyPort = o.optInt("proxyPort", 10808),
                 split = runCatching { Split.valueOf(o.optString("split")) }.getOrDefault(Split.ALL),
                 apps = buildSet { if (apps != null) for (i in 0 until apps.length()) add(apps.getString(i)) },
+                // profiles saved before 0.3.0 have neither key: the defaults
+                udp = if (o.optString("udp") == UDP_OFF) UDP_OFF else UDP_AUTO,
+                quic = if (o.optString("quic") == QUIC_ALLOW) QUIC_ALLOW else QUIC_BLOCK,
             )
         }
     }

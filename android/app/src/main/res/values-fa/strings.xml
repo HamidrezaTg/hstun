@@ -46,7 +46,7 @@
     <string name="tap_to_change">برای انتخاب پروفایل دیگر بزنید</string>
     <string name="carrier_auto">خودکار (ws، سپس http، سپس chunk)</string>
     <string name="carrier_hint">حالت خودکار حامل‌ها را به نوبت امتحان می‌کند و آن را که کار کند نگه می‌دارد. chunk همان حاملی است که از Cloudflare عبور می‌کند.</string>
-    <string name="limits_note">فقط TCP: تماس صوتی و تصویری و بازی‌ها از تونل کار نمی‌کنند. IPv6 مسدود است تا از کنار تونل عبور نکند.</string>
+    <string name="limits_note">DNS و دیگر ترافیک UDP وقتی سرور اجازه دهد از تونل عبور می‌کنند. تماس صوتی و تصویری نیاز دارد که UDP روی سرور روشن باشد و با حامل ws بهتر کار می‌کند. IPv6 مسدود است تا از کنار تونل عبور نکند.</string>
     <string name="delete">حذف</string>
     <string name="delete_title">%1$s حذف شود؟</string>
     <string name="delete_text">کد اتصال از این گوشی پاک می‌شود. برای افزودن دوباره به کد جدید نیاز دارید.</string>
@@ -84,4 +84,21 @@
     <string name="licenses_title">مجوزها</string>
     <string name="channel_tunnel">وضعیت تونل</string>
     <string name="notif_connected">وصل · %1$s · %2$d نشست</string>
+    <string name="udp">UDP (DNS، تماس، بازی)</string>
+    <string name="udp_auto">خودکار: وقتی سرور اجازه دهد</string>
+    <string name="udp_off">خاموش</string>
+    <string name="udp_hint">حالت خودکار DNS و دیگر ترافیک UDP را وقتی سرور اجازه دهد از درون تونل می‌فرستد. حالت خاموش تونل را فقط TCP نگه می‌دارد (DNS همچنان از راه TCP کار می‌کند).</string>
+    <string name="quic">QUIC</string>
+    <string name="quic_block">مسدود: مرورگرها از TCP استفاده می‌کنند، معمولاً سریع‌تر</string>
+    <string name="quic_allow">مجاز</string>
+    <string name="quic_hint">QUIC همان HTTPS روی UDP است. درون این تونل TCP معمولاً سریع‌تر است، پس مسدود بماند مگر برنامه‌ای به QUIC نیاز داشته باشد.</string>
+    <string name="calls_hint_chunk">تماس: حامل chunk نمی‌تواند تماس را منتقل کند. اگر ws در شبکهٔ شما کار می‌کند، برای تماس از ws استفاده کنید.</string>
+    <string name="calls_hint_ws">تماس: ws بهترین حامل برای تماس است. تماس نیاز دارد که سرور UDP را مجاز کرده باشد.</string>
+    <string name="calls_hint_http">تماس: http می‌تواند تماس را منتقل کند، ولی ws بهتر است. تماس نیاز دارد که سرور UDP را مجاز کرده باشد.</string>
+    <string name="calls_hint_auto">تماس: ws بهترین است و chunk نمی‌تواند تماس را منتقل کند. تماس نیاز دارد که سرور UDP را مجاز کرده باشد.</string>
+    <string name="stat_udp_none">UDP: سرور ارائه نمی‌کند</string>
+    <string name="stat_udp_dns">DNS روی UDP</string>
+    <string name="stat_udp_on">UDP روشن است</string>
+    <string name="stat_udp_off">UDP: در این پروفایل خاموش است</string>
+    <string name="stat_udp_counts">جریان‌های UDP %1$d · ارسال %2$d · دریافت %3$d · دورریخته %4$d</string>
 </resources>

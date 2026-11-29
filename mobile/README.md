@@ -19,7 +19,7 @@ looked up through protected "bootstrap" resolvers, so the tunnel never loops int
 | `Start(profileJSON, tunFd, protector) error` | start; `tunFd >= 0` = VPN mode, `tunFd < 0` = proxy mode (needs `proxy_listen`) |
 | `Stop()`, `Running() bool` | stop (waits up to 5 s) / state |
 | `Reconnect()` | drop all sessions now (call on a network change) |
-| `Stats() string` | JSON: running, carrier, sessions, streams, stream_errors, uptime_s, and in VPN mode tcp_opened, tcp_failed, ipv6_refused, dns_queries, dns_failed, udp_dropped |
+| `Stats() string` | JSON: running, carrier, sessions, streams, stream_errors, uptime_s, udp_level (0 none, 1 DNS only, 2 all), udp_assocs, udp_out, udp_in, udp_drops, udp_denied, and in VPN mode tcp_opened, tcp_failed, ipv6_refused, dns_queries, dns_failed, udp_dropped, dns_udp, quic_blocked, udp_flows |
 | `Probe(profileJSON, carrier, protector) string` | path test (echo ladder, soak, speed) as JSON, without a running tunnel |
 | `ProbeSummary(probeJSON) string` | the probe result for people, as JSON: `state` (works, slow, unstable, blocked, error), one `hint` (none, try_chunk, try_other_network, check_code), the speeds |
 | `ExitIP() (string, error)` | the public IP of the exit, by one HTTPS request to `api.ipify.org` through the running tunnel (10 s); only when the user asks |
@@ -42,7 +42,9 @@ deny_private = true   # keep: strangers must not reach the exit's own network
 
 ## Limits
 
-TCP only: UDP other than DNS is refused, so apps that need UDP (calls, games) do not work and QUIC falls back to TCP. IPv6
+UDP (profile `udp`, default `auto`) goes through only when the exit carries it (`[socks_exit] udp`): with `dns` only DNS goes as
+UDP, with `on` other flows too; otherwise DNS falls back to TCP and other UDP is refused. UDP 443 is refused unless `quic = "allow"`,
+so browsers use TCP. In proxy mode `udp` is not read: SOCKS5 UDP ASSOCIATE follows the exit. IPv6
 connections are refused so they cannot leak around the tunnel; apps use IPv4.
 
 ## Build

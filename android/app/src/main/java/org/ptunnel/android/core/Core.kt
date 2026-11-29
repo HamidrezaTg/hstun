@@ -22,6 +22,13 @@ data class Status(
     val streamErrors: Long = 0,
     val dnsQueries: Long = 0,
     val uptime: Long = 0,
+    /** The exit's UDP level (0 none, 1 DNS only, 2 all); null when the core does not report it (older core). */
+    val udpLevel: Int? = null,
+    /** UDP flows (VPN mode) or associations (proxy mode), datagrams out and in, datagrams dropped. */
+    val udpFlows: Long = 0,
+    val udpOut: Long = 0,
+    val udpIn: Long = 0,
+    val udpDrops: Long = 0,
     val error: String? = null,
 )
 
@@ -77,6 +84,9 @@ object Core {
             phase = phase, carrier = o.optString("carrier"), sessions = sessions,
             streams = o.optLong("streams"), streamErrors = o.optLong("stream_errors"),
             dnsQueries = o.optLong("dns_queries"), uptime = o.optLong("uptime_s"),
+            udpLevel = if (o.has("udp_level")) o.optInt("udp_level") else null,
+            udpFlows = if (o.has("udp_flows")) o.optLong("udp_flows") else o.optLong("udp_assocs"),
+            udpOut = o.optLong("udp_out"), udpIn = o.optLong("udp_in"), udpDrops = o.optLong("udp_drops"),
         )
     }
 
