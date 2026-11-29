@@ -223,7 +223,7 @@ ROLE="" MODE="" FORWARD_TARGET="" PORT="" DOMAIN="" CERT="" KEY="" ACME="" EMAIL
 JOIN="" JOIN_SECRET="" NO_SECRET=0 SERVER="" CARRIER="" WS_PATH="" HTTP_PATH="" SECRET_FILE="" SECRET_FROM="" TLS_VERIFY="" SPKI="" CONNECT="" SNI=""
 FORWARD_LISTEN="" FORWARD_NAME="" CONNS="" CHUNK_PARALLEL="" SOCKS_LISTEN="" NO_FW="" ADMIN_PORT="" SELF_SIGNED="" PUBLIC_ADDR=""
 MAX_MBIT="" MAX_NEW_STREAMS="" DRAIN_TIMEOUT="" TLS_FINGERPRINT="" PADDING="" TLS_FRAGMENT="" SESSION_AGE="" MATRIX=0 QUICK=0
-SOCKS_EXIT="" USERS="" USER_TOKEN="" USER_SUB="" USER_LABEL="" EXPIRES="" USER_MBIT=""
+SOCKS_EXIT="" UDP="" USERS="" USER_TOKEN="" USER_SUB="" USER_LABEL="" EXPIRES="" USER_MBIT=""
 SCAN_TRIES="" DOCTOR_RUNNING="" SCAN_ARGS=()
 FOLLOW=0 PURGE=0 ALL=0 IPV6="" FINISH=0 SECRET_OVERRIDE="" EDIT_MODE=0 FILE="" FILE_TEST=0 FORCE=0 RECONFIGURE=0 REINSTALL=0 NEW_CERT=0 CUSTOMIZE=0 SKIP_LOAD="" DRY_RUN=0 ADOPT_ONLY=""
 ADOPTED="" ADOPT_UNITS="" ADOPT_BIN=""
@@ -236,7 +236,7 @@ set_paths() {
 CONF_KEYS=(ROLE MODE FORWARD_TARGET PORT DOMAIN CERT KEY BACKEND_PORT ADMIN_PORT WS_PATH HTTP_PATH SERVER CARRIER TLS_VERIFY SPKI CONNECT SNI
   FORWARD_LISTEN FORWARD_NAME CONNS CHUNK_PARALLEL SOCKS_LISTEN ALLOW_FROM PUBLIC_ADDR FW_PORTS CONNLIMIT_PORT SELF_SIGNED
   ADOPTED ADOPT_UNITS ADOPT_BIN IPV6 MAX_MBIT MAX_NEW_STREAMS DRAIN_TIMEOUT TLS_FINGERPRINT PADDING TLS_FRAGMENT SESSION_AGE
-  SOCKS_EXIT USERS USER_TOKEN)
+  SOCKS_EXIT USERS USER_TOKEN UDP)
 FW_PORTS="" CONNLIMIT_PORT=""
 load_conf() { # saved values only fill what is still empty (flags win)
   [ -f "$ETC/install.conf" ] || return 0
@@ -762,6 +762,7 @@ check_limits() { # --max-mbit, --max-new-streams and --drain-timeout, whichever 
   case "$MAX_NEW_STREAMS" in "") ;; *[!0-9]*) die "--max-new-streams must be a whole number (new streams per second, 0 = no limit)" ;; esac
   case "$DRAIN_TIMEOUT" in "" | [0-9]*s | [0-9]*m) ;; *) die "--drain-timeout must look like 10s or 1m (0s = stop at once)" ;; esac
   case "$PADDING" in "" | off | light | strong) ;; *) die "--padding must be off, light or strong" ;; esac
+  case "$UDP" in "" | off | dns | on) ;; *) die "--udp must be off, dns or on" ;; esac
   case "$TLS_FRAGMENT" in
     "" | off | tcp) ;;
     record | both) warn "tls_fragment=$TLS_FRAGMENT broke a real path (the session came up, then no data moved); kept from the existing settings, but use --tls-fragment tcp or off" ;;
@@ -788,6 +789,10 @@ connect_toml() { # the connect line: a string for one address (as before), an ar
 }
 render_server_toml() {
   local listen tls="" trust="" allow="" lim="" users=""
+  if [ "$UDP" = on ] && [ "$SOCKS_EXIT" != 1 ]; then # UDP goes through the SOCKS exit
+    SOCKS_EXIT=1
+    info "turning on the SOCKS exit: --udp on carries UDP to the destinations device apps and SOCKS clients name"
+  fi
   [ "$USERS" = 1 ] && users="user_master_files = [\"$ETC/user-master\"]
 users_revoked_file = \"$ETC/users-revoked\""
   check_limits
@@ -845,6 +850,8 @@ target = "$FORWARD_TARGET"
 enabled      = $([ "$SOCKS_EXIT" = 1 ] && echo true || echo false)
 deny_private = true
 allow_ports  = []
+# UDP through the SOCKS exit: off, dns (port 53 only, the default) or on (calls, games, QUIC; hstun-ctl edit --udp on)
+udp          = "${UDP:-dns}"
 EOF
 }
 render_client_toml() {
@@ -1235,7 +1242,8 @@ cmd_status() {
   echo "instance   ${NAME:-default}   role $ROLE${MODE:+   mode $MODE}   config $ETC${ADOPTED:+   (adopted)}"
   echo "binary     $("$(inst_bin)" version 2>/dev/null || echo missing)   $(inst_bin)"
   if [ "$ROLE" = entry ]; then echo "carrier    ${CARRIER:-ws}   server ${SERVER:-?}   listens ${FORWARD_LISTEN:-?}"
-  else echo "carriers   ws, http   public ${PORT:-?}${DOMAIN:+   domain $DOMAIN}   forwards to ${FORWARD_TARGET:-?}"; fi
+  else echo "carriers   ws, http   public ${PORT:-?}${DOMAIN:+   domain $DOMAIN}   forwards to ${FORWARD_TARGET:-?}"
+    echo "udp level  $(udp_level "$ETC/server.toml")"; fi
   local u
   for u in $(units_of_instance); do printf '%-40s %s\n' "$u" "$(systemctl is-active "$u" 2>/dev/null || true)"; done
   if [ -n "$ADMIN_PORT" ]; then
@@ -1249,9 +1257,26 @@ cmd_status() {
         jq -r 'select(.edge != null) | "edge       \(.edge) (score \(.edge_score_ms) ms, \(.edge_switches) switches)   " + ([.edges[] | "\(.addr) \(.score_ms)ms \(.fail)fail"] | join(", "))' <<<"$st"
         jq -r 'select(.last_session_end != null) | .last_session_end | "last end   \(.reason)\(if .cause then " (" + .cause + (if .shrunk then ", shrunk" else "" end) + ")" else "" end) on \(.carrier), \(.at)"' <<<"$st"
         jq -r 'select((.session_ends // {}) | length > 0) | "ends       " + ([.session_ends | to_entries[] | "\(.key) \(.value)"] | join(", "))' <<<"$st"
+        # UDP: per key on an exit (summed here), one set on an entry (with the realtime session for calls)
+        jq -r 'select(.udp != null) | .udp | if type == "array" then
+            "udp        associations \(map(.associations)|add // 0) (active \(map(.active)|add // 0))   datagrams out \(map(.datagrams_in)|add // 0) in \(map(.datagrams_out)|add // 0)   drops \(map(.drops)|add // 0)   denied \(map(.denied)|add // 0)   refused \(map(.refused)|add // 0)"
+          else
+            "udp        associations \(.associations // 0) (realtime \(.realtime // 0), on the realtime session \(.realtime_on_session // 0))   realtime sessions \(.realtime_sessions // 0)   datagrams out \(.datagrams_out // 0) in \(.datagrams_in // 0)   drops \(.drops // 0)   denied \(.denied // 0)"
+          end' <<<"$st"
       else echo "$st"; fi
     else echo "admin      http://127.0.0.1:$ADMIN_PORT/stats not answering"; fi
   fi
+}
+udp_level() { # CONFIG: what the exit carries as UDP, from its [socks_exit] section
+  local f=$1 en u
+  en=$(awk '/^\[/{s=($0=="[socks_exit]")} s && /^enabled *=/{print $3; exit}' "$f" 2>/dev/null)
+  u=$(awk '/^\[/{s=($0=="[socks_exit]")} s && /^udp *=/{gsub(/"/,"",$3); print $3; exit}' "$f" 2>/dev/null)
+  if [ "$en" != true ]; then echo "off (the SOCKS exit is off)"; return; fi
+  case "${u:-dns}" in
+    on) echo "on (DNS, calls, games; hstun-ctl edit --udp dns|off to change)" ;;
+    dns) echo "dns (port 53 only; hstun-ctl edit --udp on allows calls)" ;;
+    *) echo "${u}" ;;
+  esac
 }
 cmd_logs() {
   set_paths; need_installed
@@ -1547,22 +1572,28 @@ tcp_ok() { # host port [seconds]
 cmd_test_matrix() { # entry: every carrier x TLS fingerprint through `hstun probe`, with a verdict per row
   [ "$ROLE" = entry ] || die "the matrix runs on the entry host (the restricted side), where the path to the exit is"
   have jq || die "the matrix needs jq"
-  local bin cfg server soak=20 idle=10 bulk=4194304 c f out v ms dn up sl line best="" bestv=0 any=0
+  local bin cfg server soak=20 idle=10 bulk=4194304 udps=5 c f out v ms dn up sl calls line best="" bestv=0 any=0 udpflag=()
   bin=$(inst_bin); cfg=$ETC/client.toml
   "$bin" probe -h 2>&1 | grep -q -- '-carrier' || die "this hstun ($("$bin" version 2>/dev/null)) has no probe command: run hstun-ctl update first"
-  if [ "$QUICK" = 1 ]; then soak=5; idle=3; bulk=1048576; fi
+  if [ "$QUICK" = 1 ]; then soak=5; idle=3; bulk=1048576; udps=3; fi
+  # calls column: a voice-like UDP echo (hstun 0.8 and later); "-" with an older binary here
+  if "$bin" probe -h 2>&1 | grep -q -- '-udp'; then udpflag=(-udp "${udps}s"); fi
   server=$(sed -n 's/^server *= *"\(.*\)"/\1/p' "$cfg" | head -1)
   echo "Path matrix for ${NAME:-default}: $server (soak ${soak}s, idle gap ${idle}s, ${bulk} bytes each way)"
   echo "This opens extra tunnel sessions for a few minutes; the running tunnel is not touched."
-  printf '%-7s %-12s %-9s %9s %9s %9s  %s\n' carrier fingerprint verdict "connect" "down" "up" "notes"
+  printf '%-7s %-12s %-9s %9s %9s %9s %-5s  %s\n' carrier fingerprint verdict "connect" "down" "up" "calls" "notes"
   for c in ${HSTUN_MATRIX_CARRIERS:-ws http chunk}; do # the variables narrow the matrix (tests)
     for f in ${HSTUN_MATRIX_FPS:-go chrome chrome133 chrome_nopq firefox}; do
-      out=$("$bin" probe -config "$cfg" -carrier "$c" -fingerprint "$f" -soak "${soak}s" -idle "${idle}s" -bulk "$bulk" -json 2>/dev/null) || true
+      out=$("$bin" probe -config "$cfg" -carrier "$c" -fingerprint "$f" -soak "${soak}s" -idle "${idle}s" -bulk "$bulk" "${udpflag[@]}" -json 2>/dev/null) || true
       if [ -z "$out" ]; then printf '%-7s %-12s %-9s\n' "$c" "$f" "error"; continue; fi
       v=$(printf '%s' "$out" | jq -r '.verdict'); ms=$(printf '%s' "$out" | jq -r '.connect_ms|floor')
       dn=$(printf '%s' "$out" | jq -r '.down_mbit // 0|.*10|floor|./10'); up=$(printf '%s' "$out" | jq -r '.up_mbit // 0|.*10|floor|./10')
       sl=$(printf '%s' "$out" | jq -r 'if .exit_probe then ([.steps[]|select(.ok|not)|.bytes]|first // empty) as $b | (if $b then "fails at \($b) bytes; " else "" end) + (if .soak_sent>0 then "soak lost \(.soak_lost)/\(.soak_sent)" else "" end) elif .connected then "exit has no probe streams (older than 0.5.0)" else (.error // "") end')
-      printf '%-7s %-12s %-9s %7s ms %6s Mb %6s Mb  %s\n' "$c" "$f" "$v" "$ms" "$dn" "$up" "$sl"
+      calls=$(printf '%s' "$out" | jq -r '.udp.calls // "-"')
+      sl=$(printf '%s' "$out" | jq -r --arg sl "$sl" 'if .udp == null then $sl
+        elif .udp.supported | not then ($sl + (if $sl == "" then "" else "; " end) + "udp: not supported")
+        else ($sl + (if $sl == "" then "" else "; " end) + "udp p95 \(.udp.p95_ms|floor) ms, jitter \(.udp.jitter_ms // 0|floor) ms, loss \(.udp.loss_pct)%" + (if .udp.why then " (" + .udp.why + ")" else "" end)) end')
+      printf '%-7s %-12s %-9s %7s ms %6s Mb %6s Mb %-5s  %s\n' "$c" "$f" "$v" "$ms" "$dn" "$up" "$calls" "$sl"
       if [ "$v" = ok ]; then
         any=1
         # downloads decide the ranking: users download far more than they upload
@@ -2073,6 +2104,7 @@ hstun installer/manager $INSTALLER_VERSION
 
 Common:    --name NAME   --yes   --version X.Y.Z   --repo OWNER/REPO   --no-firewall
 Exit:      --socks-exit (let device apps reach any public destination; user add turns it on)
+           --udp off|dns|on (UDP through the SOCKS exit: dns = port 53 only, the default; on = calls and games too)
            --mode nginx|direct|cloudflared   --forward-target HOST:PORT   --port N   --domain D
            --cert FILE --key FILE | --acme [--email E]   --allow-from CIDR[,CIDR]   --decoy-dir DIR   --public-addr ADDR   --backend-port N
 Entry:     --join STRING   --server HOST:PORT   --carrier ws|http|chunk|auto   --ws-path P   --http-path P
@@ -2087,7 +2119,8 @@ Entry:     --join STRING   --server HOST:PORT   --carrier ws|http|chunk|auto   -
 Limits:    --max-mbit N (exit: megabits per second per key, each direction)   --max-new-streams N (exit: new streams per second per key)
            --drain-timeout 10s (both: how long a stopping service lets connections in flight finish)
 Install:   --reconfigure (change an installed instance)   --reinstall (new certificate, secret, paths)   --new-cert   --customize (entry: ask the advanced questions)
-Test:      test --matrix [--quick]   (entry) try every carrier x TLS fingerprint with echo sizes, an idle gap, a soak and speeds
+Test:      test --matrix [--quick]   (entry) try every carrier x TLS fingerprint with echo sizes, an idle gap, a soak, speeds
+           and a voice-like UDP echo (the calls column: ok, poor or no; calls need udp = on at the exit)
 Manage:    --force (update even when current)   --purge (uninstall)   --all (update)   -f (logs)   --dry-run, --unit NAME (adopt)   --file FILE, --test (backup/restore)   --ipv6 / --no-ipv6 (exit listens on IPv6 too; default: detected)   --no-secret (show-join)
 
 Environment: GITHUB_TOKEN (private repository), HSTUN_REPO, HSTUN_VERSION, HSTUN_TARBALL=FILE (offline), HSTUN_BUILD=1 (build from source).
@@ -2143,6 +2176,7 @@ while [ $# -gt 0 ]; do
     --quick) QUICK=1 ;;
     --max-mbit) MAX_MBIT=$2; shift ;;
     --socks-exit) SOCKS_EXIT=1 ;;
+    --udp) UDP=$2; shift ;;
     --expires) EXPIRES=$2; shift ;;
     --mbit) USER_MBIT=$2; shift ;;
     --max-new-streams) MAX_NEW_STREAMS=$2; shift ;;

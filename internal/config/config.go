@@ -182,6 +182,13 @@ type ClientSection struct {
 	// and does nothing for the chunk carrier, which already uses short connections.
 	SessionAge string `toml:"session_age"`
 
+	// RealtimeSession (entry role): "on" (default) opens a separate carrier session
+	// for realtime UDP associations (calls) while one runs, so downloads on the main
+	// sessions cannot queue voice packets; it is never opened on the chunk carrier and
+	// closes after 2 minutes without realtime associations. "off" keeps them on the
+	// main sessions. The extra session counts against the exit's max_sessions_per_key.
+	RealtimeSession string `toml:"realtime_session"`
+
 	// DisableProbe refuses the measuring streams of `hstun probe` (exit role).
 	DisableProbe bool `toml:"disable_probe"`
 }
@@ -526,6 +533,9 @@ func (f *ClientFile) validate() error {
 	}
 	if err := checkPadding("client", c.Padding); err != nil {
 		return err
+	}
+	if c.RealtimeSession != "" && c.RealtimeSession != "on" && c.RealtimeSession != "off" {
+		return fmt.Errorf("client: realtime_session must be on or off, got %q", c.RealtimeSession)
 	}
 	if c.SessionAge != "" && c.SessionAge != "auto" && c.SessionAge != "off" {
 		if d, err := time.ParseDuration(c.SessionAge); err != nil || d < time.Minute {

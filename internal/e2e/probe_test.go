@@ -91,3 +91,48 @@ func TestProbeBlockedWhenNothingConnects(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// The UDP echo of the probe: voice-like datagrams through the tunnel and back, rated
+// for calls. ok on a clean ws path to an exit with udp = on; no (with figures) when
+// the exit has udp = dns or the carrier is chunk; "not supported" when the exit has
+// no echo (an exit with probes off: the probe stops before it); not ok when the
+// path adds 150 ms each way.
+func TestProbeUDPEcho(t *testing.T) {
+	d := startDirectServerMut(t, []string{"ws", "http"}, false, 256, udpExitMut("on"))
+	po := client.ProbeOptions{Carrier: "ws", Sizes: []int{1 << 10}, UDP: 2 * time.Second}
+	r := runProbe(t, d.clientCfg("ws", 1, d.tunnel, d.certPath), po)
+	u := r.UDP
+	if u == nil || !u.Supported || u.ExitUDP != "on" || u.Sent < 90 || u.Lost != 0 || u.P50Ms <= 0 || u.Calls != "ok" {
+		t.Fatalf("clean ws path: %+v", u)
+	}
+	t.Logf("clean ws: sent %d lost %d p50 %.2f ms p95 %.2f ms jitter %.2f ms", u.Sent, u.Lost, u.P50Ms, u.P95Ms, u.JitterMs)
+
+	po.Carrier = "chunk"
+	r = runProbe(t, d.clientCfg("chunk", 1, d.tunnel, d.certPath), po)
+	if u := r.UDP; u == nil || !u.Supported || u.Calls != "no" || u.Sent == 0 {
+		t.Fatalf("chunk: %+v", u)
+	}
+
+	dns := startDirectServerMut(t, []string{"ws"}, false, 256, udpExitMut("dns"))
+	po.Carrier = "ws"
+	r = runProbe(t, dns.clientCfg("ws", 1, dns.tunnel, dns.certPath), po)
+	if u := r.UDP; u == nil || !u.Supported || u.ExitUDP != "dns" || u.Calls != "no" || u.Lost != 0 {
+		t.Fatalf("udp = dns: %+v", u)
+	}
+
+	off := startDirectServerMut(t, []string{"ws"}, false, 256, func(c *config.ServerFile) { c.Server.DisableProbe = true })
+	r = runProbe(t, off.clientCfg("ws", 1, off.tunnel, off.certPath), po)
+	if u := r.UDP; u != nil {
+		t.Fatalf("probes off: the probe did not stop at the missing echo: %+v", u)
+	}
+
+	if testing.Short() {
+		return
+	}
+	slow, _ := testutil.FlakyBudgetProxy(t, d.tunnel, 1<<30, 1<<30, 0, 150*time.Millisecond)
+	r = runProbe(t, d.clientCfg("ws", 1, slow, d.certPath), po)
+	if u := r.UDP; u == nil || !u.Supported || u.Calls == "ok" || u.P50Ms < 250 {
+		t.Fatalf("300 ms round trip path: %+v", u)
+	}
+	t.Logf("slow path: calls %s (%s), p50 %.0f ms p95 %.0f ms jitter %.0f ms loss %.1f%%", r.UDP.Calls, r.UDP.Why, r.UDP.P50Ms, r.UDP.P95Ms, r.UDP.JitterMs, r.UDP.LossPct)
+}

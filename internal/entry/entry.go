@@ -33,6 +33,7 @@ type Entry struct {
 	Streams, StreamErr atomic.Int64
 	// UDP counts the UDP associations and datagrams.
 	UDP UDPCounters
+	rt  *realtimeRule
 }
 
 func New(hub *Hub, logger *slog.Logger, idle time.Duration, forwards []config.Forward, socks config.SocksSection, maxConnsPerIP int) *Entry {
@@ -40,6 +41,7 @@ func New(hub *Hub, logger *slog.Logger, idle time.Duration, forwards []config.Fo
 		Hub: hub, log: logger, idle: idle, forwards: forwards, socks: socks,
 		perIP: netx.NewIPLimiter(maxConnsPerIP),
 		fwdLn: map[string]net.Listener{},
+		rt:    newRealtimeRule(),
 	}
 }
 

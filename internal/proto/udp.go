@@ -30,6 +30,15 @@ const (
 	CapUDP = "udp"
 	// CapUDPDNS: the exit serves KindUDP streams to port 53 only.
 	CapUDPDNS = "udp53"
+	// CapRealtime: an entry announces it on a session it opened only for realtime
+	// associations (calls). An exit that knows it coalesces its writes on that
+	// session (mux.Coalescer); older exits ignore the word.
+	CapRealtime = "rt"
+
+	// ProbeUDPEcho is the KindProbe payload of a datagram echo: after the reply
+	// byte both directions carry datagram frames and the exit sends every frame
+	// back unchanged. An exit before 0.8 answers ReplyFailure (unknown probe).
+	ProbeUDPEcho = "udpecho"
 
 	// UDPFlagDNS marks an association that only carries DNS (shorter idle timeout).
 	UDPFlagDNS = 1 << 0

@@ -20,6 +20,9 @@ type UDPCounters struct {
 	Assocs         atomic.Int64 // tunnel associations opened
 	Refused        atomic.Int64 // UDP ASSOCIATE requests refused (no exit with udp) or streams the exit refused
 	Denied         atomic.Int64 // datagrams dropped here: QUIC blocked, fragments, a port the exit does not carry, a stranger
+	Realtime       atomic.Int64 // associations opened as realtime (see realtime.go)
+	RealtimeOnRT   atomic.Int64 // of those, the ones that went to a realtime session
+	Learned        atomic.Int64 // destinations learned as voice-like (rule 3)
 }
 
 // UDPStats is the /stats view of the entry's UDP counters.
@@ -28,28 +31,48 @@ func (e *Entry) UDPStats() map[string]int64 {
 	return map[string]int64{
 		"associations": u.Assocs.Load(), "refused": u.Refused.Load(), "denied": u.Denied.Load(),
 		"datagrams_out": u.Out.Load(), "datagrams_in": u.In.Load(), "drops": u.Drops.Load(),
+		"realtime": u.Realtime.Load(), "realtime_on_session": u.RealtimeOnRT.Load(), "realtime_learned": u.Learned.Load(),
+		"realtime_sessions": int64(e.Hub.RealtimeCount()),
 	}
 }
 
 // OpenUDP opens one association through the tunnel to first, with the flags of
-// proto.UDPOpenPayload. The first datagram may be sent at once.
+// proto.UDPOpenPayload. The first datagram may be sent at once. The entry adds
+// proto.UDPFlagRealtime itself when the realtime rule (realtime.go) says so; a
+// realtime association goes to the realtime session when one can be had.
 func (e *Entry) OpenUDP(ctx context.Context, first proto.UDPDest, flags byte) (*dgram.Assoc, error) {
 	need := proto.UDPAll
 	if first.Port == 53 {
 		need = proto.UDPDNS
 	}
+	if flags&proto.UDPFlagDNS == 0 && e.rt.Is(first) {
+		flags |= proto.UDPFlagRealtime
+	}
 	p, err := proto.UDPOpenPayload(flags, first)
 	if err != nil {
 		return nil, err
 	}
-	st, err := e.Hub.OpenUDP(ctx, p, need)
+	rt := flags&proto.UDPFlagRealtime != 0
+	st, onRT, err := e.Hub.OpenUDP(ctx, p, need, rt)
 	if err != nil {
 		e.UDP.Refused.Add(1)
 		return nil, err
 	}
 	e.UDP.Assocs.Add(1)
-	return dgram.New(st, dgram.Options{ExpectReply: true, Counters: &e.UDP.Counters}), nil
+	if rt {
+		e.UDP.Realtime.Add(1)
+		if onRT {
+			e.UDP.RealtimeOnRT.Add(1)
+		}
+	}
+	return dgram.New(st, dgram.Options{
+		ExpectReply: true, Counters: &e.UDP.Counters,
+		OnSend: e.rt.watch(first, flags, func() { e.UDP.Learned.Add(1) }),
+	}), nil
 }
+
+// IsRealtime says whether an association to first would be opened as realtime now.
+func (e *Entry) IsRealtime(first proto.UDPDest) bool { return e.rt.Is(first) }
 
 // udpAllowed says whether a datagram to port may go into the tunnel now.
 func (e *Entry) udpAllowed(port uint16, quicBlocked bool) bool {

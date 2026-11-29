@@ -445,24 +445,40 @@ func (s *Server) runSession(c net.Conn, res *proto.ServerResult, ip string) {
 	sealed.SetPadding(orDefault(s.cfg.Server.Padding, seal.PadLight))
 	var padSeen atomic.Bool
 	var udpLevel atomic.Int32 // what the peer (an exit) announced about KindUDP streams
+	var rtSeen atomic.Bool    // the peer (an entry) opened this session for realtime associations
+	var sessRef atomic.Pointer[entry.Session]
+	// Writes pass straight through unless the entry announces a realtime session:
+	// then they are coalesced as on the entry's side (mux.CoalesceWindow).
+	co := mux.NewCoalescer(sealed, 0)
 	onCaps := func(p string) {
 		if proto.HasCap(p, proto.CapPadding) { // the peer announced that it reads padding
 			sealed.SetPeerPadding(true)
 			padSeen.Store(true)
 		}
 		udpLevel.Store(int32(proto.UDPLevel(p)))
+		if s.exit != nil && proto.HasCap(p, proto.CapRealtime) {
+			co.SetWindow(mux.CoalesceWindow)
+			rtSeen.Store(true)
+			if sp := sessRef.Load(); sp != nil {
+				sp.Realtime.Store(true) // shown in /stats
+			}
+		}
 	}
 	var mopts []mux.Option
 	if res.Carrier == proto.CarrierHTTP {
 		mopts = append(mopts, mux.SlowCarrier())
 	}
-	ms, err := mux.Listener(sealed, 25*time.Second, mopts...)
+	ms, err := mux.Listener(co, 25*time.Second, mopts...)
 	if err != nil {
 		s.log.Error("mux setup failed", "err", err)
 		return
 	}
 	sess := &entry.Session{Name: res.Name, KeyID: res.KeyID, LimitKey: res.LimitKey(), User: res.User, Carrier: res.Carrier, IP: ip, Since: time.Now(), Mux: ms, Padding: padSeen.Load,
 		UDP: func() int { return int(udpLevel.Load()) }}
+	sessRef.Store(sess)
+	if rtSeen.Load() {
+		sess.Realtime.Store(true)
+	}
 	if err := s.hub.Add(sess); err != nil {
 		s.log.Warn("session refused", "ip", ip, "name", res.Name, "err", err)
 		_ = ms.Close()

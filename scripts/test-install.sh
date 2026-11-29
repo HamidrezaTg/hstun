@@ -99,6 +99,12 @@ ok "--ipv6 listens on [::], --no-ipv6 on 0.0.0.0"
 # --- per-key limits, drain timeout, carrier auto ---
 ./install.sh exit --yes --name lim --mode direct --max-mbit 20 --max-new-streams 50 --drain-timeout 5s --forward-target "127.0.0.1:$((base + 1))" --port "$((base + 54))" --backend-port "$((base + 55))" >"$T/lim.log" 2>&1 || { cat "$T/lim.log"; fail "exit with limits"; }
 grep -q '^max_mbit_per_key = 20$' "$T/etc/hstun-lim/server.toml" && grep -q '^max_new_streams_per_sec_per_key = 50$' "$T/etc/hstun-lim/server.toml" && grep -q '^drain_timeout = "5s"$' "$T/etc/hstun-lim/server.toml" || fail "limits are not in server.toml"
+grep -q '^udp          = "dns"$' "$T/etc/hstun-lim/server.toml" || fail "the default udp = dns is not in server.toml"
+./install.sh exit --yes --name udp1 --mode direct --udp on --forward-target "127.0.0.1:$((base + 1))" --port "$((base + 62))" --backend-port "$((base + 63))" >"$T/udp1.log" 2>&1 || { cat "$T/udp1.log"; fail "exit with --udp on"; }
+grep -q '^udp          = "on"$' "$T/etc/hstun-udp1/server.toml" && grep -q '^enabled      = true' "$T/etc/hstun-udp1/server.toml" || fail "--udp on did not write udp = on with the SOCKS exit on"
+"$T/bin/hstun" check -config "$T/etc/hstun-udp1/server.toml" -mode server >/dev/null || fail "server.toml with udp = on is invalid"
+if ./install.sh exit --yes --name udp2 --mode direct --udp all --forward-target "127.0.0.1:$((base + 1))" --port "$((base + 64))" >/dev/null 2>&1; then fail "--udp accepted all"; fi
+./install.sh uninstall --yes --purge --name udp1 >/dev/null 2>&1; rm -rf "${T:?}/etc/hstun-udp2"
 if ./install.sh exit --yes --name lim2 --mode direct --max-mbit fast --forward-target "127.0.0.1:$((base + 1))" --port "$((base + 56))" >/dev/null 2>&1; then fail "--max-mbit accepted a word"; fi
 if ./install.sh exit --yes --name lim2 --mode direct --drain-timeout soon --forward-target "127.0.0.1:$((base + 1))" --port "$((base + 56))" >/dev/null 2>&1; then fail "--drain-timeout accepted a word"; fi
 ./install.sh entry --yes --name au --join "$J" --carrier auto --drain-timeout 3s --forward-listen "127.0.0.1:$((base + 57))" >"$T/au.log" 2>&1 || { cat "$T/au.log"; fail "entry with --carrier auto"; }
@@ -113,7 +119,7 @@ if ./install.sh entry --yes --name fp3 --join "$J" --tls-fragment record --forwa
 if ./install.sh entry --yes --name fp3 --join "$J" --connect "127.0.0.1" --forward-listen "127.0.0.1:$((base + 61))" >/dev/null 2>&1; then fail "--connect accepted an address without a port"; fi
 if ./install.sh entry --yes --name fp2 --join "$J" --tls-fingerprint netscape --forward-listen "127.0.0.1:$((base + 59))" >/dev/null 2>&1; then fail "--tls-fingerprint accepted netscape"; fi
 ./install.sh uninstall --yes --purge --name fp >/dev/null 2>&1; rm -rf "${T:?}/etc/hstun-fp2" "${T:?}/etc/hstun-fp3"
-ok "--max-mbit, --max-new-streams, --drain-timeout, --carrier auto and --tls-fingerprint are written, bad values are refused"
+ok "--max-mbit, --max-new-streams, --drain-timeout, --udp, --carrier auto and --tls-fingerprint are written, bad values are refused"
 
 # --- the printed entry command names this exact release ---
 grep -q "raw.githubusercontent.com/.*/v$(sed -n 's/^INSTALLER_VERSION="\(.*\)"/\1/p' install.sh)/install.sh" "$T/exit.log" || fail "exit summary does not give the versioned installer URL"

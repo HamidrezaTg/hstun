@@ -57,7 +57,8 @@ python3 "$T/echo.py" & pids+=($!); sleep 0.5
 HSTUN_MATRIX_CARRIERS="ws" HSTUN_MATRIX_FPS="go chrome" "$T/bin/hstun-ctl" --name e1 test --matrix --quick >"$T/matrix.log" 2>&1 || { cat "$T/matrix.log"; fail "test --matrix"; }
 grep -Eq '^ws +go +ok ' "$T/matrix.log" && grep -Eq '^ws +chrome +ok ' "$T/matrix.log" || { cat "$T/matrix.log"; fail "matrix rows"; }
 grep -q "Best working row" "$T/matrix.log" && grep -q "A stranger on" "$T/matrix.log" || { cat "$T/matrix.log"; fail "matrix summary"; }
-ok "test --matrix measures carrier x fingerprint rows and names the best one"
+grep -Eq '^carrier +fingerprint +verdict .* calls ' "$T/matrix.log" && grep -Eq '^ws +go +ok .* no .*calls need udp = on' "$T/matrix.log" || { cat "$T/matrix.log"; fail "matrix calls column (the exit has udp = dns: calls no)"; }
+ok "test --matrix measures carrier x fingerprint rows, rates calls and names the best one"
 
 # --- a chunk entry with a connect list: the list becomes a TOML array, status shows the sizes in use next to the
 # configured ones and the edge in use, scan-edges ranks addresses and changes nothing ---
@@ -197,5 +198,21 @@ grep -Eq 'phone1 .* revoked$' <("$T/bin/hstun-ctl" user list 2>&1) || fail "user
 "$T/bin/hstun-ctl" user add phone1 --yes >/dev/null 2>&1 || fail "a revoked name could not be used again"
 kill "$upid" 2>/dev/null || true
 ok "user revoke closes the user's sessions within seconds and keeps them out"
+
+# --- UDP: user add left the default; edit --udp on writes it, status shows it, the probe rates calls ok ---
+grep -q '^udp          = "dns"$' "$T/etc/hstun/server.toml" || { grep -n udp "$T/etc/hstun/server.toml"; fail "the exit does not have the default udp = dns after user add"; }
+if "$T/bin/hstun-ctl" edit --yes --udp loud >/dev/null 2>&1; then fail "--udp accepted loud"; fi
+"$T/bin/hstun-ctl" edit --yes --udp on >"$T/eudp.log" 2>&1 || { cat "$T/eudp.log"; fail "edit --udp on"; }
+grep -q '^udp          = "on"$' "$T/etc/hstun/server.toml" && grep -q '^enabled      = true' "$T/etc/hstun/server.toml" || fail "edit --udp on did not write [socks_exit] udp"
+grep -q '^UDP=on$' "$T/etc/hstun/install.conf" || fail "the udp level is not kept in install.conf"
+restart_server
+"$T/bin/hstun-ctl" status >"$T/stu.log" 2>&1 || { cat "$T/stu.log"; fail "status of the exit"; }
+grep -q '^udp level  on ' "$T/stu.log" && grep -q '^udp        associations ' "$T/stu.log" || { cat "$T/stu.log"; fail "exit status does not show the udp level and counters"; }
+for _ in $(seq 1 20); do [ "$(sessions)" -ge 1 ] && break; sleep 0.5; done
+out=$("$T/bin/hstun" probe -config "$T/etc/hstun-e1/client.toml" -carrier ws -soak 0 -idle 0 -bulk 0 -udp 2s -json 2>/dev/null) || true
+[ "$(printf '%s' "$out" | jq -r '.udp.calls')" = ok ] || { echo "$out"; fail "probe with udp = on does not rate calls ok"; }
+"$T/bin/hstun-ctl" --name e1 status >"$T/ste.log" 2>&1 || { cat "$T/ste.log"; fail "status of the entry"; }
+grep -q '^udp        associations .*realtime sessions ' "$T/ste.log" || { cat "$T/ste.log"; fail "entry status does not show the udp counters"; }
+ok "--udp off|dns|on: user add keeps dns, edit --udp on writes it, status shows level and counters, probe rates calls ok"
 
 echo "test-ctl: all passed"

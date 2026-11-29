@@ -112,6 +112,7 @@ neither does one whose peer is older (see "Compatibility" below). Design and lim
 | `max_udp_assocs_per_key` | `[server]` | `128` | exit role: UDP associations one key or user may have open at once; over it the stream is refused |
 | `max_udp_pps_per_key` | `[server]` | `2000` | exit role: datagrams per second the key may send out (a burst of a quarter of that, at least 64); over it datagrams are dropped and counted (`denied`) |
 | `quic` | `[socks]` | `block` | entry: `block` drops SOCKS5 UDP datagrams to port 443, so apps use TCP (usually faster through a TCP tunnel); `allow` carries QUIC |
+| `realtime_session` | `[client]` | `on` | direct-mode entry: `on` opens a separate carrier session for realtime associations (calls) while they run, `off` keeps them on the main sessions (see "Realtime associations" below) |
 
 Bandwidth of UDP counts in `max_mbit_per_key` like everything else on the session. A config built in code (tests, the device
 core) that leaves these zero gets `udp = "dns"` and no UDP limits; `hstun check` and the loaders fill the defaults above.
@@ -122,9 +123,49 @@ the IP of the TCP control connection (and the port the client named, or the firs
 (`FRAG != 0`) are dropped. The association ends with the control connection or after `idle_timeout` without a datagram.
 
 On the exit an association ends after 10 s without traffic when it carries only DNS, 60 s otherwise, 5 min when the entry
-marks it realtime (reserved for calls, phase 3). `/stats` lists per key or user under `udp`: `associations`, `active`,
+marks it realtime (a call, see below). `/stats` lists per key or user under `udp`: `associations`, `active`,
 `refused`, `datagrams_in` (from the entry), `datagrams_out` (replies), `drops` (full queues) and `denied` (policy or packet
-rate); on an entry `udp` has the same counters for its side.
+rate); on an entry `udp` has the same counters for its side plus `realtime` (associations opened as realtime),
+`realtime_on_session` (of those, the ones on the realtime session), `realtime_learned` (destinations learned as voice-like)
+and `realtime_sessions` (0 or 1). A realtime session is listed in `sessions` with `"realtime": true`, on the entry and on a
+0.8 exit.
+
+#### Realtime associations (calls, 0.8)
+
+The entry marks a UDP association realtime when it opens it, from its first destination (one rule for SOCKS5 UDP ASSOCIATE
+and the device core, `internal/entry/realtime.go`):
+
+1. port 53 and 443 never;
+2. known call ports: 3478-3481 and 5349-5350 (STUN/TURN: WebRTC, WhatsApp, Teams), 19302-19309 (Google Meet, Duo), 8801-8810
+   (Zoom), 596-599 and 1400 (Telegram). A WebRTC call's socket sends its first packet to a STUN or TURN server, so the
+   call's association is caught here;
+3. a destination learned as voice-like: an association that within its first 5 s sends at least 20 datagrams in one second,
+   none over 400 bytes, marks its first destination realtime for 10 minutes (at most 256 remembered). The association that
+   taught it is not moved (it would get a new public port at the exit, which breaks a running call); the next one to the
+   same peer or relay is realtime from its first packet.
+
+The device core (VPN mode) sees one flow per app socket and destination, so it adds: every flow from an app socket (source
+address and port) that had a realtime flow in the last 10 minutes is realtime too (a WebRTC socket talks to the STUN server
+first, then to the peer from the same port), and a realtime flow is opened in the background so the packet handler never
+waits for the realtime session. `Stats()` in VPN mode counts them as `udp_flows`; `internal/tun` `Stats.UDPRealtime` has
+the realtime ones.
+
+A direct-mode entry (`[client] role = "entry"`, the device apps) then dials a **realtime session** the first time a realtime
+association opens and sends realtime associations over it, so a download on the main sessions cannot queue voice packets
+behind it. Its rules:
+
+- the same carrier as the client uses at that moment, never `chunk` (with only chunk working realtime associations stay on
+  the main sessions; the flag still gives them the 5 min idle timeout at the exit);
+- the association waits at most 2 s for the session to come up, then goes to a main session; a dial that fails or a session
+  the exit refuses keeps realtime on the main sessions for 30 s before the next try;
+- TCP_NODELAY (Go sets it on every connection), the normal keepalive and `padding`; writes within 3 ms are coalesced into
+  one record (a datagram waits at most 3 ms; padding rides on the merged record and never waits). The entry announces `rt`
+  on the capability stream, and a 0.8 exit coalesces its writes on that session the same way;
+- it closes after 2 minutes without a realtime association;
+- it is one more session for the key at the exit: with the default `max_sessions_per_key = 16` and `conns` up to 15 there is
+  room; at the cap the exit refuses it and realtime stays on the main sessions. `session_age` does not apply to it.
+
+A reverse-mode entry (the server) cannot dial, so there realtime associations go to the least loaded session as before.
 
 Device profile (`mobile`, JSON): `"udp": "auto"` (default; DNS as UDP and other UDP flows when the exit carries them, else DNS
 over TCP and other UDP refused) or `"off"`; `"quic": "block"` (default; UDP 443 is refused at once so browsers fall back to
@@ -133,7 +174,9 @@ TCP) or `"allow"`. `Stats()` adds `udp_level` (0 none, 1 DNS only, 2 all), `udp_
 
 Compatibility: the exit announces `udp` or `udp53` on the capability stream; an entry opens UDP streams only to an exit that
 announced them, so a new entry with an older exit behaves as before (DNS over TCP, UDP refused) and an older entry never opens
-one, whatever the exit's `udp` says. `scripts/test-compat.sh` checks both directions.
+one, whatever the exit's `udp` says. An older exit takes the realtime session as an ordinary session of the key and ignores
+`rt` (only the exit's side of the coalescing is missing), and answers the probe's UDP echo with a failure (`hstun probe`
+reports "udp: not supported"). `scripts/test-compat.sh` checks both directions.
 
 Forwards are matched by **name**: the server only names a forward, the client maps
 it to a fixed local target from its own config. A compromised server cannot make

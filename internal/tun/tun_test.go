@@ -367,3 +367,46 @@ func TestUDPFlowIdle(t *testing.T) {
 		t.Fatalf("%d associations, want a new one after the idle close", n)
 	}
 }
+
+// A flow to a call port is realtime (opened with the flag, in the background), and
+// so is the next flow from the same app socket to a peer on an ordinary port; a
+// flow from another socket is not.
+func TestUDPRealtimeFlows(t *testing.T) {
+	fa, fb := pair(t)
+	f := &fakeUDP{}
+	f.level.Store(proto.UDPAll)
+	tunStack, err := New(Config{
+		FD: fa, DialTCP: func(ctx context.Context, addr string) (net.Conn, error) { return nil, io.EOF },
+		OpenUDP: f.open, UDPLevel: func() int { return int(f.level.Load()) },
+		IsRealtime: func(d proto.UDPDest) bool { return d.Port == 3478 },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunStack.Close()
+	dev := device(t, fb)
+	v4 := func(a, b, c, d byte) tcpip.Address { return tcpip.AddrFrom4([4]byte{a, b, c, d}) }
+	ask := func(lport uint16, to tcpip.Address, port uint16, msg string) {
+		t.Helper()
+		u, err := gonet.DialUDP(dev, &tcpip.FullAddress{NIC: 1, Port: lport}, &tcpip.FullAddress{NIC: 1, Addr: to, Port: port}, ipv4.ProtocolNumber)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer u.Close()
+		_, _ = u.Write([]byte(msg))
+		_ = u.SetReadDeadline(time.Now().Add(2 * time.Second))
+		buf := make([]byte, 2048)
+		n, err := u.Read(buf)
+		if err != nil || string(buf[:n]) != "u:"+msg {
+			t.Fatalf("%s: %q %v", msg, buf[:n], err)
+		}
+	}
+	ask(40000, v4(198, 51, 100, 9), 3478, "stun")
+	ask(40000, v4(203, 0, 113, 5), 50123, "media")
+	ask(40001, v4(203, 0, 113, 5), 50124, "other")
+	o := f.openList()
+	want := []string{"2 198.51.100.9:3478", "2 203.0.113.5:50123", "0 203.0.113.5:50124"}
+	if fmt.Sprint(o) != fmt.Sprint(want) || tunStack.Stats.UDPRealtime.Load() != 2 {
+		t.Fatalf("opens %v (want %v), realtime %d", o, want, tunStack.Stats.UDPRealtime.Load())
+	}
+}

@@ -1,7 +1,8 @@
 # Plan: carry UDP (DNS, QUIC, calls), also through Cloudflare
 
-Status: written 2026-11-28. **Phases 1 and 2 are built (2026-11-29, branch `feat/udp`, for 0.7.0); phases 3-6 are not.** It
-follows the Android client plan, whose first version is TCP only.
+Status: written 2026-11-28. **Phases 1 and 2 are built (2026-11-29, branch `feat/udp`, 0.7.0); phase 3 is built (2026-11-29,
+branch `feat/udp-realtime`, for 0.8); phases 4-6 are not** (the Android side of phase 4 is worked on separately). It follows the
+Android client plan, whose first version is TCP only.
 
 ## What is built (phases 1-2)
 
@@ -29,10 +30,33 @@ follows the Android client plan, whose first version is TCP only.
   reverse; no-UDP exit), `internal/tun` (fake associations), `mobile` (DNS as UDP, fallback to TCP), and UDP cases in
   `scripts/test-compat.sh`.
 
-Not built yet: the separate realtime session and coalescing (phase 3; nothing sets the `realtime` flag yet, the exit
-already honours its 5 min timeout), the UDP echo in `hstun probe` and `test --matrix`, the Android UI for `quic` and a
-calls indicator (phase 4), real-path tests (phase 5), a native UDP carrier (phase 6), and `hstun-ctl`/installer flags for
-`udp` (edit the config by hand for now).
+## What is built (phase 3)
+
+- Realtime rule (`internal/entry/realtime.go`, both the SOCKS5 and the device-core paths): never 53 or 443; known call ports
+  (3478-3481, 5349-5350, 19302-19309, 8801-8810, 596-599, 1400); or a destination learned as voice-like (>= 20 datagrams of
+  <= 400 bytes in one second within an association's first 5 s, remembered 10 min, at most 256). The association that
+  teaches it is not moved (a new exit port would break the call). Deterministic test with a fake clock.
+  The device core also makes every flow from an app socket with a recent realtime flow realtime (STUN first, then the peer,
+  same source port) and opens realtime flows in the background (`internal/tun` `udpRealtime`, `TestUDPRealtimeFlows`).
+- Realtime session (`internal/client/realtime.go`, direct-mode entry): dialed on the first realtime association (it waits at
+  most 2 s), the client's current carrier, never chunk; announces `rt`; only realtime associations go to it
+  (`entry.Session.Realtime`, `Hub.OpenUDP(..., realtime)`), and they fall back to a main session when it cannot be had (dial
+  failure or the exit's `max_sessions_per_key`: 30 s pause before the next try); closes after 2 min without associations;
+  `[client] realtime_session = "off"` turns it off. A reverse-mode entry cannot dial and keeps the old behaviour.
+- Coalescing (`mux.Coalescer`, 3 ms window) under yamux on the realtime session, on the entry and, after `rt`, on a 0.8 exit:
+  a yamux header and its body and datagrams of other calls ready within 3 ms leave as one record. Measured
+  (`TestCoalescerVoiceLoad`, 3 flows x 50 pps x 160 bytes on loopback): 2.03 records per datagram without, 0.68 with; median
+  added delay 3.1 ms, p99 3.5 ms.
+- Probe: `hstun probe -udp 5s` (KindProbe `udpecho`, answered by the exit itself) reports loss, p50/p95, jitter and a calls
+  rating (ok / poor / no); `hstun-ctl test --matrix` has a calls column. Older exits: "udp: not supported".
+- Installer: `install.sh exit --udp off|dns|on`, `hstun-ctl edit --udp`, `status` shows the level and the UDP counters.
+- Counters: `realtime`, `realtime_on_session`, `realtime_learned`, `realtime_sessions` in the entry's `/stats` `udp`;
+  sessions show `"realtime": true`.
+
+Not built yet: padding records to a few fixed sizes on the realtime session and the wire-benchmark comparison (stealth,
+below); a realtime session for a reverse-mode entry (the server would have to ask the exit to dial one: a wire change); the
+device core's own probe (`mobile` `Probe`) does not run the UDP echo yet; the Android UI for `quic` and a calls indicator
+(phase 4), real-path tests (phase 5) and a native UDP carrier (phase 6).
 
 ## Goal and the main constraint
 
@@ -91,7 +115,7 @@ lossy paths. The design below keeps that delay as small as it can and never adds
 1. **Core UDP streams (about 1 week):** `KindUDP`, framing, bounded queues, caps negotiation, exit sockets with timeouts and policy, unit and e2e tests with a
    UDP echo and DNS through a local exit; old/new compat cases.
 2. **SOCKS5 UDP ASSOCIATE and DNS over UDP (3-4 days):** `internal/socks5`, config switches (`udp`, `quic`), docs (`docs/config-reference.md`).
-3. **Realtime session (about 1 week):** separate session for `realtime` associations, coalescing, drop counters in `/stats` and `hstun probe` (UDP echo
+3. **Realtime session (about 1 week, built):** separate session for `realtime` associations, coalescing, drop counters in `/stats` and `hstun probe` (UDP echo
    with jitter and loss figures, so `test --matrix` can rate a path for calls).
 4. **Android integration (with the Android client):** netstack UDP to the core, the `quic` switch in the UI, a "calls" indicator per carrier.
 5. **Real-path tests (needs people in Iran):** DNS, QUIC browsing, a WhatsApp/Telegram/Meet call over ws direct, ws via Cloudflare, http via Cloudflare, chunk;
@@ -103,6 +127,8 @@ lossy paths. The design below keeps that delay as small as it can and never adds
 
 - Go: framing fuzz test; e2e UDP echo per carrier (`internal/e2e`), drop behaviour under a slow reader, timeouts, policy refusals, compat with an old peer.
 - Loss and latency: the existing budget proxy (`internal/testutil`) plus `tc netem` on a test host to compare voice-like traffic (50 pps) at 0, 1 and 3 % loss.
+  Built so far: the in-process delay proxy (`testutil.FlakyBudgetProxy` with a delay) in `TestProbeUDPEcho`; `tc netem` needs a
+  test host with root and is not done.
 - Cloudflare: the ws and http carriers through a cloudflared front, DNS and a QUIC client, before any phone test.
 
 ## Limits to state
