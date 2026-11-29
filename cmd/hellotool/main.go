@@ -5,6 +5,11 @@
 //	                                     scripts/capture-chrome-hello.sh
 //	hellotool hstun -fp chrome -n 24     hstun's own hellos (hex, one per line) on stdout
 //	hellotool diff REF.hex [OTHER.hex]   the structural comparison table
+//	hellotool h2serve -out FILE -n 8     a loopback HTTP/2 server that records what the
+//	                                     client sends on every connection (SETTINGS,
+//	                                     WINDOW_UPDATE, header order); driven by
+//	                                     scripts/capture-chrome-h2.sh
+//	hellotool h2show FILE                the readable form of an h2 sample file
 //
 // It is a development tool: it is not part of the release and never dials
 // anything but loopback.
@@ -51,6 +56,10 @@ func main() {
 		err = dumpHstun(os.Args[2:])
 	case "diff":
 		err = diff(os.Args[2:])
+	case "h2serve":
+		err = h2serve(os.Args[2:])
+	case "h2show":
+		err = h2show(os.Args[2:])
 	default:
 		usage()
 	}
@@ -61,7 +70,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: hellotool serve|hstun|diff ... (see the package comment)")
+	fmt.Fprintln(os.Stderr, "usage: hellotool serve|hstun|diff|h2serve|h2show ... (see the package comment)")
 	os.Exit(2)
 }
 
