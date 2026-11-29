@@ -14,7 +14,7 @@ Open:
 
 | Gap | Why it matters |
 |---|---|
-| The hello copies Chrome 133 while Chrome is now 157: no ALPS, no `0xCA34`, a signature-algorithm list without Chrome's GREASE value and its three new entries | JA4_a reads `1515h1` against Chrome's `1517h2`, JA4_c is constant where Chrome's varies |
+| ~~The hello copies Chrome 133 while Chrome is now 157: no ALPS, no `0xCA34`, a signature-algorithm list without Chrome's GREASE value and its three new entries~~ (closed 2026-11-29 for the ws carrier: Phase 1) | JA4_a reads `1515h1` against Chrome's `1517h2`, JA4_c is constant where Chrome's varies |
 | ALPN is `http/1.1` only | a browser fetch offers `h2, http/1.1` |
 | The chunk carrier makes 13-31 short TLS connections per second | a browser reuses a few connections |
 | The decoy is a tiny page | a real site has assets, `robots.txt`, `favicon.ico` |
@@ -32,6 +32,44 @@ Open:
   (e) a reference trace of Chrome browsing a small static site and a single-page app (record sizes, inter-arrival times, connection count) for the shape metrics.
 - Turn the capture parser into `scripts/wire-compare.py` so every phase can regenerate the comparison table.
 
+Status (2026-11-29): the hello part is done. `scripts/capture-chrome-hello.sh` captures 24 hellos per connection type from the local Chrome
+(headless, throwaway profile, a loopback capture server, every other name unresolvable); the samples are in `internal/carrier/profiles/chrome158/`.
+`go run ./cmd/hellotool diff REF.hex [OTHER.hex]` prints the structural table (parser and JA4 in `internal/tlshello`; it replaces the planned
+`wire-compare.py` for hellos), `go run ./cmd/hellotool hstun -fp chrome` dumps hstun's own hellos. Not done yet: (c) HTTP/2 SETTINGS and (e) the
+browsing trace.
+
+### Measured: Chrome 158.0.8127.88, Linux x86_64, 2026-11-29
+
+| | fetch | WebSocket | fetch, resumed | WebSocket, resumed |
+|---|---|---|---|---|
+| JA4 | `t13d1517h2_8daaf6152771_cb7bf5808d99` | `t13d1516h1_8daaf6152771_5b37b36a67c0` | `t13d1518h2_8daaf6152771_e2d80978ab2e` | `t13d1517h1_8daaf6152771_c4a234726a38` |
+| ALPN | `h2, http/1.1` | `http/1.1` | `h2, http/1.1` | `http/1.1` |
+| ALPS (17613) | `h2` | absent | `h2` | absent |
+| pre_shared_key | absent | absent | last, 1 identity, 32-byte binder | same |
+| record size (SNI of 7-8 bytes) | 1915-2012 | 1903-2000 | 2067-2163 | 2055-2152 |
+
+JA4_c is computed with the GREASE signature algorithm dropped; kept, it changes with almost every connection (13 values in 24 hellos).
+
+- (a) **ALPN**: a WebSocket on a new connection offers `http/1.1` only and no ALPS; a fetch offers `h2, http/1.1` and ALPS for `h2`. That
+  is the only difference between the two types: cipher suites, groups, key shares, signature algorithms, ECH, compress_certificate and all
+  other extension payloads are identical.
+- (b) **Resumed hello**: about 150 bytes larger with the 105-byte ticket of Go's TLS server (the identity is the server's ticket, so the size
+  depends on the server); `pre_shared_key` is last and the second GREASE extension moves to just before it. No `early_data`.
+- (d) **`0xCA34` is `trust_anchors`**, TLS Trust Anchor IDs (draft-ietf-tls-trust-anchor-ids). The payload has the draft's shape: a 2-byte
+  length (184) and 28 length-prefixed relative OIDs under three enterprise numbers, among them 44947 (ISRG, Let's Encrypt) and 11129
+  (Google Trust Services); identical in all 96 hellos and on every connection type. Sure about the meaning (the structure matches the draft
+  exactly and it is the codepoint BoringSSL uses for it); the list of anchors will change with Chrome's root store.
+- Signature algorithms: a GREASE value first (drawn independently of the other GREASE values), then `0904, 0905, 0906` (ML-DSA-44/65/87),
+  then the eight classic ones. Groups `GREASE, 11ec, 001d, 0017, 0018`, key shares `GREASE (1 byte), X25519MLKEM768 (1216), X25519 (32)`.
+- GREASE ECH: HKDF-SHA256 / AES-128-GCM, 32-byte encapsulated key, payload 144, 176, 208 or 240 bytes (the four record sizes 32 bytes apart).
+  No padding extension (the hello is far over 512 bytes). Extension order is a new permutation on every connection, GREASE first and last.
+- Headers (from the same capture): Sec-CH-UA is `"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"` on fetches. The
+  WebSocket upgrade carries **no** `Sec-CH-UA*`, `Sec-Fetch-*` or `Accept` header, but `Origin`, `Cache-Control: no-cache`,
+  `Pragma: no-cache`, `Accept-Encoding: gzip, deflate, br, zstd` and `Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits`;
+  hstun's ws upgrade still sends the fetch-style set (Phase 2).
+- Limits of the measurement: headless Chrome with a fresh profile has no field-trial seed, so a desktop Chrome in an experiment group can
+  differ; the certificate was accepted by SPKI hash (`--ignore-certificate-errors-spki-list`), which leaves the hello untouched.
+
 ## Phase 1: ClientHello parity (1-2 days; highest value, lowest risk)
 
 - Build the profile from a captured real hello instead of the library's Chrome 133 preset: uTLS `Fingerprinter.RawClientHello` turns the capture into a hello spec; unknown
@@ -41,6 +79,21 @@ Open:
 - Keep the User-Agent and `Sec-CH-UA` strings tied to the same Chrome major version; a test pins the pair.
 - Exit criteria: the hello-diff shows no structural difference against the stored sample; JA4_a equals Chrome's for the same connection type; `hstun-ctl test --matrix` is still
   green on every real path (a bigger hello once broke a path).
+
+Status (2026-11-29): built, not yet tried on real paths. `chrome` is now Chrome 158's WebSocket hello, made by the uTLS fingerprinter from
+`profiles/chrome158/spec.hex`, with a fresh GREASE signature algorithm, fresh GREASE ECH and a new extension order per connection, the
+`trust_anchors` extension as captured, and `pre_shared_key` last once a ticket is cached. JA4 before `t13d1515h1_8daaf6152771_0a20fe35d3a5`
+(Chrome 133 preset), after `t13d1516h1_8daaf6152771_5b37b36a67c0`, equal to Chrome's WebSocket hello; the resumed hello equals Chrome's resumed
+WebSocket hello. `chrome133` keeps the old hello. User-Agent and Sec-CH-UA say 158 (the brand list is computed by Chrome's own rule; a test pins
+the captured value). Golden tests: `TestChromeHelloMatchesCapturedChrome`, `TestChromeResumedHelloMatchesCapturedChrome`,
+`TestChromeHelloDiffersFromAFetchOnlyInALPN`, `TestChromeSamplesAreWhatTheProfileClaims`; `TestProfilesHandshakeWithOpenSSL` runs every
+profile and fragment mode against `openssl s_server` (what nginx uses).
+
+What still differs, on purpose: the http and chunk carriers are fetches, and Chrome's fetch hello offers `h2` with ALPS (`t13d1517h2`).
+hstun sends the WebSocket hello there too, because an `h2` offer lets nginx or Cloudflare choose HTTP/2, which the carriers do not speak.
+That is a real Chrome hello, but for a connection that then makes POSTs; closing it needs Phase 2 (an HTTP/2 client). The hello is about 200
+bytes larger than before (1.9-2.0 KB, 2.05-2.15 KB resumed): run `hstun-ctl test --matrix` (it now has a `chrome133` row to compare) on every
+path before relying on it.
 
 ## Phase 2: HTTP layer (3-4 days)
 

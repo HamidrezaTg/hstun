@@ -144,7 +144,8 @@ type ClientSection struct {
 	CAFile     string `toml:"ca_file"`
 	SPKISHA256 string `toml:"spki_sha256"`
 	TLSMLKEM   bool   `toml:"tls_mlkem"` // only for tls_fingerprint = "go"
-	// TLSFingerprint is the ClientHello the client sends: chrome (default), chrome_nopq,
+	// TLSFingerprint is the ClientHello the client sends: chrome (default, Chrome 158 as
+	// captured), chrome133 (the library preset, the default up to 0.6), chrome_nopq,
 	// firefox, safari, ios, android, or go (crypto/tls as it is).
 	TLSFingerprint string `toml:"tls_fingerprint"`
 	// TLSFragment splits the first TLS record the client sends: off (default), tcp

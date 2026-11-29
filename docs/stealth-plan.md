@@ -146,7 +146,7 @@ request, throughput of a 100 MB transfer. Measured with the same tool so every a
 
 ## 5. Risks
 
-- The browser profiles come from the pinned uTLS snapshot (Chrome 133, Firefox 148, Safari 26.3). A profile that is many
+- The browser profiles come from the pinned uTLS snapshot (Chrome 133, Firefox 148, Safari 26.3), except `chrome`, which since 2026-11-29 is built from a captured Chrome 158 hello (https-parity-plan.md, Phase 1). A profile that is many
   versions old becomes a tell of its own; update the library with each release and re-run the wire tests.
 - uTLS copies the ClientHello only. HTTP/2 settings, header order after TLS, and timing are separate things (T5, T16).
 - The Chrome profile carries the X25519MLKEM768 key share, which makes the hello about 1.5 KB. One earlier path broke

@@ -356,7 +356,7 @@ func TestTLSFingerprintConfig(t *testing.T) {
 	if f, err := LoadClient(write(t, cli)); err != nil || f.Client.TLSFingerprint != "chrome" {
 		t.Fatalf("default must be chrome: %v %+v", err, f)
 	}
-	for _, v := range []string{"chrome", "chrome_nopq", "firefox", "safari", "ios", "android", "go"} {
+	for _, v := range []string{"chrome", "chrome133", "chrome_nopq", "firefox", "safari", "ios", "android", "go"} {
 		if _, err := LoadClient(write(t, cli+"tls_fingerprint=\""+v+"\"\n")); err != nil {
 			t.Errorf("%s rejected: %v", v, err)
 		}

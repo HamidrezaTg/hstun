@@ -30,6 +30,7 @@ type hello struct {
 	groups  []uint16
 	sni     string
 	size    int // bytes of the TLS record
+	raw     []byte
 }
 
 func isGrease(v uint16) bool { return v&0x0f0f == 0x0a0a && v>>8 == v&0xff }
@@ -81,7 +82,7 @@ func captureHello(t *testing.T, o Options) hello {
 
 func parseHello(t *testing.T, rec []byte) hello {
 	t.Helper()
-	h := hello{size: len(rec)}
+	h := hello{size: len(rec), raw: rec}
 	p := rec[5+4+2+32:] // record header, handshake header, version, random
 	p = p[1+int(p[0]):] // session id
 	n := int(binary.BigEndian.Uint16(p))
@@ -326,7 +327,7 @@ func TestUnknownFingerprintRefused(t *testing.T) {
 }
 
 func TestUserAgentFollowsTheProfile(t *testing.T) {
-	cases := map[string]string{"": "Chrome/133", "chrome": "Chrome/133", "chrome_nopq": "Chrome/120", "firefox": "Firefox/148", "safari": "Safari/605", "go": "Chrome/"}
+	cases := map[string]string{"": "Chrome/158", "chrome": "Chrome/158", "chrome133": "Chrome/133", "chrome_nopq": "Chrome/120", "firefox": "Firefox/148", "safari": "Safari/605", "go": "Chrome/"}
 	for fp, want := range cases {
 		if ua := (Options{Fingerprint: fp}).UA(); !strings.Contains(ua, want) {
 			t.Errorf("%q: UA %q lacks %q", fp, ua, want)
@@ -524,7 +525,7 @@ func TestFragmentedHandshakeStillCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fp := range []string{"go", "chrome", "chrome_nopq", "firefox"} {
+	for _, fp := range []string{"go", "chrome", "chrome133", "chrome_nopq", "firefox"} {
 		for _, mode := range []string{"tcp", "record", "both"} {
 			for i := 0; i < 5; i++ {
 				raw, err := net.Dial("tcp", ln.Addr().String())

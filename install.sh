@@ -1556,7 +1556,7 @@ cmd_test_matrix() { # entry: every carrier x TLS fingerprint through `hstun prob
   echo "This opens extra tunnel sessions for a few minutes; the running tunnel is not touched."
   printf '%-7s %-12s %-9s %9s %9s %9s  %s\n' carrier fingerprint verdict "connect" "down" "up" "notes"
   for c in ${HSTUN_MATRIX_CARRIERS:-ws http chunk}; do # the variables narrow the matrix (tests)
-    for f in ${HSTUN_MATRIX_FPS:-go chrome chrome_nopq firefox}; do
+    for f in ${HSTUN_MATRIX_FPS:-go chrome chrome133 chrome_nopq firefox}; do
       out=$("$bin" probe -config "$cfg" -carrier "$c" -fingerprint "$f" -soak "${soak}s" -idle "${idle}s" -bulk "$bulk" -json 2>/dev/null) || true
       if [ -z "$out" ]; then printf '%-7s %-12s %-9s\n' "$c" "$f" "error"; continue; fi
       v=$(printf '%s' "$out" | jq -r '.verdict'); ms=$(printf '%s' "$out" | jq -r '.connect_ms|floor')
