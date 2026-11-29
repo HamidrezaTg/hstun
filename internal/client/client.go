@@ -563,7 +563,8 @@ func (c *Client) session(ctx context.Context, slot int, name string) (res sessRe
 	}
 	var moved atomic.Int64
 	var timedOut atomic.Bool
-	conn := counted{Conn: sealed, n: &moved, timeout: &timedOut}
+	shaper := mux.NewShaper(sealed) // pads the first records of each stream once the peer agrees
+	conn := counted{Conn: shaper, n: &moved, timeout: &timedOut}
 	var mopts []mux.Option
 	if carrierID(name) == proto.CarrierHTTP {
 		mopts = append(mopts, mux.SlowCarrier())
@@ -638,12 +639,13 @@ func (c *Client) session(ctx context.Context, slot int, name string) (res sessRe
 		if proto.HasCap(p, proto.CapPadding) { // the peer announced that it reads padding
 			conn.SetPeerPadding(true)
 		}
+		shaper.SetActive(mux.VPadOn(p, c.cfg.Client.Padding))
 		udpLevel.Store(int32(proto.UDPLevel(p)))
 	}
 	if c.exit != nil {
-		mux.AnnounceCaps(ms, c.exit.Caps())
+		mux.AnnounceCaps(ms, mux.WithVPad(c.exit.Caps(), c.cfg.Client.Padding))
 	} else {
-		mux.Announce(ms)
+		mux.AnnounceCaps(ms, mux.WithVPad(proto.CapPadding, c.cfg.Client.Padding))
 	}
 	done := make(chan error, 1)
 	go func() {
