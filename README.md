@@ -69,10 +69,11 @@ Against traffic analysis it also pads small records, varies the keepalive timing
 
 A restart is graceful: user ports close first and connections in flight get `drain_timeout` (10 s by default) to finish. A transfer that is cut (a reset on one side, or the tunnel dying) reaches the other side as a reset, not as a complete one. On the exit, `--max-mbit` and `--max-new-streams` cap what one secret key can use. See [docs/operations.md](docs/operations.md).
 
-## Phones (PTunnel)
+## Phones and PCs (PTunnel)
 
-**PTunnel** is the Android app ([android/](android/README.md)): it runs the hstun core on the phone, as a VPN for all or chosen apps or as a
-local SOCKS5 proxy, and connects straight to an exit. On the exit run `hstun-ctl user add NAME` and scan the QR code it prints. TCP; with
+**PTunnel** is the Android and Windows app ([android/](android/README.md)): it runs the hstun core on the phone, as a VPN for all or chosen apps or as a
+local SOCKS5 proxy, and connects straight to an exit. On Windows (`PTunnel-X.Y.Z.msi`, unsigned) the proxy mode needs no rights and can
+set itself as the system proxy for browsers; the VPN mode (Wintun) needs "Run as administrator" and is the least tested part. On the exit run `hstun-ctl user add NAME` and scan the QR code it prints. TCP; with
 a 0.7.0 exit DNS goes as UDP. Calls and games work only where the exit has `udp = on` (`hstun-ctl edit --udp on`), best on ws, also on
 http, not on chunk; calls get a session of their own so downloads do not delay them, but inside a TCP tunnel they still stutter more on
 lossy paths than over a native UDP VPN. QUIC is refused so browsers use TCP. `hstun-ctl test --matrix` rates a path for calls

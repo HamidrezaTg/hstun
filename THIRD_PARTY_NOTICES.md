@@ -11,10 +11,10 @@ following libraries, vendored in `vendor/` (yamux with two small patches, see be
 | github.com/refraction-networking/utls | v1.8.3 (snapshot 2026-03-01) | BSD-3-Clause | `vendor/github.com/refraction-networking/utls/LICENSE` |
 | github.com/andybalholm/brotli | v1.2.7 | MIT | `vendor/github.com/andybalholm/brotli/LICENSE` |
 | github.com/klauspost/compress | v1.20.2 | BSD-3-Clause (some files Apache-2.0 / MIT, see the file) | `vendor/github.com/klauspost/compress/LICENSE` |
-| golang.org/x/crypto, golang.org/x/sys | v0.58.0, v0.50.0 | BSD-3-Clause | `vendor/golang.org/x/crypto/LICENSE`, `vendor/golang.org/x/sys/LICENSE` |
+| golang.org/x/crypto, golang.org/x/sys | v0.59.0, v0.50.0 | BSD-3-Clause | `vendor/golang.org/x/crypto/LICENSE`, `vendor/golang.org/x/sys/LICENSE` |
 
-The device core (`mobile/` and `internal/tun`, built into the Android library with gomobile; not part of the release
-binaries above) also uses these. Apache-2.0 can be combined with a GPLv3/AGPLv3 work.
+The device core (`mobile/`, `internal/tun`, `internal/wintun`, `desktop/`: built into the Android library with gomobile and
+into the Windows `ptunnel-core.dll`; not part of the release binaries above) also uses these. Apache-2.0 can be combined with a GPLv3/AGPLv3 work.
 
 | Library | Version | License | License file |
 |---|---|---|---|
@@ -22,6 +22,19 @@ binaries above) also uses these. Apache-2.0 can be combined with a GPLv3/AGPLv3 
 | github.com/google/btree (used by gVisor) | v1.1.2 | Apache-2.0 | `vendor/github.com/google/btree/LICENSE` |
 | golang.org/x/time, golang.org/x/exp (used by gVisor) | v0.15.0, v0.0.0-20250711185948 | BSD-3-Clause | `vendor/golang.org/x/time/LICENSE`, `vendor/golang.org/x/exp/LICENSE` |
 | golang.org/x/mobile (gomobile, the Java/Kotlin bindings) | v0.0.0-20261117202452-47699113848a | BSD-3-Clause | `vendor/golang.org/x/mobile/LICENSE` |
+| golang.zx2c4.com/wireguard (only its `tun` package: the Wintun adapter of the Windows VPN mode) | v0.0.0-20250521234502-f333402bd9cb | MIT | `vendor/golang.zx2c4.com/wireguard/LICENSE` |
+| golang.zx2c4.com/wintun (Go bindings that load wintun.dll) | v0.0.0-20230126152724-0fa3db229ce2 | MIT | `vendor/golang.zx2c4.com/wintun/LICENSE` |
+| golang.org/x/net (used by the wireguard packages on Windows) | v0.63.0 | BSD-3-Clause | `vendor/golang.org/x/net/LICENSE` |
+
+The Windows app (`android/desktopApp`, packaged as `PTunnel-X.Y.Z.msi`) adds:
+
+| Component | Version | License | Note |
+|---|---|---|---|
+| wintun.dll (prebuilt, signed, by WireGuard LLC; fetched by `scripts/fetch-wintun.sh`) | 0.14.1 | Wintun prebuilt-binaries licence | Redistributable unmodified with software that uses it through its API; the licence text ships next to the DLL (`wintun-LICENSE.txt`). Not built from source here. |
+| JNA, JNA Platform (`net.java.dev.jna`) | 5.15.0 | LGPL-2.1-or-later or Apache-2.0 (dual) | Used under Apache-2.0. |
+| Compose Multiplatform, Kotlin, kotlinx.coroutines, kotlinx.serialization | 1.7.3, 2.1.0, 1.9.0, 1.7.3 | Apache-2.0 | Also used by the Android app (the shared screens). |
+| ZXing core | 3.5.3 | Apache-2.0 | QR codes from picture files. |
+| A Java runtime (bundled by jpackage) | 17 (Temurin) | GPL-2.0 with the Classpath Exception | |
 
 MPL-2.0 is file-level: if you change files of `yamux` itself you must publish those changes under the
 MPL-2.0. We changed `stream.go` (a `Reset` method and reset-on-shutdown, marked "hstun patch" in the file; described in

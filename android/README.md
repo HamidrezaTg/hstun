@@ -1,7 +1,24 @@
-# PTunnel (Android)
+# PTunnel (Android and Windows)
 
-The Android client for hstun: Kotlin and Jetpack Compose around the Go core in `../mobile` (built into
-`app/libs/hstun-core.aar` with gomobile). Plan and status: `../docs/android-client-plan.md`.
+The phone and PC client for hstun: Kotlin and Compose Multiplatform around the Go core in `../mobile` (Android: built into
+`androidApp/libs/hstun-core.aar` with gomobile; Windows: `../desktop` built into `ptunnel-core.dll`). Plan and status:
+`../docs/android-client-plan.md`. The Windows app is described in [Windows](#windows) below.
+
+## Layout
+
+```
+android/                      Gradle root (gradle -p android ...)
+  shared/                     Kotlin Multiplatform: the screens (home, profiles, import, editor, log, about),
+                              the profile model, the store logic, the core interface (Android and JVM targets)
+  androidApp/                 the Android app: services, VpnService, tile, Keystore store, gomobile binding,
+                              string resources (also used by the desktop app), APK splits and signing
+  desktopApp/                 the Windows app: Compose for Desktop, ptunnel-core.dll through JNA, DPAPI store, MSI
+  fastlane/metadata/android/  store listings (F-Droid)
+```
+
+The shared screens look their strings up by Android resource name (`str("stat_carrier", ...)`): the strings live in
+`androidApp/src/main/res/values*/strings.xml`, and the desktop build copies the same files in (desktop-only strings are in
+`desktopApp/src/main/resources/strings/desktop/`). `:desktopApp:test` checks that every key used exists in both languages.
 
 - **Modes:** VPN (all apps, or only / all except chosen apps) and proxy (SOCKS5 on 127.0.0.1 for apps that support a proxy).
 - **Profiles:** a pair code from the exit (`hstun-ctl user add NAME` prints it and a QR code); import by QR scan, paste, a tapped
@@ -25,24 +42,24 @@ The Android client for hstun: Kotlin and Jetpack Compose around the Go core in `
 
 ## Build
 
-CI (`.github/workflows/ci.yml`, job `android`) builds the library and the APKs on every push to `main` or `android-app` and keeps
+CI (`.github/workflows/ci.yml`, job `android`) builds the library and the APKs on every push to `main` and every pull request and keeps
 them as the `ptunnel-apk` artifact (debug APK, and an unsigned release APK). Locally, with the Android SDK, NDK and Gradle 8.11:
 
 ```bash
 cd ..   # repository root
 GOFLAGS=-mod=mod go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
 gomobile init
-gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 24 -javapkg org.hstun -ldflags "-s -w" -o android/app/libs/hstun-core.aar ./mobile
-gradle -p android assembleDebug
+gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 24 -javapkg org.hstun -ldflags "-s -w" -o android/androidApp/libs/hstun-core.aar ./mobile
+gradle -p android :androidApp:assembleDebug
 ```
 
-Release signing is not set up yet (the key belongs to the maintainer; see phase 4 of the plan).
 
 ## Releases and signing
 
 Tag `ptunnel-X.Y.Z` (or `ptunnel-X.Y.Z-test1` for a pre-release) to publish APKs: `.github/workflows/android-release.yml` builds the
-Go library and the app and attaches `PTunnel-X.Y.Z-arm64.apk`, `-armv7`, `-x86_64`, `-universal` and `SHA256SUMS`, with build
-provenance. `X.Y.Z` must equal `versionName` in `app/build.gradle.kts`; bump `versionCode` there with every release.
+Go library and the app and attaches `PTunnel-X.Y.Z-arm64.apk`, `-armv7`, `-x86_64`, `-universal`, the Windows `PTunnel-X.Y.Z.msi`
+(job `windows`) and `SHA256SUMS`, with build provenance. `X.Y.Z` must equal `versionName` in `androidApp/build.gradle.kts` (the
+desktop app takes its version from there too); bump `versionCode` there with every release.
 
 The release key is yours and never leaves the repository secrets. Create it once, keep a backup offline (without it no update can be
 installed over an existing PTunnel; a lost key means every user reinstalls), then store it as four secrets:
@@ -57,3 +74,47 @@ gh secret set PTUNNEL_KEY_PASSWORD -R HamidrezaTg/hstun           # asks for the
 
 Without these secrets the workflow still publishes, but with debug-signed APKs (fine for testing; a signed release later will not install
 over them). Store listings (F-Droid reads them) are in `fastlane/metadata/android/` (English and Persian); `FDROID.md` has the draft recipe.
+
+## Windows
+
+PTunnel for Windows 10 and 11 (x64) uses the same screens. Differences from the phone:
+
+- **Proxy mode (no administrator rights; the default to use):** SOCKS5 on `127.0.0.1:<port>` and an HTTP proxy on the next port.
+  Per profile, "Use as the Windows system proxy" points the per-user WinINET setting (`HKCU\Software\Microsoft\Windows\
+  CurrentVersion\Internet Settings`: `ProxyEnable`, `ProxyServer` = `http=127.0.0.1:P+1;https=127.0.0.1:P+1;socks=127.0.0.1:P`,
+  `ProxyOverride`; a PAC `AutoConfigURL` is set aside meanwhile) at them while connected, so Edge, Chrome and other programs that
+  follow the system proxy go through the tunnel. The values from before are saved to `%APPDATA%\PTunnel\sysproxy-backup.json` first
+  and put back on Disconnect, when the window closes, and at the next start after a crash. The HTTP proxy is there because
+  Windows and Chromium read a `socks=` entry as SOCKS4, which the core does not speak; Firefox needs its own proxy setting
+  (or "use system proxy settings").
+- **VPN mode (needs "Run as administrator"; the least tested part):** a Wintun adapter named PTunnel (`wintun.dll` ships in the
+  MSI), address 10.233.0.2/30, routes 0.0.0.0/1 and 128.0.0.0/1 (IPv6 ::/1 and 8000::/1 routed in and refused, so it cannot leak),
+  DNS 1.1.1.1 on the adapter, answered through the tunnel. The tunnel's own connections stay on the interface that had the default
+  route when it connected (`IP_UNICAST_IF`, the Windows counterpart of Android's `protect`). Disconnect removes the adapter and its
+  routes and DNS with it (they are all "active", none persistent, so a crash or a reboot leaves nothing behind). Not handled yet: a
+  change of network while connected (disconnect and connect again), per-app split, and Windows sending DNS queries to the LAN's
+  resolver on the physical interface too.
+- **Import:** paste, or open a picture file of the QR code (no camera).
+- **Profiles:** encrypted with DPAPI (`CryptProtectData`, bound to the Windows user) in `%APPDATA%\PTunnel\profiles.dpapi`.
+- **Unsigned:** the MSI is not code-signed, so SmartScreen warns ("Windows protected your PC"): choose More info, Run anyway. Check
+  the file against `SHA256SUMS` and the build provenance (`gh attestation verify PTunnel-X.Y.Z.msi -R HamidrezaTg/hstun`).
+
+The core is `../desktop` (package `desktop`, the API, plus `desktop/cdll`, the C exports `ptn_*`), built with
+`-buildmode=c-shared`; the app calls it through JNA. CI job `windows` (on `windows-latest`) builds the DLL, runs
+`scripts/desktop-smoke.py` (loads the DLL, starts the proxy mode against a local exit from `desktop/smokeexit`, fetches through the
+SOCKS5 and the HTTP proxy), runs `:desktopApp:test` against the DLL and builds the MSI (artifact `ptunnel-msi`). On Windows, with Go
+1.26, MinGW gcc, JDK 17 and Gradle 8.11:
+
+```bash
+go build -buildmode=c-shared -o android/desktopApp/native/windows-x64/ptunnel-core.dll ./desktop/cdll
+scripts/fetch-wintun.sh android/desktopApp/native/windows-x64
+gradle -p android -Pptunnel.desktopOnly=true :desktopApp:packageMsi   # android/desktopApp/build/compose/binaries/main/msi/
+```
+
+`-Pptunnel.desktopOnly=true` (or `PTUNNEL_DESKTOP_ONLY=1`) leaves the Android modules out, so no Android SDK is needed. On Linux the
+desktop app runs for development (proxy mode only, profiles in `~/.config/PTunnel/profiles.json`, mode 0600, not encrypted):
+
+```bash
+go build -buildmode=c-shared -o android/desktopApp/native/linux-x64/libptunnel-core.so ./desktop/cdll
+PTUNNEL_NATIVE=$PWD/android/desktopApp/native/linux-x64 gradle -p android -Pptunnel.desktopOnly=true :desktopApp:test :desktopApp:run
+```
