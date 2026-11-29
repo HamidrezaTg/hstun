@@ -170,6 +170,12 @@ func (c *Client) OpenUDP(ctx context.Context, first proto.UDPDest, flags byte) (
 	return c.entry.OpenUDP(ctx, first, flags)
 }
 
+// IsRealtime says whether a UDP association to first would be opened as realtime
+// (a call; the entry's rule, see internal/entry/realtime.go). Entry role only.
+func (c *Client) IsRealtime(first proto.UDPDest) bool {
+	return c.entry != nil && c.entry.IsRealtime(first)
+}
+
 // UDPLevel is what the exit announced about UDP: proto.UDPNone (an older exit, or
 // udp off), UDPDNS (port 53 only) or UDPAll.
 func (c *Client) UDPLevel() int {

@@ -12,6 +12,7 @@ func startTUN(fd int, p *profile, c *client.Client, log *slog.Logger) (closer, f
 	cfg := tun.Config{FD: fd, MTU: uint32(p.MTU), DialTCP: c.Dial, DNS: tun.DNSOverTCP(c.Dial, dns), DNSServer: dns, AllowQUIC: p.QUIC == "allow", Log: log}
 	if p.UDP != "off" {
 		cfg.OpenUDP, cfg.UDPLevel = c.OpenUDP, c.UDPLevel
+		cfg.IsRealtime = c.IsRealtime // calls: opened in the background, on the realtime session
 	}
 	st, err := tun.New(cfg)
 	if err != nil {

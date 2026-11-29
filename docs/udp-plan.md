@@ -36,6 +36,8 @@ Android client plan, whose first version is TCP only.
   (3478-3481, 5349-5350, 19302-19309, 8801-8810, 596-599, 1400); or a destination learned as voice-like (>= 20 datagrams of
   <= 400 bytes in one second within an association's first 5 s, remembered 10 min, at most 256). The association that
   teaches it is not moved (a new exit port would break the call). Deterministic test with a fake clock.
+  The device core also makes every flow from an app socket with a recent realtime flow realtime (STUN first, then the peer,
+  same source port) and opens realtime flows in the background (`internal/tun` `udpRealtime`, `TestUDPRealtimeFlows`).
 - Realtime session (`internal/client/realtime.go`, direct-mode entry): dialed on the first realtime association (it waits at
   most 2 s), the client's current carrier, never chunk; announces `rt`; only realtime associations go to it
   (`entry.Session.Realtime`, `Hub.OpenUDP(..., realtime)`), and they fall back to a main session when it cannot be had (dial

@@ -144,6 +144,12 @@ and the device core, `internal/entry/realtime.go`):
    taught it is not moved (it would get a new public port at the exit, which breaks a running call); the next one to the
    same peer or relay is realtime from its first packet.
 
+The device core (VPN mode) sees one flow per app socket and destination, so it adds: every flow from an app socket (source
+address and port) that had a realtime flow in the last 10 minutes is realtime too (a WebRTC socket talks to the STUN server
+first, then to the peer from the same port), and a realtime flow is opened in the background so the packet handler never
+waits for the realtime session. `Stats()` in VPN mode counts them as `udp_flows`; `internal/tun` `Stats.UDPRealtime` has
+the realtime ones.
+
 A direct-mode entry (`[client] role = "entry"`, the device apps) then dials a **realtime session** the first time a realtime
 association opens and sends realtime associations over it, so a download on the main sessions cannot queue voice packets
 behind it. Its rules:

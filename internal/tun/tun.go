@@ -53,6 +53,13 @@ type Config struct {
 	OpenUDP func(ctx context.Context, first proto.UDPDest, flags byte) (*dgram.Assoc, error)
 	// UDPLevel is what the exit announced (proto.UDPNone, UDPDNS or UDPAll); nil = none.
 	UDPLevel func() int
+	// IsRealtime says whether a flow to dst is a call (the entry's realtime rule,
+	// client.Client.IsRealtime); nil = none is. A realtime flow is opened in the
+	// background (the realtime session may take a moment to come up; the stack never
+	// waits for it), and every later flow from the same app socket (source address
+	// and port) is realtime too for realtimeSrcFor: a WebRTC socket sends to the STUN
+	// server first and then to the peer from the same port.
+	IsRealtime func(dst proto.UDPDest) bool
 	// DNSServer is the resolver ("ip:port") DNS queries go to when they go as UDP.
 	DNSServer string
 	// AllowQUIC carries UDP 443 when the exit carries UDP; false (the default)
@@ -71,6 +78,8 @@ type Stats struct {
 	// DNSOverUDP counts the queries that went as UDP; QUICBlocked the refused UDP 443 flows;
 	// UDPFlows the other UDP flows carried.
 	DNSOverUDP, QUICBlocked, UDPFlows atomic.Int64
+	// UDPRealtime counts the UDP flows opened as realtime (calls).
+	UDPRealtime atomic.Int64
 }
 
 // Stack is a running netstack bound to one TUN device.
@@ -81,6 +90,38 @@ type Stack struct {
 	stop  context.CancelFunc
 	wg    sync.WaitGroup
 	Stats Stats
+
+	rtMu  sync.Mutex
+	rtSrc map[netip.AddrPort]time.Time // app sockets with a realtime flow, until
+}
+
+// realtimeSrcFor is how long an app socket stays realtime after its last realtime flow opened.
+const (
+	realtimeSrcFor = 10 * time.Minute
+	realtimeSrcMax = 256
+)
+
+// srcRealtime says whether src had a realtime flow lately, and marks it when mark is set.
+func (t *Stack) srcRealtime(src netip.AddrPort, mark bool) bool {
+	t.rtMu.Lock()
+	defer t.rtMu.Unlock()
+	now := time.Now()
+	until, ok := t.rtSrc[src]
+	ok = ok && now.Before(until)
+	if mark {
+		if t.rtSrc == nil {
+			t.rtSrc = map[netip.AddrPort]time.Time{}
+		}
+		if len(t.rtSrc) >= realtimeSrcMax {
+			for k, u := range t.rtSrc {
+				if now.After(u) || len(t.rtSrc) >= realtimeSrcMax {
+					delete(t.rtSrc, k)
+				}
+			}
+		}
+		t.rtSrc[src] = now.Add(realtimeSrcFor)
+	}
+	return ok
 }
 
 const nicID tcpip.NICID = 1
@@ -198,6 +239,32 @@ func (t *Stack) udpLevel() int {
 	return t.cfg.UDPLevel()
 }
 
+// udpRealtime takes a realtime flow at once and opens its association in the
+// background: the packet handler must not wait for the realtime session to come
+// up. Datagrams the app sends meanwhile wait in the endpoint's receive buffer.
+func (t *Stack) udpRealtime(r *udp.ForwarderRequest, dst proto.UDPDest) bool {
+	c := t.endpoint(r)
+	if c == nil {
+		return true
+	}
+	t.Stats.UDPRealtime.Add(1)
+	t.wg.Add(1)
+	go func() {
+		defer t.wg.Done()
+		octx, cancel := context.WithTimeout(t.ctx, 10*time.Second)
+		as, err := t.cfg.OpenUDP(octx, dst, proto.UDPFlagRealtime)
+		cancel()
+		if err != nil {
+			t.Stats.UDPDropped.Add(1)
+			_ = c.Close()
+			return
+		}
+		t.Stats.UDPFlows.Add(1)
+		t.serveUDP(c, as, dst)
+	}()
+	return true
+}
+
 // dnsServer is the resolver as a UDP destination, if DNS can go as UDP now.
 func (t *Stack) dnsServer() (proto.UDPDest, bool) {
 	d, err := proto.ParseUDPDest(t.cfg.DNSServer)
@@ -239,6 +306,13 @@ func (t *Stack) udp(r *udp.ForwarderRequest) bool {
 		return false
 	}
 	dst := proto.UDPDest{IP: netip.AddrFrom4(id.LocalAddress.As4()), Port: id.LocalPort}
+	if id.RemoteAddress.Len() == 4 {
+		src := netip.AddrPortFrom(netip.AddrFrom4(id.RemoteAddress.As4()), id.RemotePort)
+		if t.srcRealtime(src, false) || (t.cfg.IsRealtime != nil && t.cfg.IsRealtime(dst)) {
+			t.srcRealtime(src, true)
+			return t.udpRealtime(r, dst)
+		}
+	}
 	octx, cancel := context.WithTimeout(t.ctx, 10*time.Second)
 	as, err := t.cfg.OpenUDP(octx, dst, 0)
 	cancel()
