@@ -176,12 +176,32 @@ fun EditScreen(modifier: Modifier, id: String, go: (Screen) -> Unit) {
                 OutlinedButton(onClick = { Store.upsert(ctx, p); go(Screen.Apps(p.id)) }) { Text(stringResource(R.string.choose_apps, p.apps.size)) }
             }
         }
+        // in proxy mode the core does not read "udp" (SOCKS5 UDP ASSOCIATE follows the server), so the choice is VPN only
+        if (p.mode == Mode.VPN) {
+            Choice(stringResource(R.string.udp), p.udp, listOf(
+                Profile.UDP_AUTO to stringResource(R.string.udp_auto),
+                Profile.UDP_OFF to stringResource(R.string.udp_off),
+            )) { p = p.copy(udp = it) }
+            Text(stringResource(R.string.udp_hint), style = MaterialTheme.typography.bodySmall)
+        }
+        Choice(stringResource(R.string.quic), p.quic, listOf(
+            Profile.QUIC_BLOCK to stringResource(R.string.quic_block),
+            Profile.QUIC_ALLOW to stringResource(R.string.quic_allow),
+        )) { p = p.copy(quic = it) }
+        Text(stringResource(R.string.quic_hint), style = MaterialTheme.typography.bodySmall)
         Text(stringResource(R.string.advanced), style = MaterialTheme.typography.titleSmall)
         Choice(
             stringResource(R.string.carrier), p.carrier,
             listOf("" to def, "auto" to stringResource(R.string.carrier_auto), "ws" to "ws (WebSocket)", "http" to "http", "chunk" to "chunk (Cloudflare)"),
         ) { p = p.copy(carrier = it) }
         Text(stringResource(R.string.carrier_hint), style = MaterialTheme.typography.bodySmall)
+        val callsHint = when (p.carrier) {
+            "chunk" -> R.string.calls_hint_chunk
+            "ws" -> R.string.calls_hint_ws
+            "http" -> R.string.calls_hint_http
+            else -> R.string.calls_hint_auto
+        }
+        Text(stringResource(callsHint), style = MaterialTheme.typography.bodySmall)
         Choice(stringResource(R.string.fingerprint), p.fingerprint, listOf("" to def, "chrome" to "Chrome", "chrome_nopq" to "Chrome (small hello)", "firefox" to "Firefox", "safari" to "Safari", "android" to "Android", "ios" to "iOS")) { p = p.copy(fingerprint = it) }
         Choice(stringResource(R.string.padding), p.padding, listOf("" to def, "off" to "off", "light" to "light", "strong" to "strong")) { p = p.copy(padding = it) }
         OutlinedTextField(value = p.dns, onValueChange = { p = p.copy(dns = it.trim()) }, label = { Text(stringResource(R.string.dns_server)) }, placeholder = { Text("1.1.1.1:53") }, modifier = Modifier.fillMaxWidth(), singleLine = true)

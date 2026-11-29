@@ -46,7 +46,7 @@
     <string name="tap_to_change">Tap to choose another profile</string>
     <string name="carrier_auto">Automatic (ws, then http, then chunk)</string>
     <string name="carrier_hint">Automatic tries the carriers in turn and keeps the one that works. chunk is the one that crosses Cloudflare.</string>
-    <string name="limits_note">TCP only: voice and video calls and games do not work through the tunnel. IPv6 is blocked so it cannot bypass it.</string>
+    <string name="limits_note">DNS and other UDP pass through the tunnel when the server allows it. Voice and video calls need the server to have UDP on and work best on the ws carrier. IPv6 is blocked so it cannot bypass the tunnel.</string>
     <string name="delete">Delete</string>
     <string name="delete_title">Delete %1$s?</string>
     <string name="delete_text">The pair code is removed from this phone. You need a new code to add it again.</string>
@@ -84,4 +84,21 @@
     <string name="licenses_title">Licenses</string>
     <string name="channel_tunnel">Tunnel status</string>
     <string name="notif_connected">Connected · %1$s · %2$d session(s)</string>
+    <string name="udp">UDP (DNS, calls, games)</string>
+    <string name="udp_auto">Automatic: when the server allows it</string>
+    <string name="udp_off">Off</string>
+    <string name="udp_hint">Automatic sends DNS and other UDP through the tunnel when the server allows it. Off keeps the tunnel to TCP (DNS still works, over TCP).</string>
+    <string name="quic">QUIC</string>
+    <string name="quic_block">Block: browsers use TCP, usually faster</string>
+    <string name="quic_allow">Allow</string>
+    <string name="quic_hint">QUIC is HTTPS over UDP. Inside this tunnel TCP is usually faster, so leave it blocked unless an app needs QUIC.</string>
+    <string name="calls_hint_chunk">Calls: chunk cannot carry calls. Use ws for calls if it works on your network.</string>
+    <string name="calls_hint_ws">Calls: ws is the best carrier for calls. They need the server to allow UDP.</string>
+    <string name="calls_hint_http">Calls: http can carry calls, but ws is better. They need the server to allow UDP.</string>
+    <string name="calls_hint_auto">Calls: ws is best, chunk cannot carry calls. Calls need the server to allow UDP.</string>
+    <string name="stat_udp_none">UDP: not offered by the server</string>
+    <string name="stat_udp_dns">DNS over UDP</string>
+    <string name="stat_udp_on">UDP on</string>
+    <string name="stat_udp_off">UDP: off in this profile</string>
+    <string name="stat_udp_counts">UDP flows %1$d · out %2$d · in %3$d · dropped %4$d</string>
 </resources>

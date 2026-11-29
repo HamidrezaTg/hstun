@@ -136,6 +136,23 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit) {
                     Text(stringResource(R.string.stat_sessions, status.sessions))
                     Text(stringResource(R.string.stat_streams, status.streams, status.streamErrors))
                     if (profile.mode == Mode.VPN) Text(stringResource(R.string.stat_dns, status.dnsQueries))
+                    // an older core reports no udp_level: show nothing about UDP then
+                    status.udpLevel?.let { level ->
+                        val udpOff = profile.mode == Mode.VPN && profile.udp == Profile.UDP_OFF
+                        val udpState = when {
+                            udpOff -> R.string.stat_udp_off
+                            level >= 2 -> R.string.stat_udp_on
+                            level == 1 -> R.string.stat_udp_dns
+                            else -> R.string.stat_udp_none
+                        }
+                        Text(stringResource(udpState))
+                        if (!udpOff && level > 0 && (status.udpFlows > 0 || status.udpOut > 0 || status.udpIn > 0)) {
+                            Text(
+                                stringResource(R.string.stat_udp_counts, status.udpFlows, status.udpOut, status.udpIn, status.udpDrops),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
                     if (profile.mode == Mode.PROXY) Text(stringResource(R.string.stat_proxy, profile.proxyPort))
                     Text(stringResource(R.string.stat_uptime, status.uptime / 60, status.uptime % 60))
                 }
