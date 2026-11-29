@@ -3,7 +3,7 @@ package wintun
 import (
 	"errors"
 	"fmt"
-	"net/netip"
+	"net"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -62,13 +62,18 @@ func Open(name string, mtu int) (*Adapter, error) {
 		real = name
 	}
 	a := &Adapter{Device: dev, Name: real}
-	q := `name="` + real + `"`
+	// netsh's own key=value syntax; the adapter name has no spaces, so no quoting is needed (and Go's quoting of an
+	// argument with quotes in it is not what netsh expects)
+	if strings.ContainsAny(real, " \"") {
+		dev.Close()
+		return nil, fmt.Errorf("wintun: adapter name %q must not contain spaces or quotes", real)
+	}
 	steps := [][]string{
-		{"interface", "ipv4", "set", "address", q, "static", Addr4, Mask4},
-		{"interface", "ipv4", "set", "interface", q, "metric=" + metric},
-		{"interface", "ipv4", "add", "route", "0.0.0.0/1", q, Gw4, "metric=" + metric, "store=active"},
-		{"interface", "ipv4", "add", "route", "128.0.0.0/1", q, Gw4, "metric=" + metric, "store=active"},
-		{"interface", "ipv4", "set", "dnsservers", q, "static", DNS, "register=none", "validate=no"},
+		{"interface", "ipv4", "set", "address", "name=" + real, "source=static", "address=" + Addr4, "mask=" + Mask4},
+		{"interface", "ipv4", "set", "interface", "interface=" + real, "metric=" + metric},
+		{"interface", "ipv4", "add", "route", "prefix=0.0.0.0/1", "interface=" + real, "nexthop=" + Gw4, "metric=" + metric, "store=active"},
+		{"interface", "ipv4", "add", "route", "prefix=128.0.0.0/1", "interface=" + real, "nexthop=" + Gw4, "metric=" + metric, "store=active"},
+		{"interface", "ipv4", "set", "dnsservers", "name=" + real, "source=static", "address=" + DNS, "register=none", "validate=no"},
 	}
 	for _, s := range steps {
 		if err := netsh(s...); err != nil {
@@ -78,9 +83,9 @@ func Open(name string, mtu int) (*Adapter, error) {
 	}
 	// IPv6 is best effort: a system without IPv6 has nothing to leak
 	for _, s := range [][]string{
-		{"interface", "ipv6", "add", "address", q, Addr6, "store=active"},
-		{"interface", "ipv6", "add", "route", "::/1", q, "metric=" + metric, "store=active"},
-		{"interface", "ipv6", "add", "route", "8000::/1", q, "metric=" + metric, "store=active"},
+		{"interface", "ipv6", "add", "address", "interface=" + real, "address=" + Addr6, "store=active"},
+		{"interface", "ipv6", "add", "route", "prefix=::/1", "interface=" + real, "metric=" + metric, "store=active"},
+		{"interface", "ipv6", "add", "route", "prefix=8000::/1", "interface=" + real, "metric=" + metric, "store=active"},
 	} {
 		_ = netsh(s...)
 	}
@@ -98,12 +103,16 @@ func netsh(args ...string) error {
 }
 
 // PhysicalIndex returns the index of the interface the default route uses
-// now; call it before the adapter's routes exist.
-func PhysicalIndex() (uint32, error) {
+// now; call it before the adapter's routes exist. adapter is our adapter's
+// name: one left over from a crashed run must not count as the way out.
+func PhysicalIndex(adapter string) (uint32, error) {
 	var idx uint32
 	err := windows.GetBestInterfaceEx(&windows.SockaddrInet4{Addr: [4]byte{1, 1, 1, 1}}, &idx)
 	if err != nil {
 		return 0, fmt.Errorf("no default route: %w", err)
+	}
+	if ifc, err := net.InterfaceByIndex(int(idx)); err == nil && ifc.Name == adapter {
+		return 0, fmt.Errorf("the %s adapter of an earlier run still carries the default route; disconnect it, or restart Windows", adapter)
 	}
 	return idx, nil
 }
@@ -120,6 +129,3 @@ func Bind(fd uintptr, idx uint32) bool {
 	}
 	return windows.SetsockoptInt(h, windows.IPPROTO_IPV6, ipv6UnicastIf, int(idx)) == nil
 }
-
-// IsAdapterAddr says whether a is the adapter's own address (for tests and logs).
-func IsAdapterAddr(a netip.Addr) bool { return a == netip.MustParseAddr(Addr4) }

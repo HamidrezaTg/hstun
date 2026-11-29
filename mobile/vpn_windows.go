@@ -37,7 +37,8 @@ func StartVPN(profileJSON, optionsJSON string) error {
 		}
 	}
 	Stop() // the old adapter's routes must be gone before the physical interface is looked up
-	idx, err := wintun.PhysicalIndex()
+	name := orStr(o.Adapter, "PTunnel")
+	idx, err := wintun.PhysicalIndex(name)
 	if err != nil {
 		return err
 	}
@@ -49,7 +50,7 @@ func StartVPN(profileJSON, optionsJSON string) error {
 		if mtu == 0 {
 			mtu = 1420 // leaves room for the physical path's headers
 		}
-		a, err := wintun.Open(orStr(o.Adapter, "PTunnel"), mtu)
+		a, err := wintun.Open(name, mtu)
 		if err != nil {
 			return nil, nil, err
 		}
