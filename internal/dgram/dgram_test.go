@@ -91,6 +91,12 @@ func TestAssocEcho(t *testing.T) {
 			t.Fatalf("%d: %v %q %v", i, d.Addr, d.Data, err)
 		}
 	}
+	// the writer counts a datagram after its Write returns, which can be after the echo came back
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if out, _, _ := as.Stats(); out == 20 && shared.Out.Load() == 20 {
+			break
+		}
+	}
 	if out, in, _ := as.Stats(); out != 20 || in != 20 || shared.Out.Load() != 20 || shared.In.Load() != 20 {
 		t.Fatalf("counters %d %d %d %d", out, in, shared.Out.Load(), shared.In.Load())
 	}
