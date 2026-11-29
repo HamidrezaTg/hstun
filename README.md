@@ -73,9 +73,10 @@ A restart is graceful: user ports close first and connections in flight get `dra
 
 **PTunnel** is the Android app ([android/](android/README.md)): it runs the hstun core on the phone, as a VPN for all or chosen apps or as a
 local SOCKS5 proxy, and connects straight to an exit. On the exit run `hstun-ctl user add NAME` and scan the QR code it prints. TCP; with
-a 0.7.0 exit DNS goes as UDP, and other UDP (calls, games) is carried only when that exit has `[socks_exit] udp = "on"`, inside the TCP tunnel, so it
-stutters more on lossy paths than a native UDP VPN, and QUIC is refused so browsers use TCP ([UDP](docs/udp-plan.md); not yet tested
-on real paths). Test builds are on the releases page (tags `ptunnel-*`).
+a 0.7.0 exit DNS goes as UDP. Calls and games work only where the exit has `udp = on` (`hstun-ctl edit --udp on`), best on ws, also on
+http, not on chunk; calls get a session of their own so downloads do not delay them, but inside a TCP tunnel they still stutter more on
+lossy paths than over a native UDP VPN. QUIC is refused so browsers use TCP. `hstun-ctl test --matrix` rates a path for calls
+([UDP](docs/udp-plan.md); not yet tested on real paths). Test builds are on the releases page (tags `ptunnel-*`).
 
 ## Requirements
 

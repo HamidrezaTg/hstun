@@ -48,6 +48,32 @@ same port (`/` and a random path), which should look like an ordinary website.
 Probe streams need an exit of 0.5.0 or later (`disable_probe = true` turns them off); an older exit only gets the handshake and a
 forward-stream check. Probe streams move at most 64 MB each and only for an authenticated entry.
 
+The **calls** column comes from a voice-like UDP echo (`hstun probe -udp 5s`, the default; `-udp 0` skips it): 50 datagrams a
+second of 160 bytes through the tunnel to the exit, which sends each one back itself. It reports loss (a datagram back after
+1 s counts as lost), round trip p50 and p95, and jitter, and rates the path: `ok` (loss <= 1 %, p95 <= 300 ms, jitter
+<= 30 ms), `poor` (up to 5 %, 600 ms, 60 ms: calls connect but break up) or `no` (worse, the chunk carrier, or the exit does
+not have `udp = "on"`, so calls cannot go through it at all). It measures the tunnel, not the exit's own internet path. An exit
+before 0.8 has no echo: the notes say "udp: not supported" and the column shows `no`; an hstun before 0.8 on the entry shows `-`.
+
+## Allowing calls on an exit
+
+Calls, games and QUIC need UDP to every port, which goes through the SOCKS exit:
+
+```bash
+hstun-ctl edit --udp on        # [socks_exit] udp = "on" (turns the SOCKS exit on if it is off); also: install.sh exit --udp on
+hstun-ctl edit --udp dns       # back to the default: UDP only to port 53 (DNS)
+hstun-ctl status               # "udp level" and the UDP counters (associations, datagrams, drops, denied)
+```
+
+What it costs: the exit's IP now sends UDP to whatever public address a user names (the same `deny_private` policy as TCP;
+multicast, broadcast and port 0 stay refused), so abuse reports for UDP floods land on it too; `max_udp_assocs_per_key` (128)
+and `max_udp_pps_per_key` (2000) bound one key, and `max_mbit_per_key` counts UDP bytes. A call is about 50 packets a second each
+way (100-200 kbit/s for voice, 1-3 Mbit/s for video). Each call from a device app or a direct-mode entry also opens one more
+carrier session to the exit while it runs (the realtime session, so downloads do not delay the voice; it closes 2 minutes after
+the call), which counts against `max_sessions_per_key` (16). Calls are best on ws, work on http, and do not work on chunk;
+inside a TCP tunnel they stutter more on lossy paths than over a native UDP VPN. Check a path with `hstun-ctl test --matrix`
+on the entry (the calls column).
+
 ## Finding good edge IPs: `scan-edges`
 
 On an entry that dials a CDN, the edge address decides much of the speed, and which ones work changes from week to week.
