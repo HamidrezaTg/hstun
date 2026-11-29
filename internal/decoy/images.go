@@ -21,7 +21,7 @@ type picture struct {
 
 // picture makes one SVG illustration (a landscape, shapes or waves in the
 // site's colours), registers it and returns its URL.
-func (g *gen) picture(r *rng, name string) string {
+func (g *gen) picture(r *rng, name string, mod time.Time) string {
 	t := g.th
 	w, h := 640, 360
 	if name == "hero" {
@@ -83,7 +83,7 @@ func (g *gen) picture(r *rng, name string) string {
 	}
 	b.WriteString("</svg>\n")
 	p := path.Join(t.img, name+".svg")
-	g.pictures = append(g.pictures, picture{path: p, svg: b.String(), mod: g.founded.AddDate(0, 0, len(g.pictures)*17+3)})
+	g.pictures = append(g.pictures, picture{path: p, svg: b.String(), mod: mod})
 	return "/" + p
 }
 

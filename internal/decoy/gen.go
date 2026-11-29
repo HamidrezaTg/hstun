@@ -306,7 +306,7 @@ func (g *gen) blog() {
 		e := entry{title: t, date: d}
 		e.url, e.file = g.url(g.section, slug)
 		if er.chance(40) {
-			e.image = g.picture(er, "post-"+d.Format("20060102"))
+			e.image = g.picture(er, "post-"+d.Format("20060102"), d)
 		}
 		g.article(er, blogSentences, &e, listItems)
 		undo()
@@ -318,7 +318,7 @@ func (g *gen) blog() {
 	cu, cf := g.url("", "contact")
 	g.nav = [][2]string{{"Home", "/"}, {g.heading(g.r.pick([]string{"archive", "all posts", "writing"})), au}, {"About", abu}, {"Contact", cu}}
 	g.entryPages("post")
-	banner := g.picture(newRNG(g.o.Seed, "banner"), "header")
+	banner := g.picture(newRNG(g.o.Seed, "banner"), "header", g.founded.AddDate(0, 0, 12))
 	home := `<img class="` + g.th.cls["hero"] + `" src="` + banner + `" alt="" width="960" height="320">` + "\n<h1>" + esc(g.name) + "</h1>\n<p>" + esc(g.tagline) + "</p>\n<h2>" + esc(g.heading(g.r.pick([]string{"recent posts", "latest", "new here"}))) + "</h2>\n" + g.entryList(g.entries, true)
 	g.addPage(sitePage{url: "/", file: "index.html", title: g.name, desc: g.tagline, body: home, mod: g.newest()})
 	g.addPage(sitePage{url: au, file: af, title: g.heading("archive"), desc: "All posts on " + g.name + ".", body: "<h1>" + esc(g.heading("archive")) + "</h1>\n" + g.entryList(g.entries, false), mod: g.newest()})
@@ -343,7 +343,7 @@ func (g *gen) portfolio() {
 		t := g.heading(er.fill(er.pick(portfolioTitles), g.voc))
 		e := entry{title: t, date: d}
 		e.url, e.file = g.url(g.section, slugify(t)+"-"+fmt.Sprint(d.Year()))
-		e.image = g.picture(er, "project-"+d.Format("20060102"))
+		e.image = g.picture(er, "project-"+d.Format("20060102"), d)
 		g.article(er, blogSentences, &e, nil)
 		undo()
 		g.entries = append(g.entries, e)
@@ -398,7 +398,7 @@ func (g *gen) smallbiz() {
 	cu, cf := g.url("", "contact")
 	g.nav = [][2]string{{"Home", "/"}, {g.heading("services"), su}, {"News", nu}, {"About", abu}, {"Contact", cu}}
 	g.entryPages("news")
-	hero := g.picture(g.r, "hero")
+	hero := g.picture(g.r, "hero", g.founded.AddDate(0, 0, 12))
 	sr := newRNG(g.o.Seed, "services")
 	services := sr.sample(g.subj.service, sr.between(3, len(g.subj.service)))
 	var sv strings.Builder
