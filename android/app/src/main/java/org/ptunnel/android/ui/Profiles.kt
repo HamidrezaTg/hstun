@@ -177,7 +177,11 @@ fun EditScreen(modifier: Modifier, id: String, go: (Screen) -> Unit) {
             }
         }
         Text(stringResource(R.string.advanced), style = MaterialTheme.typography.titleSmall)
-        Choice(stringResource(R.string.carrier), p.carrier, listOf("" to def, "ws" to "ws (WebSocket)", "http" to "http", "chunk" to "chunk (Cloudflare)", "auto" to "auto")) { p = p.copy(carrier = it) }
+        Choice(
+            stringResource(R.string.carrier), p.carrier,
+            listOf("" to def, "auto" to stringResource(R.string.carrier_auto), "ws" to "ws (WebSocket)", "http" to "http", "chunk" to "chunk (Cloudflare)"),
+        ) { p = p.copy(carrier = it) }
+        Text(stringResource(R.string.carrier_hint), style = MaterialTheme.typography.bodySmall)
         Choice(stringResource(R.string.fingerprint), p.fingerprint, listOf("" to def, "chrome" to "Chrome", "chrome_nopq" to "Chrome (small hello)", "firefox" to "Firefox", "safari" to "Safari", "android" to "Android", "ios" to "iOS")) { p = p.copy(fingerprint = it) }
         Choice(stringResource(R.string.padding), p.padding, listOf("" to def, "off" to "off", "light" to "light", "strong" to "strong")) { p = p.copy(padding = it) }
         OutlinedTextField(value = p.dns, onValueChange = { p = p.copy(dns = it.trim()) }, label = { Text(stringResource(R.string.dns_server)) }, placeholder = { Text("1.1.1.1:53") }, modifier = Modifier.fillMaxWidth(), singleLine = true)

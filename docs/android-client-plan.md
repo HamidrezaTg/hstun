@@ -8,7 +8,11 @@ with QR, `--socks-exit`. The "derived keys" step went in at once instead of one 
 repository (not a separate repo), and CI builds debug and unsigned release APKs (arm64 release 14 MB). Not run on a phone or an
 emulator yet. **Since then:** it ran on the maintainer's phone against a test exit on Helsinki (2026-11-28); hstun 0.6.0 released
 with all of the above; phase 4 started: release workflow for `ptunnel-*` tags with optional release signing from repository secrets
-(the key is the maintainer's), adaptive icon, fastlane/F-Droid metadata and a draft F-Droid recipe (`android/FDROID.md`). Phase 5 not started.
+(the key is the maintainer's), adaptive icon, fastlane/F-Droid metadata and a draft F-Droid recipe (`android/FDROID.md`). PTunnel 0.1.0
+released and working in VPN mode on the maintainer's phone. **0.2.0 prepared** (branch `feat/app-polish`, 2026-11-29, not yet compiled by
+CI or tried on a phone): exit IP on request (`mobile.ExitIP`), plain-language path test (`mobile.ProbeSummary`), automatic carrier in the
+editor, server and mode on the home screen, state taken from the running services (tile and home correct after process death or an
+always-on restart), stats polled every second only while the UI is visible. Phase 5 not started.
 ## Context
 Today hstun is used host-to-host: an entry on a server inside Iran forwards to a VLESS inbound behind the exit, and phones use ordinary v2ray apps
 against that entry. The user wants GUI clients so a device can run hstun itself. Decisions (asked 2026-11-28): **Android first**

@@ -6,8 +6,15 @@ The Android client for hstun: Kotlin and Jetpack Compose around the Go core in `
 - **Modes:** VPN (all apps, or only / all except chosen apps) and proxy (SOCKS5 on 127.0.0.1 for apps that support a proxy).
 - **Profiles:** a pair code from the exit (`hstun-ctl user add NAME` prints it and a QR code); import by QR scan, paste, a tapped
   `hstun-pair:` link or "share" from a messenger. Profiles are encrypted with a key in the Android Keystore; backups are off.
-- **Status:** carrier, sessions, connections, DNS queries, uptime; "Test the path" runs the core's probe; a log screen.
-- **System:** foreground notification with Disconnect, Quick Settings tile, always-on VPN, reconnect on a network change.
+- **Home:** the profile's server and mode, connect button, status (carrier, sessions, connections, DNS queries, uptime); a log screen.
+- **Path test:** runs the core's probe and says in plain words (English, Persian) whether the path works, is slow, gets cut or is
+  blocked, the speeds, and one suggestion (try the chunk carrier, try another network, check the code); `mobile.ProbeSummary`.
+- **Exit IP:** "Show my exit IP" while connected: one HTTPS request to `api.ipify.org` through the tunnel, only when tapped.
+- **Carrier:** default (the code's), automatic (ws, then http, then chunk), or one fixed; chunk is the one that crosses Cloudflare.
+- **System:** foreground notification with Disconnect, Quick Settings tile, always-on VPN, reconnect on a network change. The tile and
+  the home screen take their state from the services actually running, so they are right after Android killed or restarted the app.
+- **Battery:** the core is polled every second only while the app is on screen (or for 30 s while connecting); otherwise every 10 s,
+  and the notification is redrawn at most every 10 s.
 - **Limits:** TCP only (no calls or games over the tunnel), IPv6 blocked so it cannot leak. No servers of its own, no analytics.
 
 ## Build

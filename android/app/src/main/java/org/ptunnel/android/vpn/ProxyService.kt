@@ -9,9 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.ptunnel.android.core.AppState
 import org.ptunnel.android.core.Core
 import org.ptunnel.android.core.Phase
 import org.ptunnel.android.data.Profile
@@ -23,6 +22,12 @@ class ProxyService : Service() {
     private var ticker: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        AppState.proxyAlive.value = true
+        Control.refreshTile(this)
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
@@ -55,23 +60,24 @@ class ProxyService : Service() {
         } catch (e: Exception) {
             Core.addLog("start failed: ${e.message}")
             Core.setPhase(Phase.FAILED, p.id, e.message)
+            update(p)
             return
         }
-        ticker = scope.launch {
-            var n = 0
-            while (isActive) {
-                Core.refresh()
-                if (n++ % 3 == 0) getSystemService(NotificationManager::class.java)
-                    .notify(Notifications.ID, Notifications.build(this@ProxyService, Core.status.value, p.name, ACTION_STOP, javaClass))
-                delay(1000)
-            }
-        }
+        ticker = scope.statsTicker { update(p) }
+    }
+
+    private fun update(p: Profile) {
+        getSystemService(NotificationManager::class.java)
+            .notify(Notifications.ID, Notifications.build(this, Core.status.value, p.name, ACTION_STOP, javaClass))
     }
 
     override fun onDestroy() {
         ticker?.cancel()
         runCatching { Core.stop() }
+        if (Core.status.value.phase != Phase.FAILED) Core.setPhase(Phase.STOPPED, null)
         scope.cancel()
+        AppState.proxyAlive.value = false
+        Control.refreshTile(this)
         super.onDestroy()
     }
 

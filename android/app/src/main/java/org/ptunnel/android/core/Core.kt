@@ -86,4 +86,18 @@ object Core {
     /** Path test (blocking, up to about a minute): JSON from the core. */
     fun probe(profileJson: String, carrier: String): JSONObject =
         runCatching { JSONObject(Mobile.probe(profileJson, carrier, protector)) }.getOrElse { JSONObject().put("error", it.message) }
+
+    /**
+     * Path test turned into a verdict for people (blocking): JSON with state (works, slow, unstable, blocked, error),
+     * hint (none, try_chunk, try_other_network, check_code), carrier, connect_ms, down_mbit, up_mbit, error.
+     */
+    fun probeSummary(profileJson: String, carrier: String): JSONObject {
+        val raw = runCatching { Mobile.probe(profileJson, carrier, protector) }
+            .getOrElse { JSONObject().put("error", it.message ?: "probe failed").toString() }
+        return runCatching { JSONObject(Mobile.probeSummary(raw)) }
+            .getOrElse { JSONObject().put("state", "error").put("hint", "none").put("error", it.message) }
+    }
+
+    /** The exit's public IP, looked up through the running tunnel (blocking, up to 10 s). Throws with the reason. */
+    fun exitIp(): String = Mobile.exitIP()
 }

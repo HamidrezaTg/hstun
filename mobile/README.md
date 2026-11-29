@@ -21,6 +21,8 @@ looked up through protected "bootstrap" resolvers, so the tunnel never loops int
 | `Reconnect()` | drop all sessions now (call on a network change) |
 | `Stats() string` | JSON: running, carrier, sessions, streams, stream_errors, uptime_s, and in VPN mode tcp_opened, tcp_failed, ipv6_refused, dns_queries, dns_failed, udp_dropped |
 | `Probe(profileJSON, carrier, protector) string` | path test (echo ladder, soak, speed) as JSON, without a running tunnel |
+| `ProbeSummary(probeJSON) string` | the probe result for people, as JSON: `state` (works, slow, unstable, blocked, error), one `hint` (none, try_chunk, try_other_network, check_code), the speeds |
+| `ExitIP() (string, error)` | the public IP of the exit, by one HTTPS request to `api.ipify.org` through the running tunnel (10 s); only when the user asks |
 | `ParsePair(code) (string, error)` | check a code, JSON without the secret |
 | `SetLogger(logger)`, `Version()` | log lines to the app / core version |
 
