@@ -47,7 +47,7 @@ Traffic shaping (see [security](security.md) and [stealth plan](stealth-plan.md)
 | key | default | meaning |
 |---|---|---|
 | `padding` | `light` | `off`, `light` (small records get 0-400 random bytes) or `strong` (the first 16 records look like 900-1400 byte ones, small ones get more). Used only when the peer announced that it reads padding, so a 0.4 or older peer sees no change; keepalives also carry a random-size filler |
-| `tls_fragment` | `off` | `tcp` (the first TLS record leaves as small TCP segments a few ms apart), `record` (re-framed as several TLS records), `both`. Defeats filters that read only the first packet; adds a few ms per connection. **Measured 2026-11-14 from an Iran-side host to an nginx exit: `tcp` worked, `record` and `both` broke the tunnel (the session came up, data did not flow), probably something on the path reacting to a hello split across TLS records. Use `tcp`, and check any mode with `hstun-ctl test --matrix` first** |
+| `tls_fragment` | `off` | `tcp` (the first TLS record leaves as small TCP segments a few ms apart). Defeats filters that read only the first packet; adds a few ms per connection. `record` (re-framed as several TLS records) and `both` are still accepted in a config file, but the client logs a warning and the installer no longer offers them: **measured 2026-11-14 from an Iran-side host to an nginx exit, `tcp` worked, `record` and `both` broke the tunnel (the session came up, data did not flow)**. Check any mode with `hstun-ctl test --matrix` first |
 | `session_age` | `auto` | replace a carrier session on a timer: `auto` is a random 10-40 minutes, `off`, or a duration (varied by +-25 %, at least 1m). The old session takes no new streams, finishes its own (up to 2 minutes), then closes. Needs `conns` of 2 or more; ignored by the chunk carrier |
 | `disable_probe` | `false` | exit role: refuse the measuring streams `hstun probe` opens |
 
@@ -58,11 +58,47 @@ These are per *key*, so with several entries that each have their own secret (se
 Per-user keys (exit): `user_master_files` (one key file, two while you change the master) switches them on; every user's key is derived from it and a 16-byte token the user sends in place of its name (id, expiry, speed limit; the handshake authenticates it, so a user cannot extend its own key). `users_revoked_file` lists revoked user ids, one per line, `#` comments allowed; the exit re-reads it when it changes and closes the sessions of revoked or expired users within about five seconds. `hstun-ctl user add|list|revoke` manages both. A client using a user key sets `user_token` (32 hex characters, from the pair code's `user=` line) next to its `secret_file`.
 
 Client (`deploy/client.example.toml`): `role`, `server`, optional `connect` (dial an IP
-while keeping the hostname for SNI/Host), `carrier` (`ws`, `http`, `chunk` or `auto`, which fails over ws → http → chunk; `auto_order` sets the list), `conns` (2 is enough; more connections did not measure faster), `dial_stagger`
+while keeping the hostname for SNI/Host; one `"ip:port"` or a list, see below), `carrier` (`ws`, `http`, `chunk` or `auto`, which fails over ws → http → chunk; `auto_order` sets the list), `conns` (2 is enough; more connections did not measure faster), `dial_stagger`
 (spreads the first dials, default `2s`), `user_agent`, `tls_verify`
 (`system`, `ca_file` or `spki`; never off), `tls_fingerprint` (the ClientHello: `chrome` by default, `chrome_nopq`, `firefox`, `safari`, `ios`, `android` or `go`; see [security](security.md)), `tls_mlkem` (only for `tls_fingerprint = "go"`; default false; it worked to one host and broke the upgrade to another, so test each path before enabling; the `chrome` profile carries the post-quantum share like real Chrome, use `chrome_nopq` if a path cuts the large hello), `drain_timeout`, `[[forward]]`
 (`name` -> local `target`), `[socks_exit]` (`deny_private` refuses loopback,
 private, CGNAT, link-local and the host's own addresses; port 25 is refused unless it is listed in `allow_ports`).
+
+### `connect`: one edge address or several
+
+```toml
+connect = "104.16.0.1:443"                                          # one address (as before)
+connect = ["104.16.0.1:443", "104.21.43.22:443", "104.18.0.1:443"]  # several: scored, with failover
+```
+
+A comma list in one string works too (`"a:443,b:443"`, what `--connect` writes). With several addresses the client stays on one,
+times every dial plus TLS handshake and counts connection failures per address, and moves to the best other one after 3 failed dials in
+a row with no good dial for 10 seconds (a lossy path that fails a few percent of dials does not move it). Every 5 minutes it does one
+TLS handshake to each address not in use, and moves to one that is clearly faster (score under 3/4 of the current one). The score is
+the smoothed handshake time, weighted by the share of failed dials; lower is better. `/stats` shows the address in use (`edge`), its
+score (`edge_score_ms`), every address with its counts (`edges`) and how often the client moved (`edge_switches`). At most 32 addresses.
+To find good addresses from the entry host, run `hstun-ctl scan-edges` (see [operations](operations.md)).
+
+### Chunk sizes (chunk carrier)
+
+`chunk_up_bytes` and `chunk_down_bytes` are the ceiling. The client adapts below it, for every session of the process at once, and
+applies a change to the chunks a running session has not numbered yet (a numbered chunk keeps its size):
+
+- **Shrink** (x2/3, one direction, floor 2 KB up and 4 KB down) only when the size is to blame: after a session got stuck, its close
+  request is the small probe. If that passes, and in the stuck direction full-size requests were cut again and again on established
+  connections (no answer in time, or an answer that stopped in the middle) for at least a second, and no full-size request passed in
+  between, the size shrinks. At most once per 5 minutes per direction, except for a session dialed at the new size, which may shrink it
+  again.
+- **No shrink on outages**: dial and TLS failures, resets before an answer, CDN 5xx answers (502, 524, ...) and a probe that fails
+  mean the path is down, not too small. The client reconnects at the same sizes.
+- **Grow** x1.5 for every 3 minutes a session runs without trouble, up to the configured sizes, without replacing the session.
+- **Reset** to the configured sizes after 30 minutes without a stuck event.
+
+`/stats` shows `chunk` (`up`, `down`, `configured_up`, `configured_down`, `shrinks`, `grows`, `resets`); `hstun-ctl status` prints the
+sizes next to the configured ones. Every "session ended" log line has a `reason` (`stuck-up`, `stuck-poll`, `closed-by-peer`,
+`keepalive`, `rotated`, `carrier-switch`, `stopped`, `dial-failed`, `closed`), for a stuck chunk session the `cause` (`size`,
+`connection`, `unclear`) and whether it `shrunk`, the chunk sizes and the edge in use. `/stats` counts the reasons
+(`session_ends`) and shows the last one (`last_session_end`).
 
 Forwards are matched by **name**: the server only names a forward, the client maps
 it to a fixed local target from its own config. A compromised server cannot make

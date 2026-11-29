@@ -48,7 +48,7 @@ cat >"$T/etc/hstun-cf/client.toml" <<EOF
 [client]
 role        = "entry"
 server      = "bpd.example.org:443"
-connect     = "104.21.43.22:443"
+connect     = ["104.21.43.22:443", "104.16.0.1:443"]
 carrier     = "chunk"
 ws_path     = "/aa11/bb22"
 http_path   = "/cc33/dd44"
@@ -100,6 +100,7 @@ has "$T/etc/hstun/install.conf" "^PORT=2083"
 has "$T/etc/hstun/install.conf" "^BACKEND_PORT=24083"
 has "$T/etc/hstun-cf/install.conf" "^ADOPT_BIN=$T/bin/hstun-chunk"
 has "$T/etc/hstun-cf/install.conf" "^FORWARD_LISTEN=127.0.0.1:20155"
+has "$T/etc/hstun-cf/install.conf" '^CONNECT=104.21.43.22:443\\,104.16.0.1:443$' # a connect array becomes the comma list --connect takes
 cmp -s "$T/bin/hstun" "$T/bin.hstun.before" && cmp -s "$T/systemd/hstun-server.service" "$T/unit.before" && cmp -s "$T/etc/hstun/server.toml" "$T/server.before" || fail "adopt changed live files"
 ok "adopt registered both, live binary, unit and config untouched"
 "$T/bin/hstun-ctl" adopt >"$T/again.log" 2>&1; has "$T/again.log" "already managed"

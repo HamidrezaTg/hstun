@@ -214,3 +214,69 @@ func TestServerBeginRefusesBadHello(t *testing.T) {
 		}
 	}
 }
+
+// During a user-master rotation a token's derived key id is one byte, so it can
+// match both masters. The exit must try every matching key against the proof,
+// not only the first master's.
+func TestUserKeyIDCollisionAcrossMasters(t *testing.T) {
+	m1, _ := auth.Generate()
+	m2, _ := auth.Generate()
+	var tok auth.UserToken
+	for i := 0; ; i++ {
+		var err error
+		if tok, err = auth.NewUserToken(time.Time{}, 0); err != nil {
+			t.Fatal(err)
+		}
+		if auth.KeyID(auth.UserKey(m1, tok)) == auth.KeyID(auth.UserKey(m2, tok)) {
+			break
+		}
+		if i > 100000 {
+			t.Fatal("no colliding token found")
+		}
+	}
+	users, err := auth.NewUsers([][]byte{m1, m2}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, kr := keypair(t)
+	kr.Users = users
+	b := tok.Bytes()
+	if ks, _, err := users.Keys(auth.KeyID(auth.UserKey(m1, tok)), b[:]); err != nil || len(ks) != 2 {
+		t.Fatalf("want both masters' keys as candidates, got %d (%v)", len(ks), err)
+	}
+	for i, m := range [][]byte{m1, m2} {
+		key := auth.UserKey(m, tok)
+		cs, hello, err := ClientBegin(key, CarrierWS, string(b[:]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ss, chal, err := ServerBegin(hello, kr)
+		if err != nil {
+			t.Fatalf("master %d: hello: %v", i+1, err)
+		}
+		proof, err := cs.Challenge(chal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, acc, err := ss.Finish(proof)
+		if err != nil {
+			t.Fatalf("a key from master %d was refused: %v", i+1, err)
+		}
+		cres, err := cs.Accept(acc)
+		if err != nil || string(cres.SessionKey) != string(res.SessionKey) {
+			t.Fatalf("master %d: session keys differ (%v)", i+1, err)
+		}
+		if res.User == nil || res.User.ID != tok.ID {
+			t.Fatal("user not recorded")
+		}
+	}
+	// A key from neither master still fails at the proof.
+	stranger, _ := auth.Generate()
+	cs, hello, _ := ClientBegin(auth.UserKey(stranger, tok), CarrierWS, string(b[:]))
+	if ss, chal, err := ServerBegin(hello, kr); err == nil {
+		proof, _ := cs.Challenge(chal)
+		if _, _, err := ss.Finish(proof); err == nil {
+			t.Fatal("a key from an unknown master was accepted")
+		}
+	}
+}

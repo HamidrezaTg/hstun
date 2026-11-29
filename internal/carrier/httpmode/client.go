@@ -12,6 +12,8 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -64,14 +66,18 @@ type clientConn struct {
 	upSeq uint64
 
 	chunk   bool // short-connection mode
-	upSize  int  // largest upstream body
-	downMax int  // downstream payload budget asked of the server (chunk mode)
+	upSize  int  // largest upstream body (the ceiling in chunk mode, see curUp)
+	downMax int  // downstream payload budget asked of the server (chunk mode; the ceiling, see curDown)
 	tuning  *carrier.ChunkTuning
 	// failAfter is how long a request may keep failing before the session gives up.
 	failAfter time.Duration
 	born      time.Time
-	failed    atomic.Bool
 	attempt   time.Duration // timeout of one upstream request
+
+	ev      evidence
+	end     atomic.Pointer[carrier.EndInfo] // why the session ended, once known
+	endDone chan struct{}                   // closed when end is final
+	stuckAt atomic.Int32                    // 0, or 1+Dir of the direction that got stuck
 
 	rmu      sync.Mutex
 	recvNext uint64
@@ -91,10 +97,6 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 		nUp, nDown = par, par
 		upSize = min(orDefault(o.ChunkUp, DefaultChunkUp), upChunk)
 		downMax = min(orDefault(o.ChunkDown, DefaultChunkDown), downChunk)
-		if o.Tuning != nil {
-			tu, td := o.Tuning.Sizes()
-			upSize, downMax = min(upSize, tu), min(downMax, td)
-		}
 		attempt = chunkAttempt
 		fail = chunkFailAfter
 		d.Timeout, tlsTimeout = chunkConnect, chunkConnect
@@ -102,22 +104,7 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 	tr := &http.Transport{
 		// The TLS handshake is ours so the ClientHello can look like a browser's.
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if o.Connect != "" {
-				addr = o.Connect
-			}
-			c, err := d.DialContext(ctx, network, addr)
-			if err != nil {
-				return nil, err
-			}
-			netx.Tune(c)
-			hctx, cancel := context.WithTimeout(ctx, tlsTimeout)
-			defer cancel()
-			tc, err := o.Handshake(hctx, c)
-			if err != nil {
-				_ = c.Close()
-				return nil, err
-			}
-			return tc, nil
+			return o.DialTLS(ctx, network, addr, d, tlsTimeout)
 		},
 		DisableKeepAlives:   o.Chunk, // one connection per request
 		ForceAttemptHTTP2:   false,
@@ -171,18 +158,27 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 	c := &clientConn{
 		hc: hc, base: base, names: names, cookie: useCookie, sid: sid, sidHex: hex.EncodeToString(sid), sk: res.SessionKey,
 		ctx: cctx, cancel: cancel, recvNext: 1, recvBuf: map[uint64][]byte{}, lastData: time.Now(),
-		chunk: o.Chunk, upSize: upSize, downMax: downMax, attempt: attempt, tuning: o.Tuning, born: time.Now(), failAfter: fail,
+		chunk: o.Chunk, upSize: upSize, downMax: downMax, attempt: attempt, born: time.Now(), failAfter: fail,
+		endDone: make(chan struct{}),
+	}
+	if o.Chunk {
+		c.tuning = o.Tuning
 	}
 	c.sconn = newSconn("hstun-http-client", o.Server, func() {
 		cancel()
-		if c.tuning != nil && !c.failed.Load() && time.Since(c.born) > growAfter {
-			c.tuning.Grow() // it ran fine for a while: try bigger chunks next time
-		}
-		go c.sendClose()
-		tr.CloseIdleConnections()
+		go func() {
+			// The close request doubles as the small probe after a stuck session: if
+			// a tiny request passes now, the path is up and the size was the problem.
+			probeOK := c.sendClose()
+			c.finish(probeOK)
+			tr.CloseIdleConnections()
+		}()
 	})
 	if o.Chunk {
 		c.sconn.setTxLimit(chunkTxLimit)
+		if c.tuning != nil {
+			go c.tuneLoop()
+		}
 	}
 	for i := 0; i < nUp; i++ {
 		go c.upWorker()
@@ -239,24 +235,29 @@ func (c *clientConn) newReq(ctx context.Context, path string, body []byte, seq, 
 	}
 	mx := 0
 	if path == pathDown {
-		mx = c.downMax
+		mx = c.curDown()
 	}
 	c.names.writeReq(req.Header, c.cookie, c.sidHex, seq, ack, mx, reqTag(c.sk, path, c.sid, seq, ack, body), seq != 0, path == pathDown, path)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	return req, nil
 }
 
-func (c *clientConn) sendClose() {
+// sendClose tells the server the session is over. It reports whether the path
+// answered (any status but a CDN 5xx).
+func (c *clientConn) sendClose() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	req, err := c.newReq(ctx, pathClose, nil, 0, 0)
 	if err != nil {
-		return
+		return false
 	}
-	if resp, err := c.hc.Do(req); err == nil {
-		_, _ = io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return false
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	resp.Body.Close()
+	return resp.StatusCode < 500
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) bool {
@@ -272,7 +273,7 @@ func jitter(d time.Duration) time.Duration { return d/2 + time.Duration(rand.Int
 
 func (c *clientConn) upWorker() {
 	for {
-		data, seq, closed, wake := c.nextChunk(c.upSize, &c.upSeq)
+		data, seq, closed, wake := c.nextChunk(c.curUp(), &c.upSeq)
 		if closed {
 			return
 		}
@@ -284,18 +285,32 @@ func (c *clientConn) upWorker() {
 			}
 			continue
 		}
-		if !c.sendUp(seq, data) {
-			c.stuck()
+		switch c.sendUp(seq, data) {
+		case upOK:
+			c.confirm(len(data))
+		case upFatal:
+			c.endWith(carrier.EndClosedByPeer)
+			return
+		case upStuck:
+			c.stuck(carrier.Up)
+			return
+		default:
 			return
 		}
-		c.confirm(len(data))
 	}
 }
 
+// Results of sendUp.
+const (
+	upOK    = iota + 1
+	upFatal // the server refused the session (gone, forbidden, bad request)
+	upStuck // the chunk could not pass for failAfter
+	upDone  // the session was closed meanwhile
+)
+
 // sendUp retries one chunk until the server accepts it. The server dedups by
-// sequence number, so a resend after a lost response is harmless. It returns
-// false when the session is dead.
-func (c *clientConn) sendUp(seq uint64, data []byte) bool {
+// sequence number, so a resend after a lost response is harmless.
+func (c *clientConn) sendUp(seq uint64, data []byte) int {
 	if c.chunk {
 		return c.sendUpHedged(seq, data)
 	}
@@ -312,36 +327,36 @@ func (c *clientConn) sendUp(seq uint64, data []byte) bool {
 				cancel()
 				switch resp.StatusCode {
 				case http.StatusNoContent:
-					return true
+					return upOK
 				case http.StatusTooManyRequests:
 					if !sleepCtx(c.ctx, jitter(150*time.Millisecond)) {
-						return false
+						return upDone
 					}
 					continue
 				case http.StatusGone, http.StatusForbidden, http.StatusBadRequest, http.StatusRequestEntityTooLarge:
-					return false
+					return upFatal
 				}
 			}
 		}
 		cancel()
 		if time.Now().After(give) {
-			return false
+			return upStuck
 		}
 		if !sleepCtx(c.ctx, jitter(backoff)) {
-			return false
+			return upDone
 		}
-		if backoff < 3*time.Second && !c.chunk {
+		if backoff < 3*time.Second {
 			backoff *= 2
 		}
 	}
-	return false
+	return upDone
 }
 
 // sendUpHedged is sendUp for chunk mode. A request the path swallows never
 // answers, and the chunks behind it cannot be delivered in order until it does,
 // so after chunkHedge the same chunk (same sequence number, deduplicated by the
 // server) goes out on a second connection; the first answer wins.
-func (c *clientConn) sendUpHedged(seq uint64, data []byte) bool {
+func (c *clientConn) sendUpHedged(seq uint64, data []byte) int {
 	const (
 		ok = iota + 1
 		busy
@@ -351,6 +366,8 @@ func (c *clientConn) sendUpHedged(seq uint64, data []byte) bool {
 	results := make(chan int, 16)
 	ctx, cancel := context.WithCancel(c.ctx)
 	defer cancel() // abandons any attempt still in flight once one has answered
+	cur := c.curUp()
+	big, full := len(data) > cur/2, len(data) >= full(cur)
 	attempt := func() {
 		actx, acancel := context.WithTimeout(ctx, c.attempt)
 		defer acancel()
@@ -359,8 +376,13 @@ func (c *clientConn) sendUpHedged(seq uint64, data []byte) bool {
 			results <- failed
 			return
 		}
+		var connected atomic.Bool
+		req = traced(req, &connected)
 		resp, err := c.hc.Do(req)
 		if err != nil {
+			if ctx.Err() == nil { // not abandoned because another attempt answered
+				c.ev.failed(carrier.Up, classify(err, connected.Load(), actx), big)
+			}
 			results <- failed
 			return
 		}
@@ -368,12 +390,16 @@ func (c *clientConn) sendUpHedged(seq uint64, data []byte) bool {
 		resp.Body.Close()
 		switch resp.StatusCode {
 		case http.StatusNoContent:
+			c.ev.passed(carrier.Up, full)
 			results <- ok
 		case http.StatusTooManyRequests:
 			results <- busy
 		case http.StatusGone, http.StatusForbidden, http.StatusBadRequest, http.StatusRequestEntityTooLarge:
 			results <- fatal
 		default:
+			if resp.StatusCode >= 500 {
+				c.ev.failed(carrier.Up, failConn, big)
+			}
 			results <- failed
 		}
 	}
@@ -388,12 +414,12 @@ func (c *clientConn) sendUpHedged(seq uint64, data []byte) bool {
 			outstanding--
 			switch r {
 			case ok:
-				return true
+				return upOK
 			case fatal:
-				return false
+				return upFatal
 			}
 			if time.Now().After(give) {
-				return false // hedged attempts keep overlapping, so outstanding may never reach zero
+				return upStuck // hedged attempts keep overlapping, so outstanding may never reach zero
 			}
 			if outstanding > 0 {
 				continue
@@ -403,7 +429,7 @@ func (c *clientConn) sendUpHedged(seq uint64, data []byte) bool {
 				wait = jitter(150 * time.Millisecond)
 			}
 			if !sleepCtx(c.ctx, wait) {
-				return false
+				return upDone
 			}
 			outstanding++
 			go attempt()
@@ -415,7 +441,7 @@ func (c *clientConn) sendUpHedged(seq uint64, data []byte) bool {
 			}
 			hedge.Reset(chunkHedge)
 		case <-c.ctx.Done():
-			return false
+			return upDone
 		}
 	}
 }
@@ -460,7 +486,9 @@ func (c *clientConn) poller(i int) {
 				failing, nfail = time.Time{}, 0
 			}
 		case err == nil && (status == http.StatusGone || status == http.StatusForbidden || status == http.StatusBadRequest):
-			c.Close()
+			c.endWith(carrier.EndClosedByPeer)
+			return
+		case c.ctx.Err() != nil:
 			return
 		default:
 			if failing.IsZero() {
@@ -476,12 +504,12 @@ func (c *clientConn) poller(i int) {
 				nfail++
 				lastFail = time.Now()
 				if nfail >= chunkStuckFailures {
-					c.stuck()
+					c.stuck(carrier.Down)
 					return
 				}
 			}
 			if time.Since(failing) > c.failAfter {
-				c.stuck()
+				c.stuck(carrier.Down)
 				return
 			}
 			if !sleepCtx(c.ctx, jitter(backoff)) {
@@ -506,25 +534,40 @@ func (c *clientConn) pollOnce() (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	var connected, stalled atomic.Bool
+	req = traced(req, &connected)
 	resp, err := c.hc.Do(req)
 	if err != nil {
+		if c.ctx.Err() == nil {
+			c.ev.failed(carrier.Down, classify(err, connected.Load(), ctx), true)
+		}
 		return 0, err
 	}
 	defer resp.Body.Close()
 	if c.chunk {
 		// A connection that stalls mid-response (the path cut it) must not hold a
 		// poller for the whole hold interval; the server resends unacked chunks.
-		stall := time.AfterFunc(chunkBodyStall, cancel)
+		stall := time.AfterFunc(chunkBodyStall, func() { stalled.Store(true); cancel() })
 		defer stall.Stop()
 	}
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		switch {
+		case resp.StatusCode >= 500:
+			c.ev.failed(carrier.Down, failConn, true)
+		}
 		return resp.StatusCode, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*downChunk+4096))
 	if err != nil {
+		if c.ctx.Err() == nil {
+			// The response started and did not finish (it stalled, or the connection
+			// closed in the middle): what a cut by size looks like.
+			c.ev.failed(carrier.Down, failCut, true)
+		}
 		return 0, err
 	}
+	c.ev.passed(carrier.Down, len(body) >= full(c.curDown()))
 	for len(body) >= 12 {
 		seq := binary.BigEndian.Uint64(body[:8])
 		n := int(binary.BigEndian.Uint32(body[8:12]))
@@ -563,17 +606,209 @@ func (c *clientConn) deliver(seq uint64, data []byte) {
 	c.rmu.Unlock()
 }
 
-// growAfter is how long a session must have run before its chunk sizes count as safe.
-const growAfter = 3 * time.Minute
-
-// stuck closes a session that could not move a request for failAfter. In chunk
-// mode that usually means a chunk is bigger than what the path lets through, and
-// a chunk that is already numbered cannot be cut smaller, so the next session
-// starts with smaller sizes instead.
-func (c *clientConn) stuck() {
-	c.failed.Store(true)
-	if c.tuning != nil {
-		c.tuning.Shrink()
+// curUp and curDown are the sizes for the next upstream chunk and the next
+// poll: the tuned ones in chunk mode (read for every chunk, so a change applies to
+// the running session), never above the configured ones.
+func (c *clientConn) curUp() int {
+	if c.tuning == nil {
+		return c.upSize
 	}
+	u, _ := c.tuning.Sizes()
+	return min(c.upSize, u)
+}
+
+func (c *clientConn) curDown() int {
+	if c.tuning == nil {
+		return c.downMax
+	}
+	_, d := c.tuning.Sizes()
+	return min(c.downMax, d)
+}
+
+// tuneLoop lets the sizes grow while this session runs without trouble.
+func (c *clientConn) tuneLoop() {
+	t := time.NewTicker(carrier.TuneTick())
+	defer t.Stop()
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-t.C:
+			c.tuning.Tick(c.born)
+		}
+	}
+}
+
+// endWith records why the session ends (the first reason wins) and closes it.
+func (c *clientConn) endWith(reason string) {
+	c.end.CompareAndSwap(nil, &carrier.EndInfo{Reason: reason})
 	c.Close()
+}
+
+// stuck closes a session whose requests in direction d could not pass for a
+// while. A chunk that is already numbered cannot be cut smaller, so when the
+// cause was the size, the session ends and the sizes shrink; when it was an
+// outage (connection failures, CDN errors), the client reconnects at the same
+// sizes. The decision waits for the close request, which is the small probe.
+func (c *clientConn) stuck(d carrier.Dir) {
+	c.stuckAt.CompareAndSwap(0, int32(d)+1)
+	reason := carrier.EndStuckUp
+	if d == carrier.Down {
+		reason = carrier.EndStuckPoll
+	}
+	c.endWith(reason)
+}
+
+// finish settles the end reason once the close request (the probe) is done.
+func (c *clientConn) finish(probeOK bool) {
+	defer close(c.endDone)
+	info := c.end.Load()
+	if info == nil {
+		info = &carrier.EndInfo{Reason: carrier.EndClosed}
+	}
+	out := *info
+	s := c.stuckAt.Load()
+	if s == 0 && out.Reason == carrier.EndClosedByPeer && c.chunk {
+		// The server gave the session up (its send buffer could not drain), which is
+		// also how a downstream cut by size ends when small answers keep the polls
+		// from counting as stuck.
+		for _, d := range []carrier.Dir{carrier.Down, carrier.Up} {
+			if c.ev.cause(d, probeOK) == carrier.CauseSize {
+				s = int32(d) + 1
+				break
+			}
+		}
+	}
+	if s != 0 && c.chunk {
+		d := carrier.Dir(s - 1)
+		out.Cause = c.ev.cause(d, probeOK)
+		if c.tuning != nil {
+			switch out.Cause {
+			case carrier.CauseSize:
+				out.Shrunk = c.tuning.Shrink(d, c.born)
+			case carrier.CauseUnclear:
+				c.tuning.Trouble()
+			}
+		}
+	}
+	c.end.Store(&out)
+}
+
+// EndInfo says why the session ended; it waits up to wait for the decision
+// after a stuck session (the close request is the probe).
+func (c *clientConn) EndInfo(wait time.Duration) carrier.EndInfo {
+	select {
+	case <-c.endDone:
+	case <-time.After(wait):
+	}
+	if p := c.end.Load(); p != nil {
+		return *p
+	}
+	return carrier.EndInfo{Reason: carrier.EndClosed}
+}
+
+// Kinds of failed request.
+const (
+	failConn = iota + 1 // before a connection was up (dial, TLS), a reset or EOF before any answer, or a CDN 5xx
+	failCut             // connected, then no answer in time, or an answer cut in the middle: what a cut by size looks like
+)
+
+// traced reports, through connected, whether the request got a connection
+// (dial and TLS handshake done: DialTLSContext includes the handshake).
+func traced(req *http.Request, connected *atomic.Bool) *http.Request {
+	tr := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+	return req.WithContext(httptrace.WithClientTrace(req.Context(), tr))
+}
+
+// classify sorts a request that failed before its response headers: only a
+// timeout on an established connection can mean a size cut; everything else is
+// the connection.
+func classify(err error, connected bool, ctx context.Context) int {
+	if !connected {
+		return failConn
+	}
+	var ne net.Error
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
+		return failCut
+	}
+	return failConn
+}
+
+// evidence collects, per direction, what the session's requests saw since the
+// last large request in that direction passed: timeouts on established
+// connections (a cut by size looks like that) and connection-level failures.
+type evidence struct {
+	mu        sync.Mutex
+	cuts      [2]int
+	conn      [2]int
+	bigCuts   [2]int       // cuts of requests that were (or may have been) large
+	firstCut  [2]time.Time // first and last of those: one burst at one instant is a blip, not a size
+	lastCut   [2]time.Time
+	minSpread time.Duration
+}
+
+// cutSpread: cuts of large requests must keep happening for this long (the
+// retries of a chunk too big for the path fail again and again); connections
+// that all break at one moment are a network blip.
+const cutSpread = time.Second
+
+func (e *evidence) failed(d carrier.Dir, kind int, big bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if kind != failCut {
+		e.conn[d]++
+		return
+	}
+	e.cuts[d]++
+	if big {
+		now := time.Now()
+		if e.bigCuts[d] == 0 {
+			e.firstCut[d] = now
+		}
+		e.bigCuts[d]++
+		e.lastCut[d] = now
+	}
+}
+
+// full is the size from which a request counts as a full-size one.
+func full(cur int) int { return cur - cur/16 }
+
+// passed records a request that went through. A full-size one clears the
+// evidence for its direction: the size passes.
+func (e *evidence) passed(d carrier.Dir, full bool) {
+	if !full {
+		return
+	}
+	e.mu.Lock()
+	e.cuts[d], e.conn[d], e.bigCuts[d] = 0, 0, 0
+	e.mu.Unlock()
+}
+
+// cause decides why direction d got stuck. probeOK says whether the small
+// close request passed afterwards.
+//
+//   - The probe failed: the path is down now; an outage.
+//   - Connection-level failures were at least as many as cuts: an outage (or a
+//     blip that is over), the size says nothing.
+//   - Large requests were cut on established connections, again and again over
+//     at least cutSpread, no large one passed since, and a small request passes
+//     now: the size.
+//   - Anything else is unclear: the sizes stay.
+func (e *evidence) cause(d carrier.Dir, probeOK bool) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	spread := e.minSpread
+	if spread == 0 {
+		spread = cutSpread
+	}
+	switch {
+	case !probeOK:
+		return carrier.CauseConnection
+	case e.conn[d] >= e.cuts[d] && e.conn[d] > 0:
+		return carrier.CauseConnection
+	case e.bigCuts[d] >= 2 && e.lastCut[d].Sub(e.firstCut[d]) >= spread:
+		return carrier.CauseSize
+	default:
+		return carrier.CauseUnclear
+	}
 }

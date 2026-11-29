@@ -84,3 +84,32 @@ func TestPickerPromoteOnlyUpward(t *testing.T) {
 		t.Fatalf("want http, got %s", c)
 	}
 }
+
+func TestPickerCutGoesStraightToChunkAndHolds(t *testing.T) {
+	p := testPicker("ws", "http", "chunk")
+	if !p.cut("ws") {
+		t.Fatal("no switch")
+	}
+	if c, _ := p.current(); c != "chunk" {
+		t.Fatalf("want chunk, got %s", c)
+	}
+	if b := p.better(); b != nil {
+		t.Fatalf("probes during the hold: %v", b)
+	}
+	p.until = p.until.Add(-2 * autoCutHold) // the hold is over
+	if b := p.better(); len(b) != 2 {
+		t.Fatalf("after the hold: %v", b)
+	}
+	p.promote("ws")
+	p.cut("ws")
+	if p.hold != 4*autoCutHold {
+		t.Fatalf("the hold must double on every cut, next is %v", p.hold)
+	}
+	if p.cut("chunk") {
+		t.Fatal("chunk itself cannot be cut away from")
+	}
+	q := testPicker("ws", "http") // no chunk in the order: nothing to go to
+	if q.cut("ws") {
+		t.Fatal("switched without chunk in the order")
+	}
+}

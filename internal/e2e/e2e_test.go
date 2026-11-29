@@ -541,7 +541,7 @@ func TestAutoCarrierLeavesAWebSocketThatKeepsDying(t *testing.T) {
 // less, until requests pass.
 func TestChunkCarrierAdaptsToASmallerBudget(t *testing.T) {
 	if testing.Short() {
-		t.Skip("takes about 45 s")
+		t.Skip("takes about 90 s")
 	}
 	e := startServer(t, []string{"ws", "http"})
 	proxy, _ := testutil.BudgetProxy(t, e.tunnel, 8<<10, 12<<10)

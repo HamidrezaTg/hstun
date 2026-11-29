@@ -48,6 +48,25 @@ same port (`/` and a random path), which should look like an ordinary website.
 Probe streams need an exit of 0.5.0 or later (`disable_probe = true` turns them off); an older exit only gets the handshake and a
 forward-stream check. Probe streams move at most 64 MB each and only for an authenticated entry.
 
+## Finding good edge IPs: `scan-edges`
+
+On an entry that dials a CDN, the edge address decides much of the speed, and which ones work changes from week to week.
+
+```bash
+hstun-ctl scan-edges                                   # the configured connect addresses plus one from each larger Cloudflare range
+hstun-ctl scan-edges 104.16.0.0/28 104.21.43.1-30      # CIDR blocks (up to a /24) and last-octet ranges, at most 256 addresses
+hstun-ctl scan-edges 104.16.0.1 --tries 8              # more handshakes per address
+hstun edges -config /etc/hstun/client.toml -json 104.16.0.1   # the same without hstun-ctl
+```
+
+Each address gets a few TLS handshakes from this host with the instance's server name, fingerprint and certificate check (so an
+address that does not serve the name fails). The list is ranked by loss, then median handshake time, and ends with a suggested
+`connect = [...]` line. It changes nothing; apply it with `hstun-ctl edit --connect IP:PORT,IP:PORT,IP:PORT`. The running client also
+re-tests its other addresses every 5 minutes and fails over by itself (see [config reference](config-reference.md)).
+
+`hstun-ctl status` shows, for a chunk entry, the chunk sizes in use next to the configured ones, the shrink and grow counts, the edge in
+use with its score, the last session end and the count of each end reason.
+
 ## Stopping and restarting
 
 `systemctl stop|restart`, `hstun-ctl restart`, `update` and `edit` send SIGTERM, which starts a **graceful stop**:

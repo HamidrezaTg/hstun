@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -34,6 +36,8 @@ func usage() {
   hstun server -config FILE     run the tunnel server (listening side)
   hstun client -config FILE     run the tunnel client (dialing side)
   hstun probe  -config FILE     measure the path to the exit (carrier, fingerprint, sizes, soak, speed)
+  hstun edges  -config FILE [ADDR|CIDR|A.B.C.D-N ...]
+                                rank edge IPs for connect: TLS handshakes with the config's name, loss and time; changes nothing
   hstun userkey -master FILE    make one per-user key (-expires 30d|2027-01-31, -mbit N); prints it: keep the output private
   hstun version
 `)
@@ -55,6 +59,8 @@ func main() {
 		runClient(os.Args[2:])
 	case "probe":
 		runProbe(os.Args[2:])
+	case "edges":
+		runEdges(os.Args[2:])
 	case "userkey":
 		userkey(os.Args[2:])
 	case "version":
@@ -279,6 +285,90 @@ func runProbe(args []string) {
 	if res.Verdict != "ok" {
 		os.Exit(1)
 	}
+}
+
+// runEdges tests candidate addresses for `connect` from this host: a few TLS
+// handshakes each with the config's server name, fingerprint and certificate
+// check, then a ranked list and a suggested connect line. It changes nothing.
+func runEdges(args []string) {
+	fs := flag.NewFlagSet("edges", flag.ExitOnError)
+	path := fs.String("config", "", "client config file (an entry)")
+	tries := fs.Int("tries", 4, "handshakes per address")
+	timeout := fs.Duration("timeout", 3*time.Second, "time allowed for one dial plus TLS handshake")
+	top := fs.Int("top", 3, "how many addresses to suggest")
+	asJSON := fs.Bool("json", false, "print JSON")
+	_ = fs.Parse(args)
+	if *path == "" {
+		fatal(fmt.Errorf("edges needs -config"))
+	}
+	if *tries < 1 || *tries > 20 {
+		fatal(fmt.Errorf("-tries must be 1..20"))
+	}
+	cfg, err := config.LoadClient(*path)
+	if err != nil {
+		fatal(err)
+	}
+	_, port, err := net.SplitHostPort(cfg.Client.Server)
+	if err != nil {
+		fatal(err)
+	}
+	targets := append([]string(nil), cfg.Client.Connect...)
+	if fs.NArg() > 0 {
+		targets = append(targets, fs.Args()...)
+	} else {
+		targets = append(targets, client.DefaultEdgeCandidates...)
+	}
+	addrs, err := client.ExpandTargets(targets, port)
+	if err != nil {
+		fatal(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if !*asJSON {
+		fmt.Fprintf(os.Stderr, "testing %d addresses, %d TLS handshakes each (server name %s)...\n", len(addrs), *tries, sniOf(cfg))
+	}
+	res, err := client.ScanEdges(ctx, cfg, addrs, *tries, *timeout)
+	if err != nil {
+		fatal(err)
+	}
+	best := client.Suggest(res, *top)
+	if *asJSON {
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"results": res, "suggest": best})
+		return
+	}
+	inUse := map[string]bool{}
+	for _, a := range cfg.Client.Connect {
+		inUse[a] = true
+	}
+	fmt.Printf("%-24s %6s %10s  %s\n", "address", "loss", "handshake", "")
+	for _, r := range res {
+		note := r.Err
+		if inUse[r.Addr] {
+			note = strings.TrimSpace("(in connect now) " + note)
+		}
+		ms := "-"
+		if r.OK > 0 {
+			ms = fmt.Sprintf("%.0f ms", r.Median)
+		}
+		fmt.Printf("%-24s %5.0f%% %10s  %s\n", r.Addr, 100*r.Loss, ms, note)
+	}
+	if len(best) == 0 {
+		fmt.Println("\nno address completed a handshake: the name may be blocked, or none of these addresses serve it")
+		os.Exit(1)
+	}
+	q := make([]string, len(best))
+	for i, a := range best {
+		q[i] = strconv.Quote(a)
+	}
+	fmt.Printf("\nsuggested (nothing was changed):\n  connect = [%s]\n", strings.Join(q, ", "))
+}
+
+func sniOf(cfg *config.ClientFile) string {
+	if cfg.Client.SNI != "" {
+		return cfg.Client.SNI
+	}
+	h, _, _ := net.SplitHostPort(cfg.Client.Server)
+	return h
 }
 
 func printProbe(r client.ProbeResult) {
