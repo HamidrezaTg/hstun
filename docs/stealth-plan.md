@@ -74,7 +74,7 @@ Two more from the panel study:
 
 | id | item | from | expected effect | cost |
 |---|---|---|---|---|
-| T20 | server TLS hygiene in the nginx front and the direct listener: unknown SNI rejected, session tickets on, one default server that behaves like the decoy | 3x-ui, Xray | strangers and scanners that do not know the name get nothing distinctive | none |
+| T20 | server TLS hygiene in the nginx front and the direct listener: unknown SNI rejected, session tickets on, one default server that behaves like the decoy | 3x-ui, Xray | strangers and scanners that do not know the name get nothing distinctive | none; nginx part built as `--clean` ([clean-exit.md](clean-exit.md)) |
 | T21 | optional pools for the client: several SNI names and several resolved IPs of the front, picked per connection from the operator's own list (not random strings) | 3x-ui hosts | spreads blocking by name or address | config only |
 
 ### P3: experiments, separate arms, not defaults

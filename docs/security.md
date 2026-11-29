@@ -26,12 +26,23 @@ What is done (each has a test):
   of the pinned uTLS snapshot, so they age: a browser profile that is years old is itself a tell, so update the
   library with the releases.
 
-- **Decoy site.** Every request that is not a valid tunnel request gets what a small web server gives:
-  `decoy_dir` (a static site, no directory listings, dot files hidden) or a built-in one-page site, and
-  one standard HTML 404 for everything else. That includes the websocket path without an upgrade, wrong
-  methods on the http carrier endpoints, malformed session ids and rejected handshakes, so the status
-  code and body never confirm that a path is the tunnel. No `Server` header, no Go or hstun text.
-  (`TestServerLooksLikeAWebsite`)
+- **Decoy site.** Every request that is not a valid tunnel request gets what a small web server gives.
+  What a prober sees now:
+  - `GET /` and the site's other files: a generated website that looks maintained (8-12 pages: home, about, contact or
+    the kind's equivalents, dated articles, a stylesheet, SVG images, `favicon.ico`, `robots.txt`, `sitemap.xml` when the
+    domain is known). Its kind (blog, docs, portfolio, small business), names, text, colours, fonts, layout and class and
+    file names come from a per-host seed, so two exits do not look alike. The installer writes it to `decoy_dir`
+    (`hstun decoy`); an exit without `decoy_dir` generates one in memory from the host's name and machine id.
+  - Headers as nginx serving static files: nginx's content types (with `charset=utf-8` where nginx adds it), an ETag of
+    modification time and size, `Last-Modified` (both stable across restarts), conditional and range requests, `HEAD`,
+    gzip for text types of 256 bytes or more (weak ETag, `Vary: Accept-Encoding`), no `Server` header, no listings, dot files hidden.
+  - Any missing path, any method other than GET/HEAD, the websocket path without an upgrade, wrong methods on the http
+    carrier endpoints, malformed session ids and rejected handshakes: the site's own `404.html`, byte for byte the same,
+    so the status code and body never confirm that a path is the tunnel (a `decoy_dir` without a `404.html` gives a plain HTML 404).
+  - Behind the nginx front (nginx mode), nginx itself serves the same files and the same 404 page, including for refused
+    tunnel requests (`error_page 404 /404.html`). With `--clean`, a client that does not send the exit's name gets the same
+    decoy with a self-made certificate, and port 80 serves it too ([clean-exit.md](clean-exit.md)).
+  (`TestServerLooksLikeAWebsite`, `TestGeneratedSiteProbes`, `internal/decoy` tests)
 - **ALPN `http/1.1` in the ClientHello**, as a browser sends for a websocket. net/http silently drops
   it for upgrade requests, so the websocket carrier does its own TLS dial. (`TestDialLooksLikeOrdinaryHTTPSClient`)
 - **TLS session resumption** across the client's connections, like any HTTPS client (same test).
@@ -54,8 +65,9 @@ What is done (each has a test):
   that lets a few packets through and then drops the flow is left, not kept.
 
 What you should do when deploying: use a real domain with a CA-issued certificate (Let's Encrypt)
-instead of a self-signed one, put real content in `decoy_dir`, use your own `ws_path`/`http_path`,
-and use a normal HTTPS port (443 or a port that site would plausibly use). A self-signed
+instead of a self-signed one, keep the generated site in `decoy_dir` (or your own real content), use your own `ws_path`/`http_path`,
+and use a normal HTTPS port (443 or a port that site would plausibly use). The best case is a clean exit: a fresh IP
+with nothing but this website on 443 ([clean-exit.md](clean-exit.md)). A self-signed
 certificate is visible to anyone who connects and does not hold the pin.
 
 What is **not** done, on purpose or for lack of a way to do it cleanly:
