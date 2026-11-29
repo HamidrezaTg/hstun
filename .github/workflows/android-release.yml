@@ -95,3 +95,17 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" out/* ${{ steps.v.outputs.pre }} --latest=false --title "PTunnel $v (Android)" --notes "$note"
           fi
+      - name: Also attach a full release to the latest hstun release (the GitHub app shows only that one)
+        if: steps.v.outputs.pre == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=${{ steps.v.outputs.name }}
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name)
+          case "$latest" in v*) ;; *) echo "latest release $latest is not an hstun release; skipped"; exit 0 ;; esac
+          # older PTunnel files go; hstun's own SHA256SUMS is never touched (ours has its own name)
+          for a in $(gh release view "$latest" --json assets -q '.assets[].name' | grep '^PTunnel-' || true); do
+            case "$a" in PTunnel-$v-*) ;; *) gh release delete-asset "$latest" "$a" -y ;; esac
+          done
+          cp out/SHA256SUMS "out/PTunnel-$v-SHA256SUMS"
+          gh release upload "$latest" out/PTunnel-*.apk "out/PTunnel-$v-SHA256SUMS" --clobber

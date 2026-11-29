@@ -35,3 +35,13 @@ jobs:
             gh release create "$GITHUB_REF_NAME" dist/hstun_*.tar.gz dist/SHA256SUMS \
               --title "hstun ${GITHUB_REF_NAME#v}" --generate-notes
           fi
+      - name: Carry the newest PTunnel APKs over (the GitHub app shows only the latest release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          t=$(gh release list --limit 50 --exclude-pre-releases --json tagName -q '.[].tagName' | grep '^ptunnel-' | head -1 || true)
+          [ -n "$t" ] || { echo "no PTunnel release yet"; exit 0; }
+          v=${t#ptunnel-}
+          mkdir -p pt && gh release download "$t" -D pt -p 'PTunnel-*.apk' -p SHA256SUMS
+          mv pt/SHA256SUMS "pt/PTunnel-$v-SHA256SUMS"
+          gh release upload "$GITHUB_REF_NAME" pt/* --clobber
