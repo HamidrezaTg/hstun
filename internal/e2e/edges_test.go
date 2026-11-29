@@ -87,3 +87,21 @@ func TestConnectListFailsOverAndStatsShowIt(t *testing.T) {
 		t.Fatalf("no session_ends: %s", b)
 	}
 }
+
+// hstun edges: a live address ranks first with no loss, a dead one last.
+func TestScanEdges(t *testing.T) {
+	d := startDirectServer(t, []string{"ws", "http"}, false)
+	dead := freeAddr(t)
+	_, port, _ := net.SplitHostPort(d.tunnel)
+	cfg := d.clientCfg("chunk", 1, net.JoinHostPort("localhost", port), d.certPath)
+	res, err := client.ScanEdges(context.Background(), cfg, []string{dead, d.tunnel}, 2, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 2 || res[0].Addr != d.tunnel || res[0].Loss != 0 || res[0].Median <= 0 || res[1].OK != 0 || res[1].Err == "" {
+		t.Fatalf("%+v", res)
+	}
+	if s := client.Suggest(res, 3); len(s) != 1 || s[0] != d.tunnel {
+		t.Fatalf("suggest %v", s)
+	}
+}
