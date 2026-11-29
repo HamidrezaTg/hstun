@@ -62,6 +62,15 @@ type pconn struct {
 	life     time.Duration
 	scale    float64 // this connection's share of the budget (0.85..1)
 	dialed   atomic.Bool
+	before   [2]atomic.Int64 // up and down when the current request started
+}
+
+// carried is what the connection had carried in direction d before its current request.
+func (p *pconn) carried(d carrier.Dir) int {
+	if p == nil {
+		return 0
+	}
+	return int(p.before[d].Load())
 }
 
 func (p *pconn) age() time.Duration { return time.Since(time.Unix(0, p.born.Load())) }
@@ -225,6 +234,11 @@ func withConn(ctx context.Context, pc *pconn) context.Context {
 // one chosen here for small requests (hello, auth, close).
 func (p *connPool) RoundTrip(req *http.Request) (*http.Response, error) {
 	pc, _ := req.Context().Value(ctxKey{}).(*pconn)
+	if pc != nil {
+		// What the connection had carried before this request (budget evidence if it is cut).
+		pc.before[carrier.Up].Store(pc.up.Load())
+		pc.before[carrier.Down].Store(pc.down.Load())
+	}
 	if pc == nil {
 		pc, _ = p.acquire(carrier.Up, int(max(req.ContentLength, 0)), false)
 	}
@@ -289,37 +303,41 @@ type budgetEvidence struct {
 	first   [2]time.Time
 	cuts    [2]int
 	freshOK [2]bool
+	carried [2]int // the least a cut connection had carried before the cut request
 }
 
 const budgetWindow = time.Minute
 
-// cut records a cut on a reused connection; it reports whether to shrink.
-func (b *budgetEvidence) cut(d carrier.Dir) bool {
+// cut records a cut on a reused connection that had carried `carried` bytes in
+// direction d before the request; it reports whether to shrink and the least
+// such count seen (a limit for the new budget).
+func (b *budgetEvidence) cut(d carrier.Dir, carried int) (bool, int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.cuts[d] == 0 || time.Since(b.first[d]) > budgetWindow {
-		b.first[d], b.cuts[d], b.freshOK[d] = time.Now(), 0, false
+		b.first[d], b.cuts[d], b.freshOK[d], b.carried[d] = time.Now(), 0, false, carried
 	}
 	b.cuts[d]++
+	b.carried[d] = min(b.carried[d], carried)
 	return b.decide(d)
 }
 
 // freshPassed records a request on a fresh connection that passed; it reports
 // whether to shrink.
-func (b *budgetEvidence) freshPassed(d carrier.Dir) bool {
+func (b *budgetEvidence) freshPassed(d carrier.Dir) (bool, int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.cuts[d] == 0 {
-		return false
+		return false, 0
 	}
 	b.freshOK[d] = true
 	return b.decide(d)
 }
 
-func (b *budgetEvidence) decide(d carrier.Dir) bool {
+func (b *budgetEvidence) decide(d carrier.Dir) (bool, int) {
 	if b.cuts[d] >= 2 && b.freshOK[d] && time.Since(b.first[d]) <= budgetWindow {
 		b.cuts[d], b.freshOK[d] = 0, false
-		return true
+		return true, b.carried[d]
 	}
-	return false
+	return false, 0
 }

@@ -110,7 +110,7 @@ func TestChunkReuseBudgetShrinksOnCutsOfReusedConnections(t *testing.T) {
 	}
 	st := c.ChunkTuning().Stats()
 	t.Logf("tuning after settling: %+v (connections cut: %d)", st, cuts.Load())
-	if st.BudgetShrinks == 0 {
+	if st.BudgetShrinks == 0 || (st.BudgetUp >= 16<<10 && st.BudgetDown >= 40<<10) {
 		t.Fatalf("the per-connection budget never shrank: %+v", st)
 	}
 }

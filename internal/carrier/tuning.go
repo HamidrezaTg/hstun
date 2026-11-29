@@ -134,10 +134,17 @@ func (t *ChunkTuning) Budget() (up, down int) {
 	return t.bud[Up], t.bud[Down]
 }
 
+// budgetShrinkGap is the shrink gap of the budgets. It is shorter than the one of
+// the sizes: budget evidence needs fresh connections passing while reused ones are
+// cut, which an outage does not produce, so one outage cannot be counted twice.
+const budgetShrinkGap = 30 * time.Second
+
 // ShrinkBudget takes a third off the per-connection budget of one direction, with
-// the same gap rule as Shrink. It reports whether it shrank.
-func (t *ChunkTuning) ShrinkBudget(d Dir, born time.Time) bool {
-	_, _, gap, _ := timing()
+// the gap rule of Shrink (budgetShrinkGap), and at least down to limit when limit
+// is above 0 (what a cut connection was seen to carry before it was cut: the path
+// let that much through). It reports whether it shrank.
+func (t *ChunkTuning) ShrinkBudget(d Dir, born time.Time, limit int) bool {
+	gap := budgetShrinkGap
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
@@ -149,7 +156,11 @@ func (t *ChunkTuning) ShrinkBudget(d Dir, born time.Time) bool {
 	if t.bud[d] <= t.minBud[d] {
 		return false
 	}
-	t.bud[d] = max(t.minBud[d], t.bud[d]*2/3)
+	v := t.bud[d] * 2 / 3
+	if limit > 0 {
+		v = min(v, limit)
+	}
+	t.bud[d] = max(t.minBud[d], v)
 	t.budShrink[d] = now
 	t.budShrinks++
 	return true
@@ -216,9 +227,17 @@ func (t *ChunkTuning) Shrink(d Dir, born time.Time) bool {
 	if *v <= floor {
 		return false
 	}
+	old := *v
 	*v = max(floor, *v*2/3)
 	t.lastShrink[d] = now
 	t.shrinks++
+	// A chunk of the old size was cut on a fresh connection, so the path cuts
+	// connections below about that many bytes: no connection may carry more.
+	if t.maxBud[d] != 0 && t.bud[d] > old {
+		t.bud[d] = max(t.minBud[d], old)
+		t.budTrouble = now
+		t.budShrinks++
+	}
 	return true
 }
 

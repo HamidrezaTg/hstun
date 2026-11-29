@@ -403,10 +403,11 @@ func (c *clientConn) sendUpHedged(seq uint64, data []byte) int {
 	attempt := func() {
 		actx, acancel := context.WithTimeout(ctx, c.attempt)
 		defer acancel()
+		var pc *pconn
 		if c.pool != nil {
 			// Only the first try may go on a reused connection: a hedge or a retry
 			// after a failure takes a fresh one.
-			pc, _ := c.pool.acquire(carrier.Up, len(data), tries.Add(1) > 1)
+			pc, _ = c.pool.acquire(carrier.Up, len(data), tries.Add(1) > 1)
 			actx = withConn(actx, pc)
 		}
 		req, err := c.newReq(actx, pathUp, data, seq, 0)
@@ -421,11 +422,11 @@ func (c *clientConn) sendUpHedged(seq uint64, data []byte) int {
 		if err != nil {
 			switch {
 			case ctx.Err() == nil: // not abandoned because another attempt answered
-				c.failed(carrier.Up, classify(err, connected.Load(), actx), big, reused.Load())
+				c.failed(carrier.Up, classify(err, connected.Load(), actx), big, reused.Load(), pc.carried(carrier.Up))
 			case reused.Load() && c.ctx.Err() == nil && time.Since(t0) >= chunkHedge:
 				// A reused connection that did not answer while a hedge on a fresh one
 				// did: what a per-connection cut looks like.
-				c.failed(carrier.Up, failCut, big, true)
+				c.failed(carrier.Up, failCut, big, true, pc.carried(carrier.Up))
 			}
 			results <- failed
 			return
@@ -582,12 +583,14 @@ func (c *clientConn) pollOnce() (status int, reusedFail bool, err error) {
 	defer cancel()
 	ack := c.ackValue()
 	mx := c.curDown()
+	var pc *pconn
 	if c.pool != nil {
 		c.pmu.Lock()
 		fresh := c.pollFresh
 		c.pollFresh = false
 		c.pmu.Unlock()
-		pc, rem := c.pool.acquire(carrier.Down, minDownChunk, fresh)
+		var rem int
+		pc, rem = c.pool.acquire(carrier.Down, minDownChunk, fresh)
 		if rem >= 0 {
 			mx = min(mx, rem)
 		}
@@ -603,7 +606,7 @@ func (c *clientConn) pollOnce() (status int, reusedFail bool, err error) {
 		if c.ctx.Err() != nil {
 			return
 		}
-		c.failed(carrier.Down, kind, true, reused.Load())
+		c.failed(carrier.Down, kind, true, reused.Load(), pc.carried(carrier.Down))
 		if reused.Load() {
 			reusedFail = true
 			c.pmu.Lock()
@@ -657,27 +660,33 @@ func (c *clientConn) pollOnce() (status int, reusedFail bool, err error) {
 // (chunk_reuse) a cut is evidence about the per-connection budget, never about
 // the chunk sizes, and a connection-level failure is a kept-alive connection the
 // path or the server closed: neither feeds the session's size evidence.
-func (c *clientConn) failed(d carrier.Dir, kind int, big, reused bool) {
+func (c *clientConn) failed(d carrier.Dir, kind int, big, reused bool, carried int) {
 	if !reused {
 		c.ev.failed(d, kind, big)
 		return
 	}
-	if kind == failCut && c.bev.cut(d) {
-		c.shrinkBudget(d)
+	if kind != failCut {
+		return
+	}
+	if shrink, limit := c.bev.cut(d, carried); shrink {
+		c.shrinkBudget(d, limit)
 	}
 }
 
 // passed records a request in direction d that went through.
 func (c *clientConn) passed(d carrier.Dir, full, reused bool) {
 	c.ev.passed(d, full)
-	if c.pool != nil && !reused && c.bev.freshPassed(d) {
-		c.shrinkBudget(d)
+	if c.pool == nil || reused {
+		return
+	}
+	if shrink, limit := c.bev.freshPassed(d); shrink {
+		c.shrinkBudget(d, limit)
 	}
 }
 
-func (c *clientConn) shrinkBudget(d carrier.Dir) {
+func (c *clientConn) shrinkBudget(d carrier.Dir, limit int) {
 	if c.tuning != nil {
-		c.tuning.ShrinkBudget(d, c.born)
+		c.tuning.ShrinkBudget(d, c.born, limit)
 	}
 }
 

@@ -150,7 +150,7 @@ func TestChunkTuningBudget(t *testing.T) {
 	if up, down := tu.Budget(); up != 16<<10 || down != 40<<10 {
 		t.Fatalf("budget %d/%d", up, down)
 	}
-	if !tu.ShrinkBudget(Up, time.Time{}) || tu.ShrinkBudget(Up, time.Time{}) {
+	if !tu.ShrinkBudget(Up, time.Time{}, 0) || tu.ShrinkBudget(Up, time.Time{}, 0) {
 		t.Fatal("first shrink must apply, a second one within the gap by an old session must not")
 	}
 	if up, _ := tu.Budget(); up != 16<<10*2/3 {
@@ -158,8 +158,8 @@ func TestChunkTuningBudget(t *testing.T) {
 	}
 	for i := 0; i < 20; i++ {
 		clk.add(time.Hour)
-		tu.ShrinkBudget(Up, time.Time{})
-		tu.ShrinkBudget(Down, time.Time{})
+		tu.ShrinkBudget(Up, time.Time{}, 0)
+		tu.ShrinkBudget(Down, time.Time{}, 0)
 	}
 	if up, down := tu.Budget(); up != 4<<10 || down != 8<<10 {
 		t.Fatalf("floor %d/%d", up, down)
@@ -175,7 +175,10 @@ func TestChunkTuningBudget(t *testing.T) {
 	if up, down := tu.Budget(); up != 16<<10 || down != 40<<10 {
 		t.Fatalf("growth must come back to the configured budget: %d/%d", up, down)
 	}
-	tu.ShrinkBudget(Down, born.Add(time.Hour*100))
+	tu.ShrinkBudget(Down, born.Add(time.Hour*100), 20<<10)
+	if _, down := tu.Budget(); down != 20<<10 {
+		t.Fatalf("a shrink with a seen limit goes straight to it: %d", down)
+	}
 	clk.add(31 * time.Minute)
 	tu.Tick(clk.t)
 	if _, down := tu.Budget(); down != 40<<10 {
