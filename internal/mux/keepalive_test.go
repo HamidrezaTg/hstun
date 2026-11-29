@@ -70,3 +70,23 @@ func TestAnnounceReachesANewPeerAndIsRefusedByAnOldOne(t *testing.T) {
 		srv.Close()
 	}
 }
+
+// AnnounceCaps sends the whole word list; HandleCaps passes it on.
+func TestAnnounceCapsCarriesTheWordList(t *testing.T) {
+	a, b := net.Pipe()
+	cli, _ := yamux.Client(a, nil)
+	srv, _ := yamux.Server(b, nil)
+	defer cli.Close()
+	defer srv.Close()
+	heard := make(chan string, 1)
+	go Refuse(srv, func(p string) { heard <- p })
+	AnnounceCaps(cli, "pad1 udp53")
+	select {
+	case p := <-heard:
+		if !proto.HasCap(p, proto.CapPadding) || proto.UDPLevel(p) != proto.UDPDNS {
+			t.Fatalf("heard %q", p)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("never heard")
+	}
+}

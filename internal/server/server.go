@@ -120,6 +120,7 @@ func New(cfg *config.ServerFile, logger *slog.Logger) (*Server, error) {
 	if cfg.Server.Role == config.RoleExit {
 		s.exit = exit.New(cfg.Forward, cfg.SocksExit, idle, cfg.Server.MaxStreamsPerSession)
 		s.exit.SetProbe(!cfg.Server.DisableProbe)
+		s.exit.SetUDPLimits(cfg.Server.MaxUDPAssocsPerKey, cfg.Server.MaxUDPPPSPerKey)
 	} else {
 		s.entry = entry.New(s.hub, logger, idle, cfg.Forward, cfg.Socks, cfg.Server.ForwardMaxConnsPerIP)
 	}
@@ -375,6 +376,10 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	if s.entry != nil {
 		out["streams_opened"] = s.entry.Streams.Load()
 		out["stream_errors"] = s.entry.StreamErr.Load()
+		out["udp"] = s.entry.UDPStats()
+	}
+	if s.exit != nil {
+		out["udp"] = s.exit.UDPStats()
 	}
 	_ = json.NewEncoder(w).Encode(out)
 }
@@ -439,7 +444,14 @@ func (s *Server) runSession(c net.Conn, res *proto.ServerResult, ip string) {
 	}
 	sealed.SetPadding(orDefault(s.cfg.Server.Padding, seal.PadLight))
 	var padSeen atomic.Bool
-	onCaps := func(string) { sealed.SetPeerPadding(true); padSeen.Store(true) } // the peer announced that it reads padding
+	var udpLevel atomic.Int32 // what the peer (an exit) announced about KindUDP streams
+	onCaps := func(p string) {
+		if proto.HasCap(p, proto.CapPadding) { // the peer announced that it reads padding
+			sealed.SetPeerPadding(true)
+			padSeen.Store(true)
+		}
+		udpLevel.Store(int32(proto.UDPLevel(p)))
+	}
 	var mopts []mux.Option
 	if res.Carrier == proto.CarrierHTTP {
 		mopts = append(mopts, mux.SlowCarrier())
@@ -449,7 +461,8 @@ func (s *Server) runSession(c net.Conn, res *proto.ServerResult, ip string) {
 		s.log.Error("mux setup failed", "err", err)
 		return
 	}
-	sess := &entry.Session{Name: res.Name, KeyID: res.KeyID, LimitKey: res.LimitKey(), User: res.User, Carrier: res.Carrier, IP: ip, Since: time.Now(), Mux: ms, Padding: padSeen.Load}
+	sess := &entry.Session{Name: res.Name, KeyID: res.KeyID, LimitKey: res.LimitKey(), User: res.User, Carrier: res.Carrier, IP: ip, Since: time.Now(), Mux: ms, Padding: padSeen.Load,
+		UDP: func() int { return int(udpLevel.Load()) }}
 	if err := s.hub.Add(sess); err != nil {
 		s.log.Warn("session refused", "ip", ip, "name", res.Name, "err", err)
 		_ = ms.Close()
@@ -457,9 +470,15 @@ func (s *Server) runSession(c net.Conn, res *proto.ServerResult, ip string) {
 	}
 	s.hsOK.Add(1)
 	s.log.Info("session up", "name", res.Name, "ip", ip, "role", s.cfg.Server.Role, "sessions", s.hub.Count())
-	mux.Announce(ms)
 	if s.exit != nil {
-		go func() { _ = s.exit.ServeLimited(s.ctx, ms, s.streamGate(kl, res.Name), onCaps) }()
+		mux.AnnounceCaps(ms, s.exit.Caps())
+	} else {
+		mux.Announce(ms)
+	}
+	if s.exit != nil {
+		go func() {
+			_ = s.exit.ServeSession(s.ctx, ms, exit.Session{Allow: s.streamGate(kl, res.Name), OnCaps: onCaps, Key: res.LimitKey()})
+		}()
 	} else {
 		go mux.Refuse(ms, onCaps)
 	}
@@ -473,6 +492,14 @@ func orDefault(v, def string) string {
 		return def
 	}
 	return v
+}
+
+// UDPStats is the per-key UDP view of an exit-role server (nil for an entry).
+func (s *Server) UDPStats() []exit.UDPStats {
+	if s.exit == nil {
+		return nil
+	}
+	return s.exit.UDPStats()
 }
 
 // Throttled is the number of streams refused by max_new_streams_per_sec_per_key.

@@ -5,9 +5,11 @@ package tun
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +23,9 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
+
+	"hstun/internal/dgram"
+	"hstun/internal/proto"
 )
 
 // device is the other end of the TUN: a second netstack with an address, as
@@ -190,5 +195,175 @@ func TestDNSOverTCPFraming(t *testing.T) {
 	}
 	if _, err := f(context.Background(), []byte("short")); err == nil {
 		t.Fatal("a too short query was sent")
+	}
+}
+
+// fakeUDP stands in for the tunnel's UDP associations: it answers every datagram
+// with "u:" + it, from the address it was sent to, and records each open.
+type fakeUDP struct {
+	mu    sync.Mutex
+	opens []string // "flags dest"
+	level atomic.Int32
+}
+
+func (f *fakeUDP) open(ctx context.Context, first proto.UDPDest, flags byte) (*dgram.Assoc, error) {
+	f.mu.Lock()
+	f.opens = append(f.opens, fmt.Sprintf("%d %s", flags, first))
+	f.mu.Unlock()
+	a, b := net.Pipe()
+	go func() {
+		defer b.Close()
+		_ = proto.WriteReply(b, proto.ReplyOK)
+		buf := make([]byte, proto.MaxUDPFrame)
+		for {
+			d, p, err := proto.ReadUDPFrame(b, buf)
+			if err != nil {
+				return
+			}
+			fr, _ := proto.AppendUDPFrame(nil, d, append([]byte("u:"), p...))
+			if _, err := b.Write(fr); err != nil {
+				return
+			}
+		}
+	}()
+	return dgram.New(a, dgram.Options{ExpectReply: true}), nil
+}
+
+func (f *fakeUDP) openList() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.opens...)
+}
+
+func udpAsk(t *testing.T, dev *stack.Stack, to tcpip.Address, port uint16, proto tcpip.NetworkProtocolNumber, msg string) (string, error) {
+	t.Helper()
+	u, err := gonet.DialUDP(dev, nil, &tcpip.FullAddress{NIC: 1, Addr: to, Port: port}, proto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	if _, err := u.Write([]byte(msg)); err != nil {
+		return "", err
+	}
+	_ = u.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 2048)
+	n, err := u.Read(buf)
+	return string(buf[:n]), err
+}
+
+func TestUDPFlowsBecomeAssociations(t *testing.T) {
+	fa, fb := pair(t)
+	f := &fakeUDP{}
+	var tcpDNS atomic.Int64
+	tunStack, err := New(Config{
+		FD:      fa,
+		DialTCP: func(ctx context.Context, addr string) (net.Conn, error) { return nil, io.EOF },
+		DNS: func(ctx context.Context, q []byte) ([]byte, error) {
+			tcpDNS.Add(1)
+			return append([]byte("tcp:"), q...), nil
+		},
+		OpenUDP:   f.open,
+		UDPLevel:  func() int { return int(f.level.Load()) },
+		DNSServer: "9.9.9.9:53",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunStack.Close()
+	dev := device(t, fb)
+	v4 := func(a, b, c, d byte) tcpip.Address { return tcpip.AddrFrom4([4]byte{a, b, c, d}) }
+	q := "0123456789ab-query"
+
+	// 1. an exit without UDP: DNS over TCP, other UDP refused
+	if ans, err := udpAsk(t, dev, v4(1, 1, 1, 1), 53, ipv4.ProtocolNumber, q); err != nil || ans != "tcp:"+q {
+		t.Fatalf("dns without exit udp: %q %v", ans, err)
+	}
+	if _, err := udpAsk(t, dev, v4(198, 51, 100, 7), 5000, ipv4.ProtocolNumber, "x"); err == nil || tunStack.Stats.UDPDropped.Load() != 1 {
+		t.Fatalf("udp without exit udp was carried (%v)", err)
+	}
+
+	// 2. an exit with udp53: DNS goes as UDP to the resolver, with the dns flag
+	f.level.Store(proto.UDPDNS)
+	if ans, err := udpAsk(t, dev, v4(1, 1, 1, 1), 53, ipv4.ProtocolNumber, q); err != nil || ans != "u:"+q {
+		t.Fatalf("dns as udp: %q %v", ans, err)
+	}
+	if o := f.openList(); len(o) != 1 || o[0] != "1 9.9.9.9:53" || tcpDNS.Load() != 1 || tunStack.Stats.DNSOverUDP.Load() != 1 {
+		t.Fatalf("opens %v, tcp dns %d", o, tcpDNS.Load())
+	}
+	if _, err := udpAsk(t, dev, v4(198, 51, 100, 7), 5000, ipv4.ProtocolNumber, "x"); err == nil {
+		t.Fatal("a non-DNS flow was carried by a udp53 exit")
+	}
+
+	// 3. an exit with all UDP: flows become associations to their own destination
+	f.level.Store(proto.UDPAll)
+	for i := range 3 {
+		if ans, err := udpAsk(t, dev, v4(198, 51, 100, 7), 5000, ipv4.ProtocolNumber, fmt.Sprint("hi", i)); err != nil || ans != fmt.Sprint("u:hi", i) {
+			t.Fatalf("udp flow: %q %v", ans, err)
+		}
+	}
+	if o := f.openList(); o[len(o)-1] != "0 198.51.100.7:5000" || tunStack.Stats.UDPFlows.Load() < 1 {
+		t.Fatalf("opens %v", o)
+	}
+	// QUIC is refused at once by default, IPv6 too
+	n := len(f.openList())
+	if _, err := udpAsk(t, dev, v4(198, 51, 100, 7), 443, ipv4.ProtocolNumber, "quic"); err == nil || tunStack.Stats.QUICBlocked.Load() != 1 {
+		t.Fatalf("QUIC was carried (%v)", err)
+	}
+	if _, err := udpAsk(t, dev, tcpip.AddrFrom16([16]byte{0x20, 0x01, 0x0d, 0xb8, 15: 1}), 5000, ipv6.ProtocolNumber, "v6"); err == nil {
+		t.Fatal("an IPv6 UDP flow was carried")
+	}
+	if len(f.openList()) != n {
+		t.Fatal("a refused flow opened an association")
+	}
+}
+
+func TestQUICAllowed(t *testing.T) {
+	fa, fb := pair(t)
+	f := &fakeUDP{}
+	f.level.Store(proto.UDPAll)
+	tunStack, err := New(Config{
+		FD: fa, DialTCP: func(ctx context.Context, addr string) (net.Conn, error) { return nil, io.EOF },
+		OpenUDP: f.open, UDPLevel: func() int { return int(f.level.Load()) }, AllowQUIC: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunStack.Close()
+	dev := device(t, fb)
+	if ans, err := udpAsk(t, dev, tcpip.AddrFrom4([4]byte{198, 51, 100, 8}), 443, ipv4.ProtocolNumber, "quic"); err != nil || ans != "u:quic" {
+		t.Fatalf("QUIC with quic = allow: %q %v", ans, err)
+	}
+}
+
+// A quiet flow is closed after UDPIdle; the next datagram opens a new association.
+func TestUDPFlowIdle(t *testing.T) {
+	fa, fb := pair(t)
+	f := &fakeUDP{}
+	f.level.Store(proto.UDPAll)
+	tunStack, err := New(Config{
+		FD: fa, DialTCP: func(ctx context.Context, addr string) (net.Conn, error) { return nil, io.EOF },
+		OpenUDP: f.open, UDPLevel: func() int { return int(f.level.Load()) }, UDPIdle: 200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunStack.Close()
+	dev := device(t, fb)
+	u, err := gonet.DialUDP(dev, nil, &tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4([4]byte{198, 51, 100, 9}), Port: 7000}, ipv4.ProtocolNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	buf := make([]byte, 100)
+	for i := range 2 {
+		_, _ = u.Write([]byte("a"))
+		_ = u.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if n, err := u.Read(buf); err != nil || string(buf[:n]) != "u:a" {
+			t.Fatalf("%d: %q %v", i, buf[:n], err)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if n := len(f.openList()); n != 2 {
+		t.Fatalf("%d associations, want a new one after the idle close", n)
 	}
 }

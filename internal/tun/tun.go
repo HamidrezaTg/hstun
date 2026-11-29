@@ -2,10 +2,13 @@
 
 // Package tun turns the packets of a TUN device (Android's VpnService, a
 // Linux tun) into tunnel streams: every TCP connection an app opens becomes
-// one hstun stream to the same address, DNS queries to port 53 are answered
-// over TCP through the tunnel, and all other UDP is refused so apps fall back
-// from QUIC to TCP. IPv6 connections are refused (reset) so nothing leaks
-// past a tunnel that carries IPv4 targets; apps then use IPv4.
+// one hstun stream to the same address. DNS queries to port 53 go to the
+// configured resolver as UDP through the tunnel when the exit carries UDP
+// (one round trip), else over TCP. Other UDP flows become UDP associations
+// when the exit carries all UDP, except QUIC (UDP 443), which is refused by
+// default so apps fall back to TCP; without exit UDP they are refused.
+// IPv6 connections and IPv6 UDP flows are refused so nothing leaks past a
+// tunnel that carries IPv4 targets; apps then use IPv4.
 //
 // The user-space TCP/IP stack is gVisor's netstack (Apache-2.0).
 package tun
@@ -16,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -32,7 +36,9 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 	"gvisor.dev/gvisor/pkg/waiter"
 
+	"hstun/internal/dgram"
 	"hstun/internal/netx"
+	"hstun/internal/proto"
 )
 
 // Config says where the packets come from and where the flows go.
@@ -41,8 +47,19 @@ type Config struct {
 	MTU uint32 // 0 = 1500
 	// DialTCP opens the tunnel stream for one app connection ("ip:port").
 	DialTCP func(ctx context.Context, addr string) (net.Conn, error)
-	// DNS answers one DNS query (wire format); nil refuses DNS.
+	// DNS answers one DNS query (wire format) over TCP; nil refuses DNS unless it can go as UDP.
 	DNS func(ctx context.Context, query []byte) ([]byte, error)
+	// OpenUDP opens one UDP association through the tunnel; nil = no UDP streams.
+	OpenUDP func(ctx context.Context, first proto.UDPDest, flags byte) (*dgram.Assoc, error)
+	// UDPLevel is what the exit announced (proto.UDPNone, UDPDNS or UDPAll); nil = none.
+	UDPLevel func() int
+	// DNSServer is the resolver ("ip:port") DNS queries go to when they go as UDP.
+	DNSServer string
+	// AllowQUIC carries UDP 443 when the exit carries UDP; false (the default)
+	// refuses it at once so browsers use TCP.
+	AllowQUIC bool
+	// UDPIdle closes UDP flows without traffic for this long (0 = 60 s).
+	UDPIdle time.Duration
 	// Idle closes app connections without traffic for this long (0 = 10 min).
 	Idle time.Duration
 	Log  *slog.Logger
@@ -51,6 +68,9 @@ type Config struct {
 // Stats counts what passed through the stack.
 type Stats struct {
 	TCPOpened, TCPFailed, TCPRefusedV6, DNSQueries, DNSFailed, UDPDropped atomic.Int64
+	// DNSOverUDP counts the queries that went as UDP; QUICBlocked the refused UDP 443 flows;
+	// UDPFlows the other UDP flows carried.
+	DNSOverUDP, QUICBlocked, UDPFlows atomic.Int64
 }
 
 // Stack is a running netstack bound to one TUN device.
@@ -87,6 +107,9 @@ func NewWithEndpoint(ep stack.LinkEndpoint, cfg Config) (*Stack, error) {
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.UDPIdle == 0 {
+		cfg.UDPIdle = 60 * time.Second
 	}
 	s := stack.New(stack.Options{
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
@@ -167,27 +190,119 @@ func (t *Stack) tcp(r *tcp.ForwarderRequest) {
 	}()
 }
 
+// udpLevel is what the exit carries as UDP now.
+func (t *Stack) udpLevel() int {
+	if t.cfg.OpenUDP == nil || t.cfg.UDPLevel == nil {
+		return proto.UDPNone
+	}
+	return t.cfg.UDPLevel()
+}
+
+// dnsServer is the resolver as a UDP destination, if DNS can go as UDP now.
+func (t *Stack) dnsServer() (proto.UDPDest, bool) {
+	d, err := proto.ParseUDPDest(t.cfg.DNSServer)
+	if err != nil || t.cfg.DNSServer == "" {
+		return proto.UDPDest{}, false
+	}
+	lvl := t.udpLevel()
+	return d, lvl == proto.UDPAll || (lvl == proto.UDPDNS && d.Port == 53)
+}
+
 func (t *Stack) udp(r *udp.ForwarderRequest) bool {
 	id := r.ID()
-	if id.LocalPort != 53 || t.cfg.DNS == nil {
-		t.Stats.UDPDropped.Add(1)
-		return false // the stack answers with ICMP port unreachable: QUIC falls back to TCP at once
-	}
-	var wq waiter.Queue
-	ep, e := r.CreateEndpoint(&wq)
-	if e != nil {
+	if id.LocalPort == 53 {
+		if _, ok := t.dnsServer(); !ok && t.cfg.DNS == nil {
+			t.Stats.UDPDropped.Add(1)
+			return false
+		}
+		c := t.endpoint(r)
+		if c == nil {
+			return true
+		}
+		t.wg.Add(1)
+		go func() {
+			defer t.wg.Done()
+			t.serveDNS(c)
+		}()
 		return true
 	}
-	c := gonet.NewUDPConn(&wq, ep)
+	if id.LocalAddress.Len() == 16 {
+		t.Stats.UDPDropped.Add(1)
+		return false
+	}
+	if id.LocalPort == 443 && !t.cfg.AllowQUIC {
+		t.Stats.QUICBlocked.Add(1)
+		return false // the stack answers with ICMP port unreachable: QUIC falls back to TCP at once
+	}
+	if t.udpLevel() != proto.UDPAll {
+		t.Stats.UDPDropped.Add(1)
+		return false
+	}
+	dst := proto.UDPDest{IP: netip.AddrFrom4(id.LocalAddress.As4()), Port: id.LocalPort}
+	octx, cancel := context.WithTimeout(t.ctx, 10*time.Second)
+	as, err := t.cfg.OpenUDP(octx, dst, 0)
+	cancel()
+	if err != nil {
+		t.Stats.UDPDropped.Add(1)
+		return false
+	}
+	c := t.endpoint(r)
+	if c == nil {
+		as.Close()
+		return true
+	}
+	t.Stats.UDPFlows.Add(1)
 	t.wg.Add(1)
 	go func() {
 		defer t.wg.Done()
-		t.serveDNS(c)
+		t.serveUDP(c, as, dst)
 	}()
 	return true
 }
 
+func (t *Stack) endpoint(r *udp.ForwarderRequest) *gonet.UDPConn {
+	var wq waiter.Queue
+	ep, e := r.CreateEndpoint(&wq)
+	if e != nil {
+		return nil
+	}
+	return gonet.NewUDPConn(&wq, ep)
+}
+
+// serveUDP carries one app UDP flow over one association until either side ends
+// or it is quiet for UDPIdle.
+func (t *Stack) serveUDP(c *gonet.UDPConn, as *dgram.Assoc, dst proto.UDPDest) {
+	defer c.Close()
+	defer as.Close()
+	stopOnClose := context.AfterFunc(t.ctx, func() { _ = c.Close(); as.Close() })
+	defer stopOnClose()
+	go func() {
+		for {
+			d, err := as.Recv()
+			if err != nil {
+				_ = c.Close()
+				return
+			}
+			_, _ = c.Write(d.Data)
+		}
+	}()
+	buf := make([]byte, 65535)
+	for {
+		_ = c.SetReadDeadline(time.Now().Add(t.cfg.UDPIdle))
+		n, err := c.Read(buf)
+		if err != nil {
+			if netx.IsTimeout(err) && as.Idle() < t.cfg.UDPIdle {
+				continue // replies are still coming
+			}
+			return
+		}
+		as.Send(dgram.Datagram{Addr: dst, Data: append([]byte(nil), buf[:n]...)})
+	}
+}
+
 // serveDNS answers the queries of one app socket until it is quiet for 15 s.
+// They go as UDP to the resolver while the exit carries it (one association for
+// the socket, opened at the first query), else over TCP one by one.
 func (t *Stack) serveDNS(c *gonet.UDPConn) {
 	defer c.Close()
 	stopOnClose := context.AfterFunc(t.ctx, func() { _ = c.Close() })
@@ -195,6 +310,24 @@ func (t *Stack) serveDNS(c *gonet.UDPConn) {
 	var wmu sync.Mutex
 	var inflight sync.WaitGroup
 	defer inflight.Wait()
+	var as *dgram.Assoc
+	defer func() {
+		if as != nil {
+			as.Close()
+		}
+	}()
+	answers := func(a *dgram.Assoc) {
+		defer inflight.Done()
+		for {
+			d, err := a.Recv()
+			if err != nil {
+				return
+			}
+			wmu.Lock()
+			_, _ = c.Write(d.Data)
+			wmu.Unlock()
+		}
+	}
 	buf := make([]byte, 4096)
 	for {
 		_ = c.SetReadDeadline(time.Now().Add(15 * time.Second))
@@ -204,6 +337,27 @@ func (t *Stack) serveDNS(c *gonet.UDPConn) {
 		}
 		q := append([]byte(nil), buf[:n]...)
 		t.Stats.DNSQueries.Add(1)
+		if srv, ok := t.dnsServer(); ok && len(q) >= 12 {
+			if as == nil || isDone(as) {
+				octx, cancel := context.WithTimeout(t.ctx, 10*time.Second)
+				a, err := t.cfg.OpenUDP(octx, srv, proto.UDPFlagDNS)
+				cancel()
+				if err == nil {
+					as = a
+					inflight.Add(1)
+					go answers(a)
+				}
+			}
+			if as != nil && !isDone(as) {
+				t.Stats.DNSOverUDP.Add(1)
+				as.Send(dgram.Datagram{Addr: srv, Data: q})
+				continue
+			}
+		}
+		if t.cfg.DNS == nil {
+			t.Stats.DNSFailed.Add(1)
+			continue
+		}
 		inflight.Add(1)
 		go func() {
 			defer inflight.Done()
@@ -218,5 +372,14 @@ func (t *Stack) serveDNS(c *gonet.UDPConn) {
 			_, _ = c.Write(ans)
 			wmu.Unlock()
 		}()
+	}
+}
+
+func isDone(a *dgram.Assoc) bool {
+	select {
+	case <-a.Done():
+		return true
+	default:
+		return false
 	}
 }

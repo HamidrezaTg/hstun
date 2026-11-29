@@ -100,6 +100,41 @@ sizes next to the configured ones. Every "session ended" log line has a `reason`
 `connection`, `unclear`) and whether it `shrunk`, the chunk sizes and the edge in use. `/stats` counts the reasons
 (`session_ends`) and shows the last one (`last_session_end`).
 
+### UDP (0.7.0)
+
+UDP travels inside the tunnel as datagrams framed in a stream (one stream per UDP association), on every carrier, so it also
+crosses Cloudflare. It only goes through the SOCKS exit: an exit without `[socks_exit] enabled = true` carries no UDP, and
+neither does one whose peer is older (see "Compatibility" below). Design and limits: [udp plan](udp-plan.md).
+
+| key | where | default | meaning |
+|---|---|---|---|
+| `udp` | `[socks_exit]` | `dns` | `off` (no UDP), `dns` (UDP to port 53 only: DNS as UDP, one round trip instead of a TCP connection per query) or `on` (any port; with `allow_ports` set only those and 53). The same address policy as TCP applies (`deny_private`), and multicast, broadcast and unspecified destinations are always refused |
+| `max_udp_assocs_per_key` | `[server]` | `128` | exit role: UDP associations one key or user may have open at once; over it the stream is refused |
+| `max_udp_pps_per_key` | `[server]` | `2000` | exit role: datagrams per second the key may send out (a burst of a quarter of that, at least 64); over it datagrams are dropped and counted (`denied`) |
+| `quic` | `[socks]` | `block` | entry: `block` drops SOCKS5 UDP datagrams to port 443, so apps use TCP (usually faster through a TCP tunnel); `allow` carries QUIC |
+
+Bandwidth of UDP counts in `max_mbit_per_key` like everything else on the session. A config built in code (tests, the device
+core) that leaves these zero gets `udp = "dns"` and no UDP limits; `hstun check` and the loaders fill the defaults above.
+
+The entry offers SOCKS5 `UDP ASSOCIATE` (RFC 1928) on its `[socks]` listener when the exit announced UDP; otherwise the request
+gets "command not supported" (as before). The relay socket is bound next to the SOCKS listener and accepts datagrams only from
+the IP of the TCP control connection (and the port the client named, or the first one it uses); fragmented datagrams
+(`FRAG != 0`) are dropped. The association ends with the control connection or after `idle_timeout` without a datagram.
+
+On the exit an association ends after 10 s without traffic when it carries only DNS, 60 s otherwise, 5 min when the entry
+marks it realtime (reserved for calls, phase 3). `/stats` lists per key or user under `udp`: `associations`, `active`,
+`refused`, `datagrams_in` (from the entry), `datagrams_out` (replies), `drops` (full queues) and `denied` (policy or packet
+rate); on an entry `udp` has the same counters for its side.
+
+Device profile (`mobile`, JSON): `"udp": "auto"` (default; DNS as UDP and other UDP flows when the exit carries them, else DNS
+over TCP and other UDP refused) or `"off"`; `"quic": "block"` (default; UDP 443 is refused at once so browsers fall back to
+TCP) or `"allow"`. `Stats()` adds `udp_level` (0 none, 1 DNS only, 2 all), `udp_assocs`, `udp_out`, `udp_in`, `udp_drops`,
+`udp_denied`, and in VPN mode `dns_udp`, `quic_blocked`, `udp_flows`. IPv6 UDP flows stay refused like IPv6 TCP.
+
+Compatibility: the exit announces `udp` or `udp53` on the capability stream; an entry opens UDP streams only to an exit that
+announced them, so a new entry with an older exit behaves as before (DNS over TCP, UDP refused) and an older entry never opens
+one, whatever the exit's `udp` says. `scripts/test-compat.sh` checks both directions.
+
 Forwards are matched by **name**: the server only names a forward, the client maps
 it to a fixed local target from its own config. A compromised server cannot make
 the client dial arbitrary addresses unless `socks_exit` is enabled.

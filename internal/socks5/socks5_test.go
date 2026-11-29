@@ -2,7 +2,10 @@ package socks5
 
 import (
 	"bytes"
+	"net/netip"
 	"testing"
+
+	"hstun/internal/proto"
 )
 
 type rw struct {
@@ -49,6 +52,44 @@ func TestRejects(t *testing.T) {
 	for name, b := range cases {
 		if _, err := ReadRequest(req(b...)); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestUDPAssociateRequest(t *testing.T) {
+	cmd, addr, err := ReadCommand(req(5, 1, 0, 5, 3, 0, 1, 0, 0, 0, 0, 0, 0))
+	if err != nil || cmd != CmdUDPAssociate || addr != "0.0.0.0:0" {
+		t.Fatalf("got %d %q %v", cmd, addr, err)
+	}
+	if _, _, err := ReadCommand(req(5, 1, 0, 5, 2, 0, 1, 1, 2, 3, 4, 0, 80)); err == nil {
+		t.Fatal("BIND accepted")
+	}
+	var out bytes.Buffer
+	if err := WriteReplyAddr(&out, OK, netip.MustParseAddrPort("127.0.0.1:4242")); err != nil || !bytes.Equal(out.Bytes(), []byte{5, 0, 0, 1, 127, 0, 0, 1, 0x10, 0x92}) {
+		t.Fatalf("reply %v %v", out.Bytes(), err)
+	}
+}
+
+func TestUDPHeader(t *testing.T) {
+	src := proto.UDPDest{IP: netip.MustParseAddr("8.8.8.8"), Port: 53}
+	b, err := AppendUDP(nil, src, []byte("q"))
+	if err != nil || !bytes.Equal(b, []byte{0, 0, 0, 1, 8, 8, 8, 8, 0, 53, 'q'}) {
+		t.Fatalf("%v %v", b, err)
+	}
+	d, data, err := ParseUDP(b)
+	if err != nil || d != src || string(data) != "q" {
+		t.Fatalf("%v %q %v", d, data, err)
+	}
+	d, data, err = ParseUDP([]byte{0, 0, 0, 3, 3, 'a', '.', 'b', 0x01, 0xBB, 'x', 'y'})
+	if err != nil || d.Name != "a.b" || d.Port != 443 || string(data) != "xy" {
+		t.Fatalf("name: %v %q %v", d, data, err)
+	}
+	if _, _, err := ParseUDP([]byte{0, 0, 1, 1, 8, 8, 8, 8, 0, 53}); err != ErrFragment {
+		t.Fatalf("FRAG != 0: %v", err)
+	}
+	for _, bad := range [][]byte{{}, {0, 0, 0}, {1, 0, 0, 1, 8, 8, 8, 8, 0, 53}, {0, 0, 0, 1, 8, 8}, {0, 0, 0, 9, 1}} {
+		if _, _, err := ParseUDP(bad); err == nil {
+			t.Fatalf("%v parsed", bad)
 		}
 	}
 }
