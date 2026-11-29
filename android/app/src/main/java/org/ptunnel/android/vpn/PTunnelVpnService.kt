@@ -15,10 +15,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.hstun.mobile.Protector
+import org.ptunnel.android.core.AppState
 import org.ptunnel.android.core.Core
 import org.ptunnel.android.core.Phase
 import org.ptunnel.android.data.Profile
@@ -38,6 +37,12 @@ class PTunnelVpnService : VpnService() {
 
     private val protector = object : Protector {
         override fun protect(fd: Long): Boolean = this@PTunnelVpnService.protect(fd.toInt())
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        AppState.vpnAlive.value = true
+        Control.refreshTile(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -92,14 +97,7 @@ class PTunnelVpnService : VpnService() {
 
     private fun startTicker(p: Profile) {
         ticker?.cancel()
-        ticker = scope.launch {
-            var n = 0
-            while (isActive) {
-                Core.refresh()
-                if (n++ % 3 == 0) update(p)
-                delay(1000)
-            }
-        }
+        ticker = scope.statsTicker { update(p) }
     }
 
     private fun update(p: Profile) {
@@ -160,6 +158,8 @@ class PTunnelVpnService : VpnService() {
         stopCore()
         if (Core.status.value.phase != Phase.FAILED) Core.setPhase(Phase.STOPPED, null)
         scope.cancel()
+        AppState.vpnAlive.value = false
+        Control.refreshTile(this)
         super.onDestroy()
     }
 

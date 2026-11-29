@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import org.ptunnel.android.R
+import org.ptunnel.android.core.AppState
 import org.ptunnel.android.data.Store
 
 sealed interface Screen {
@@ -44,6 +45,17 @@ class MainActivity : ComponentActivity() {
         Store.load(this)
         handle(intent)
         setContent { PTunnelTheme { App() } }
+    }
+
+    // the services poll the core every second only while this is on screen (see vpn/StatsTicker.kt)
+    override fun onStart() {
+        super.onStart()
+        AppState.uiVisible.value = true
+    }
+
+    override fun onStop() {
+        AppState.uiVisible.value = false
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
