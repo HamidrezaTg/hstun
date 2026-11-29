@@ -15,6 +15,8 @@ import (
 
 	utls "github.com/refraction-networking/utls"
 	"github.com/refraction-networking/utls/dicttls"
+
+	"hstun/internal/carrier/h2"
 )
 
 // A TLS fingerprint is how a ClientHello looks on the wire: the cipher suites,
@@ -54,6 +56,26 @@ const ChromeMajor = 158
 //
 //go:embed profiles/chrome158/spec.hex
 var chromeHello string
+
+// chromeFetchHello is Chrome's hello for a fetch (ALPN h2, http/1.1 and ALPS for
+// h2): the first record of profiles/chrome158/fetch.hex. The http and chunk
+// carriers send it when they may speak HTTP/2 (http2 = auto).
+//
+//go:embed profiles/chrome158/fetch-spec.hex
+var chromeFetchHello string
+
+// FetchHello reports whether a profile has a fetch hello that offers h2, so
+// the http and chunk carriers can speak HTTP/2 with it: the Chrome profiles,
+// because hstun's HTTP/2 client opens its connections as Chrome does. The other
+// profiles keep http/1.1 (an h2 connection with Chrome's SETTINGS behind a
+// Firefox hello would be a tell of its own).
+func FetchHello(fingerprint string) bool {
+	if fingerprint == "" {
+		fingerprint = DefaultFingerprint
+	}
+	_, ok := chromeMajors[fingerprint]
+	return ok
+}
 
 var presets = map[string]utls.ClientHelloID{
 	FingerprintChrome133: utls.HelloChrome_133,
@@ -149,6 +171,27 @@ func (o Options) UA() string {
 // Handshake runs the client TLS handshake on raw with the configured
 // fingerprint and returns the encrypted connection. The caller closes raw on error.
 func (o Options) Handshake(ctx context.Context, raw net.Conn) (net.Conn, error) {
+	return o.handshake(ctx, raw, false)
+}
+
+// HandshakeFetch is Handshake with the profile's fetch hello, which offers h2
+// (see FetchHello); profiles without one send their usual hello.
+func (o Options) HandshakeFetch(ctx context.Context, raw net.Conn) (net.Conn, error) {
+	return o.handshake(ctx, raw, FetchHello(o.Fingerprint))
+}
+
+// ALPN is the protocol a connection from Handshake negotiated ("" if none).
+func ALPN(c net.Conn) string {
+	switch c := c.(type) {
+	case *tls.Conn:
+		return c.ConnectionState().NegotiatedProtocol
+	case *utls.UConn:
+		return c.ConnectionState().NegotiatedProtocol
+	}
+	return ""
+}
+
+func (o Options) handshake(ctx context.Context, raw net.Conn, fetch bool) (net.Conn, error) {
 	raw = newFragmentConn(raw, o.Fragment)
 	name := o.Fingerprint
 	if name == "" {
@@ -164,7 +207,7 @@ func (o Options) Handshake(ctx context.Context, raw net.Conn) (net.Conn, error) 
 	if !ValidFingerprint(name) {
 		return nil, fmt.Errorf("unknown tls_fingerprint %q", name)
 	}
-	uc, err := newUConn(raw, o.TLS, name)
+	uc, err := newUConn(raw, o.TLS, name, fetch)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +229,14 @@ func sessionCacheFor(c *tls.Config) utls.ClientSessionCache {
 	return v.(utls.ClientSessionCache)
 }
 
-func newUConn(raw net.Conn, base *tls.Config, name string) (*utls.UConn, error) {
+func newUConn(raw net.Conn, base *tls.Config, name string, fetch bool) (*utls.UConn, error) {
+	protos := []string{"http/1.1"}
+	var alps map[string][]byte
+	if fetch {
+		// Chrome's ALPS value for h2 is its SETTINGS payload; it is only sent if the
+		// server negotiates ALPS.
+		protos, alps = []string{"h2", "http/1.1"}, map[string][]byte{"h2": h2.SettingsPayload()}
+	}
 	cfg := &utls.Config{
 		ServerName:            base.ServerName,
 		RootCAs:               base.RootCAs,
@@ -195,11 +245,12 @@ func newUConn(raw net.Conn, base *tls.Config, name string) (*utls.UConn, error) 
 		MinVersion:            tls.VersionTLS12,
 		// A real ClientHello cannot carry a different ALPN than the profile; this
 		// is for the library's own bookkeeping and matches what the profile sends.
-		NextProtos:         []string{"http/1.1"},
-		ClientSessionCache: sessionCacheFor(base),
-		OmitEmptyPsk:       true, // no ticket yet: leave the pre_shared_key extension out, as a browser does
+		NextProtos:          protos,
+		ApplicationSettings: alps,
+		ClientSessionCache:  sessionCacheFor(base),
+		OmitEmptyPsk:        true, // no ticket yet: leave the pre_shared_key extension out, as a browser does
 	}
-	spec, err := helloSpec(name)
+	spec, err := helloSpec(name, fetch)
 	if err != nil {
 		return nil, err
 	}
@@ -212,10 +263,16 @@ func newUConn(raw net.Conn, base *tls.Config, name string) (*utls.UConn, error) 
 
 // helloSpec builds a fresh spec for one connection: the extension objects are
 // stateful, and the GREASE values and extension order are drawn anew each time.
-func helloSpec(name string) (*utls.ClientHelloSpec, error) {
+// With fetch, the hello is the profile's fetch hello: ALPN h2, http/1.1 and
+// ALPS for h2, as the browser sends for a fetch (only for FetchHello profiles).
+func helloSpec(name string, fetch bool) (*utls.ClientHelloSpec, error) {
 	var spec *utls.ClientHelloSpec
 	if name == FingerprintChrome {
-		s, err := capturedSpec(chromeHello)
+		src := chromeHello
+		if fetch {
+			src = chromeFetchHello
+		}
+		s, err := capturedSpec(src)
 		if err != nil {
 			return nil, err
 		}
@@ -235,9 +292,21 @@ func helloSpec(name string) (*utls.ClientHelloSpec, error) {
 	for _, e := range spec.Extensions {
 		switch x := e.(type) {
 		case *utls.ALPNExtension:
-			x.AlpnProtocols = []string{"http/1.1"}
-		case *utls.ApplicationSettingsExtension, *utls.ApplicationSettingsExtensionNew:
-			continue // ALPS is only offered together with h2
+			if fetch {
+				x.AlpnProtocols = []string{"h2", "http/1.1"}
+			} else {
+				x.AlpnProtocols = []string{"http/1.1"}
+			}
+		case *utls.ApplicationSettingsExtension:
+			if !fetch {
+				continue // ALPS is only offered together with h2
+			}
+			x.SupportedProtocols = []string{"h2"}
+		case *utls.ApplicationSettingsExtensionNew:
+			if !fetch {
+				continue
+			}
+			x.SupportedProtocols = []string{"h2"}
 		}
 		exts = append(exts, e)
 	}

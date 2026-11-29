@@ -79,4 +79,10 @@ grep -v '^PORT=\|^SPKI=' "$work/serve.log"
   echo "# the ClientHello the chrome profile is built from: the first record of ws.hex"
   grep -m1 -v '^#' "$out/ws.hex"
 } >"$out/spec.hex"
+# The http and chunk carriers' hello with http2 = auto is built from one fetch hello.
+{
+  echo "# $header"
+  echo "# the ClientHello the http and chunk carriers send with http2 = auto: the first record of fetch.hex"
+  grep -m1 -v '^#' "$out/fetch.hex"
+} >"$out/fetch-spec.hex"
 echo "Chrome $version: samples in $out"

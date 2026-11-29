@@ -194,6 +194,16 @@ func (e *Edges) Stats() (list []EdgeStat, switches int64) {
 // result. A dial abandoned by its caller (context cancelled, not timed out)
 // does not count against the address.
 func (o Options) DialTLS(ctx context.Context, network, addr string, d net.Dialer, tlsTimeout time.Duration) (net.Conn, error) {
+	return o.dialTLS(ctx, network, addr, d, tlsTimeout, false)
+}
+
+// DialTLSFetch is DialTLS with the fetch hello (HandshakeFetch): it offers h2
+// for the profiles that have one; ALPN tells what the server chose.
+func (o Options) DialTLSFetch(ctx context.Context, network, addr string, d net.Dialer, tlsTimeout time.Duration) (net.Conn, error) {
+	return o.dialTLS(ctx, network, addr, d, tlsTimeout, true)
+}
+
+func (o Options) dialTLS(ctx context.Context, network, addr string, d net.Dialer, tlsTimeout time.Duration, fetch bool) (net.Conn, error) {
 	target := addr
 	if o.Edges != nil {
 		target = o.Edges.Pick()
@@ -213,7 +223,7 @@ func (o Options) DialTLS(ctx context.Context, network, addr string, d net.Dialer
 	netx.Tune(c)
 	hctx, cancel := context.WithTimeout(ctx, tlsTimeout)
 	defer cancel()
-	tc, err := o.Handshake(hctx, c)
+	tc, err := o.handshake(hctx, c, fetch && FetchHello(o.Fingerprint))
 	if err != nil {
 		_ = c.Close()
 		report(err)

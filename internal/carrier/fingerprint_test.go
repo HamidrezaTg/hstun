@@ -39,6 +39,11 @@ func isGrease(v uint16) bool { return v&0x0f0f == 0x0a0a && v>>8 == v&0xff }
 // returns what the client's handshake sent.
 func captureHello(t *testing.T, o Options) hello {
 	t.Helper()
+	return captureHelloFn(t, o.Handshake)
+}
+
+func captureHelloFn(t *testing.T, handshake func(context.Context, net.Conn) (net.Conn, error)) hello {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +76,7 @@ func captureHello(t *testing.T, o Options) hello {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	go func() { _, _ = o.Handshake(ctx, raw) }() // fails when the listener hangs up: only the hello matters
+	go func() { _, _ = handshake(ctx, raw) }() // fails when the listener hangs up: only the hello matters
 	b := <-rec
 	_ = raw.Close()
 	if b == nil {
