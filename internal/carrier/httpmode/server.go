@@ -451,6 +451,12 @@ func (s *srvSession) collectDown(max int, retx time.Duration) (out []*dchunk, cl
 			break
 		}
 		if c.sentAt.IsZero() || now.Sub(c.sentAt) >= retx {
+			if len(out) > 0 && len(c.data) > budget {
+				// Keep the answer within the client's budget (a client that reuses
+				// connections sized it to what the connection has left); this chunk
+				// goes on the next poll.
+				break
+			}
 			c.sentAt = now
 			out = append(out, c)
 			budget -= len(c.data)

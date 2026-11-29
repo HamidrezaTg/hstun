@@ -138,3 +138,47 @@ func TestChunkTuningShrinkGap(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 }
+
+// The per-connection budget of chunk_reuse: set once, shrinks by a third per
+// evidence (with the shrink gap), stops at its floor, grows back while running
+// without trouble and resets after a quiet period, on its own clocks.
+func TestChunkTuningBudget(t *testing.T) {
+	tu, clk := newFake(12<<10, 32<<10)
+	tu.budTrouble = clk.t
+	tu.SetBudget(16<<10, 40<<10)
+	tu.SetBudget(1, 1) // a second session must not reset it
+	if up, down := tu.Budget(); up != 16<<10 || down != 40<<10 {
+		t.Fatalf("budget %d/%d", up, down)
+	}
+	if !tu.ShrinkBudget(Up, time.Time{}) || tu.ShrinkBudget(Up, time.Time{}) {
+		t.Fatal("first shrink must apply, a second one within the gap by an old session must not")
+	}
+	if up, _ := tu.Budget(); up != 16<<10*2/3 {
+		t.Fatalf("after one shrink: %d", up)
+	}
+	for i := 0; i < 20; i++ {
+		clk.add(time.Hour)
+		tu.ShrinkBudget(Up, time.Time{})
+		tu.ShrinkBudget(Down, time.Time{})
+	}
+	if up, down := tu.Budget(); up != 4<<10 || down != 8<<10 {
+		t.Fatalf("floor %d/%d", up, down)
+	}
+	if up, down := tu.Sizes(); up != 12<<10 || down != 32<<10 {
+		t.Fatalf("budget shrinks touched the chunk sizes: %d/%d", up, down)
+	}
+	born := clk.t
+	for i := 0; i < 5; i++ {
+		clk.add(3 * time.Minute)
+		tu.Tick(born)
+	}
+	if up, down := tu.Budget(); up != 16<<10 || down != 40<<10 {
+		t.Fatalf("growth must come back to the configured budget: %d/%d", up, down)
+	}
+	tu.ShrinkBudget(Down, born.Add(time.Hour*100))
+	clk.add(31 * time.Minute)
+	tu.Tick(clk.t)
+	if _, down := tu.Budget(); down != 40<<10 {
+		t.Fatalf("no reset after a quiet period: %d", down)
+	}
+}

@@ -246,18 +246,32 @@ func BudgetProxy(t testing.TB, target string, upBudget, downBudget int) (addr st
 // 2*delay).
 func FlakyBudgetProxy(t testing.TB, target string, upBudget, downBudget, blackholePct int, delay time.Duration) (addr string, cuts *atomic.Int64) {
 	t.Helper()
+	addr, cuts, _ = budgetProxy(t, target, upBudget, downBudget, blackholePct, delay)
+	return addr, cuts
+}
+
+// CountingBudgetProxy is BudgetProxy that also counts the connections it
+// accepted (each one is a TCP and TLS handshake of the client).
+func CountingBudgetProxy(t testing.TB, target string, upBudget, downBudget int) (addr string, cuts, conns *atomic.Int64) {
+	t.Helper()
+	return budgetProxy(t, target, upBudget, downBudget, 0, 0)
+}
+
+func budgetProxy(t testing.TB, target string, upBudget, downBudget, blackholePct int, delay time.Duration) (addr string, cuts, conns *atomic.Int64) {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
-	cuts = &atomic.Int64{}
+	cuts, conns = &atomic.Int64{}, &atomic.Int64{}
 	go func() {
 		for {
 			c, err := l.Accept()
 			if err != nil {
 				return
 			}
+			conns.Add(1)
 			go func() {
 				s, err := net.Dial("tcp", target)
 				if err != nil {
@@ -306,7 +320,7 @@ func FlakyBudgetProxy(t testing.TB, target string, upBudget, downBudget, blackho
 			}()
 		}
 	}()
-	return l.Addr().String(), cuts
+	return l.Addr().String(), cuts, conns
 }
 
 // Outage modes for SwitchProxy.

@@ -1,0 +1,325 @@
+package httpmode
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"hstun/internal/carrier"
+)
+
+// Connection reuse in chunk mode ("middle mode", chunk_reuse = on).
+//
+// A path that cuts every connection after a few tens of KB does not care how many
+// requests the connection carried, only how many bytes. So instead of one TCP/TLS
+// connection per request, each connection carries requests (HTTP/1.1 keep-alive)
+// until its byte budget, counted under TLS in each direction as the path counts
+// them (handshake included), would be exceeded by the next request, or until it
+// is older than its age limit; then it is closed and a fresh one is dialed. A
+// browser does the same: a few connections, each carrying many requests.
+//
+// The budget sits below the measured cut (16 KB up / 40 KB down against
+// 20-32 KB / 48-128 KB) and adapts like the chunk sizes: a request cut on a
+// reused connection while requests on fresh connections pass is evidence that the
+// budget is too big for the path (budgetEvidence); outages are not.
+//
+// Each pooled connection is its own http.Transport limited to one connection,
+// so the pool, not net/http, chooses which connection a request goes on; the
+// request writing and response parsing stay net/http's.
+
+const (
+	// DefaultBudgetUp and DefaultBudgetDown are the per-connection budgets.
+	DefaultBudgetUp   = 16 << 10
+	DefaultBudgetDown = 40 << 10
+	// reuseMaxAge: a connection is not reused once it is this old (randomised per
+	// connection between 3/4 of it and all of it, so connection lifetimes do not
+	// all have the same length).
+	reuseMaxAge = 20 * time.Second
+
+	// Bytes a request costs on the wire beyond its body: request line, headers and
+	// cookies (about 0.7-1 KB with the browser headers), TLS record overhead.
+	reqOverhead = 1536
+	// The same for a response: status line and headers, the 12-byte frame headers,
+	// TLS record overhead.
+	respOverhead = 1024
+)
+
+type ctxKey struct{}
+
+// pconn is one pooled connection: a transport that holds at most one TCP/TLS
+// connection, and the bytes that connection has carried.
+type pconn struct {
+	tr       *http.Transport
+	up, down atomic.Int64 // bytes on the wire since the connection was dialed
+	born     atomic.Int64 // unix nanoseconds of the dial
+	life     time.Duration
+	scale    float64 // this connection's share of the budget (0.85..1)
+	dialed   atomic.Bool
+}
+
+func (p *pconn) age() time.Duration { return time.Since(time.Unix(0, p.born.Load())) }
+
+// remaining returns the bytes left in each direction (budget minus what was
+// carried); a connection not dialed yet has the whole budget less a handshake.
+func (p *pconn) remaining(bu, bd int) (up, down int) {
+	return int(float64(bu)*p.scale) - int(p.up.Load()), int(float64(bd)*p.scale) - int(p.down.Load())
+}
+
+type countConn struct {
+	net.Conn
+	p *pconn
+}
+
+func (c countConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	c.p.down.Add(int64(n))
+	return n, err
+}
+
+func (c countConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	c.p.up.Add(int64(n))
+	return n, err
+}
+
+// connPool is the http.RoundTripper of a chunk session with reuse on.
+type connPool struct {
+	dial   func(ctx context.Context, network, addr string, wrap func(net.Conn) net.Conn) (net.Conn, error)
+	budget func() (up, down int)
+
+	mu     sync.Mutex
+	idle   []*pconn
+	all    map[*pconn]struct{}
+	closed bool
+
+	dials atomic.Int64 // connections dialed (tests and stats)
+}
+
+func newConnPool(dial func(ctx context.Context, network, addr string, wrap func(net.Conn) net.Conn) (net.Conn, error), budget func() (int, int)) *connPool {
+	return &connPool{dial: dial, budget: budget, all: map[*pconn]struct{}{}}
+}
+
+func (p *connPool) newConn() *pconn {
+	pc := &pconn{life: reuseMaxAge*3/4 + time.Duration(rand.Int64N(int64(reuseMaxAge/4))), scale: 0.85 + 0.15*rand.Float64()}
+	pc.born.Store(time.Now().UnixNano())
+	pc.tr = &http.Transport{
+		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			// A transport redials when the server closed its idle connection: that is a
+			// fresh connection with a fresh budget.
+			pc.up.Store(0)
+			pc.down.Store(0)
+			pc.born.Store(time.Now().UnixNano())
+			p.dials.Add(1)
+			pc.dialed.Store(true)
+			return p.dial(ctx, network, addr, func(c net.Conn) net.Conn { return countConn{Conn: c, p: pc} })
+		},
+		ForceAttemptHTTP2:   false,
+		TLSNextProto:        map[string]func(string, *tls.Conn) http.RoundTripper{},
+		DisableCompression:  true,
+		MaxConnsPerHost:     1,
+		MaxIdleConnsPerHost: 1,
+		IdleConnTimeout:     reuseMaxAge,
+	}
+	p.mu.Lock()
+	p.all[pc] = struct{}{}
+	p.mu.Unlock()
+	return pc
+}
+
+// acquire returns a connection for a request that needs need bytes in direction
+// d (and a small request or answer the other way), and the bytes left in d on it
+// after the request's own overhead; -1 means a fresh connection (the first
+// request on a connection always goes, whatever its size). fresh skips reuse
+// (a retry or hedge after a failure on a reused connection).
+func (p *connPool) acquire(d carrier.Dir, need int, fresh bool) (*pconn, int) {
+	bu, bd := p.budget()
+	p.mu.Lock()
+	var best *pconn
+	bestRem := -1
+	keep := p.idle[:0]
+	var drop []*pconn
+	for _, pc := range p.idle {
+		ru, rd := pc.remaining(bu, bd)
+		if pc.age() > pc.life || ru < reqOverhead || rd < respOverhead {
+			drop = append(drop, pc)
+			continue
+		}
+		keep = append(keep, pc)
+		if fresh {
+			continue
+		}
+		rem, other, otherNeed := ru-reqOverhead, rd, respOverhead
+		if d == carrier.Down {
+			rem, other, otherNeed = rd-respOverhead, ru, reqOverhead
+		}
+		if rem >= need && other >= otherNeed && rem > bestRem {
+			best, bestRem = pc, rem
+		}
+	}
+	p.idle = keep
+	if best != nil {
+		for i, pc := range p.idle {
+			if pc == best {
+				p.idle = append(p.idle[:i], p.idle[i+1:]...)
+				break
+			}
+		}
+	}
+	p.mu.Unlock()
+	for _, pc := range drop {
+		p.retire(pc)
+	}
+	if best != nil {
+		return best, bestRem
+	}
+	return p.newConn(), -1
+}
+
+// release puts a connection whose response was read completely back into the pool.
+func (p *connPool) release(pc *pconn) {
+	bu, bd := p.budget()
+	ru, rd := pc.remaining(bu, bd)
+	p.mu.Lock()
+	if !p.closed && pc.age() <= pc.life && ru >= reqOverhead && rd >= respOverhead {
+		p.idle = append(p.idle, pc)
+		p.mu.Unlock()
+		return
+	}
+	p.mu.Unlock()
+	p.retire(pc)
+}
+
+// retire closes a connection for good.
+func (p *connPool) retire(pc *pconn) {
+	p.mu.Lock()
+	delete(p.all, pc)
+	p.mu.Unlock()
+	pc.tr.CloseIdleConnections()
+}
+
+// close retires every connection; requests still running end on their own.
+func (p *connPool) close() {
+	p.mu.Lock()
+	p.closed = true
+	idle := p.idle
+	p.idle = nil
+	p.mu.Unlock()
+	for _, pc := range idle {
+		p.retire(pc)
+	}
+}
+
+// withConn makes the request go on pc (see RoundTrip).
+func withConn(ctx context.Context, pc *pconn) context.Context {
+	return context.WithValue(ctx, ctxKey{}, pc)
+}
+
+// RoundTrip sends req on the connection its context names (withConn), or on
+// one chosen here for small requests (hello, auth, close).
+func (p *connPool) RoundTrip(req *http.Request) (*http.Response, error) {
+	pc, _ := req.Context().Value(ctxKey{}).(*pconn)
+	if pc == nil {
+		pc, _ = p.acquire(carrier.Up, int(max(req.ContentLength, 0)), false)
+	}
+	resp, err := pc.tr.RoundTrip(req)
+	if err != nil {
+		p.retire(pc)
+		return nil, err
+	}
+	resp.Body = &poolBody{rc: resp.Body, p: p, pc: pc, keep: !resp.Close}
+	return resp, nil
+}
+
+// poolBody returns the connection to the pool when the response was read to the
+// end and closed; anything else retires it.
+type poolBody struct {
+	rc   io.ReadCloser
+	p    *connPool
+	pc   *pconn
+	keep bool
+	eof  bool
+	done atomic.Bool
+}
+
+func (b *poolBody) Read(x []byte) (int, error) {
+	n, err := b.rc.Read(x)
+	if errors.Is(err, io.EOF) {
+		b.eof = true
+	} else if err != nil {
+		b.keep = false
+	}
+	return n, err
+}
+
+func (b *poolBody) Close() error {
+	if !b.eof {
+		// A body not read to the end (most answers here are empty or capped):
+		// reading the rest would keep the connection; a little is cheap, a lot is
+		// what a stalled connection looks like.
+		var one [1]byte
+		if n, err := io.ReadFull(io.LimitReader(b.rc, 1), one[:]); n == 0 && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)) {
+			b.eof = true
+		}
+	}
+	err := b.rc.Close()
+	if b.done.CompareAndSwap(false, true) {
+		if b.eof && b.keep {
+			b.p.release(b.pc)
+		} else {
+			b.p.retire(b.pc)
+		}
+	}
+	return err
+}
+
+// budgetEvidence decides when the per-connection budget is too big: requests cut
+// on reused connections (connected, then no answer in time or an answer cut in
+// the middle), at least two within budgetWindow, while a request on a fresh
+// connection in the same direction passed after the first of them, so the path
+// is up and only the reused connections fail.
+type budgetEvidence struct {
+	mu      sync.Mutex
+	first   [2]time.Time
+	cuts    [2]int
+	freshOK [2]bool
+}
+
+const budgetWindow = time.Minute
+
+// cut records a cut on a reused connection; it reports whether to shrink.
+func (b *budgetEvidence) cut(d carrier.Dir) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cuts[d] == 0 || time.Since(b.first[d]) > budgetWindow {
+		b.first[d], b.cuts[d], b.freshOK[d] = time.Now(), 0, false
+	}
+	b.cuts[d]++
+	return b.decide(d)
+}
+
+// freshPassed records a request on a fresh connection that passed; it reports
+// whether to shrink.
+func (b *budgetEvidence) freshPassed(d carrier.Dir) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cuts[d] == 0 {
+		return false
+	}
+	b.freshOK[d] = true
+	return b.decide(d)
+}
+
+func (b *budgetEvidence) decide(d carrier.Dir) bool {
+	if b.cuts[d] >= 2 && b.freshOK[d] && time.Since(b.first[d]) <= budgetWindow {
+		b.cuts[d], b.freshOK[d] = 0, false
+		return true
+	}
+	return false
+}

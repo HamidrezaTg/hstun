@@ -54,6 +54,11 @@ type Options struct {
 	ChunkUp   int
 	ChunkDown int
 	ChunkPar  int
+	// ChunkNoReuse turns chunk_reuse off: every chunk request then gets its own
+	// connection. With reuse (the default) a connection carries several requests
+	// until its byte budget (Tuning.Budget, counted on the wire in each direction)
+	// or its age runs out.
+	ChunkNoReuse bool
 
 	// Control, when set, runs on every socket the carriers open before it
 	// connects. A device client uses it to keep the tunnel's own sockets out of

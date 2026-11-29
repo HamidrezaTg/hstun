@@ -75,9 +75,14 @@ type clientConn struct {
 	attempt   time.Duration // timeout of one upstream request
 
 	ev      evidence
+	pool    *connPool      // chunk_reuse: the connections requests go on (nil: one per request)
+	bev     budgetEvidence // chunk_reuse: cuts on reused connections
 	end     atomic.Pointer[carrier.EndInfo] // why the session ended, once known
 	endDone chan struct{}                   // closed when end is final
 	stuckAt atomic.Int32                    // 0, or 1+Dir of the direction that got stuck
+
+	pmu       sync.Mutex
+	pollFresh bool // chunk_reuse: the next poll takes a fresh connection (a poll was cut on a reused one)
 
 	rmu      sync.Mutex
 	recvNext uint64
@@ -115,6 +120,24 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 		IdleConnTimeout:     90 * time.Second,
 	}
 	hc := &http.Client{Transport: carrier.WithBrowserHeaders(tr, o)}
+	var pool *connPool
+	if o.Chunk && !o.ChunkNoReuse {
+		budget := func() (int, int) { return DefaultBudgetUp, DefaultBudgetDown }
+		if o.Tuning != nil {
+			o.Tuning.SetBudget(DefaultBudgetUp, DefaultBudgetDown)
+			budget = o.Tuning.Budget
+		}
+		pool = newConnPool(func(ctx context.Context, network, addr string, wrap func(net.Conn) net.Conn) (net.Conn, error) {
+			return o.DialTLSWrap(ctx, network, addr, d, tlsTimeout, wrap)
+		}, budget)
+		hc = &http.Client{Transport: carrier.WithBrowserHeaders(pool, o)}
+	}
+	closeIdle := func() {
+		tr.CloseIdleConnections()
+		if pool != nil {
+			pool.close()
+		}
+	}
 	base := "https://" + o.Server + o.HTTPPath
 
 	st, hello, err := proto.ClientBegin(key, proto.CarrierHTTP, name)
@@ -128,7 +151,7 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 	}
 	cid, chal, err := post(ctx, hc, base+pathHello, hello, helloHdr)
 	if err != nil {
-		tr.CloseIdleConnections()
+		closeIdle()
 		return nil, nil, fmt.Errorf("hello: %w", err)
 	}
 	cidVal, useCookie := names.responseID(cid)
@@ -142,14 +165,16 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 	}
 	_, resp, err := post(ctx, hc, base+pathAuth, proof, authHdr)
 	if err != nil {
-		tr.CloseIdleConnections()
+		closeIdle()
 		return nil, nil, fmt.Errorf("auth: %w", err)
 	}
 	if len(resp) != 32+16 {
+		closeIdle()
 		return nil, nil, errors.New("bad accept response")
 	}
 	res, err := st.Accept(resp[:32])
 	if err != nil {
+		closeIdle()
 		return nil, nil, err
 	}
 	sid := append([]byte(nil), resp[32:]...)
@@ -159,7 +184,7 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 		hc: hc, base: base, names: names, cookie: useCookie, sid: sid, sidHex: hex.EncodeToString(sid), sk: res.SessionKey,
 		ctx: cctx, cancel: cancel, recvNext: 1, recvBuf: map[uint64][]byte{}, lastData: time.Now(),
 		chunk: o.Chunk, upSize: upSize, downMax: downMax, attempt: attempt, born: time.Now(), failAfter: fail,
-		endDone: make(chan struct{}),
+		endDone: make(chan struct{}), pool: pool,
 	}
 	if o.Chunk {
 		c.tuning = o.Tuning
@@ -171,7 +196,7 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 			// a tiny request passes now, the path is up and the size was the problem.
 			probeOK := c.sendClose()
 			c.finish(probeOK)
-			tr.CloseIdleConnections()
+			closeIdle()
 		}()
 	})
 	if o.Chunk {
@@ -225,6 +250,16 @@ func post(ctx context.Context, hc *http.Client, url string, body []byte, hdr htt
 }
 
 func (c *clientConn) newReq(ctx context.Context, path string, body []byte, seq, ack uint64) (*http.Request, error) {
+	mx := 0
+	if path == pathDown {
+		mx = c.curDown()
+	}
+	return c.newReqMx(ctx, path, body, seq, ack, mx)
+}
+
+// newReqMx is newReq with the downstream budget of a poll given (chunk_reuse
+// asks for less when the connection has less left).
+func (c *clientConn) newReqMx(ctx context.Context, path string, body []byte, seq, ack uint64, mx int) (*http.Request, error) {
 	var rd io.Reader = http.NoBody
 	if len(body) > 0 {
 		rd = bytes.NewReader(body)
@@ -232,10 +267,6 @@ func (c *clientConn) newReq(ctx context.Context, path string, body []byte, seq, 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, rd)
 	if err != nil {
 		return nil, err
-	}
-	mx := 0
-	if path == pathDown {
-		mx = c.curDown()
 	}
 	c.names.writeReq(req.Header, c.cookie, c.sidHex, seq, ack, mx, reqTag(c.sk, path, c.sid, seq, ack, body), seq != 0, path == pathDown, path)
 	req.Header.Set("Content-Type", "application/octet-stream")
@@ -368,20 +399,33 @@ func (c *clientConn) sendUpHedged(seq uint64, data []byte) int {
 	defer cancel() // abandons any attempt still in flight once one has answered
 	cur := c.curUp()
 	big, full := len(data) > cur/2, len(data) >= full(cur)
+	var tries atomic.Int32
 	attempt := func() {
 		actx, acancel := context.WithTimeout(ctx, c.attempt)
 		defer acancel()
+		if c.pool != nil {
+			// Only the first try may go on a reused connection: a hedge or a retry
+			// after a failure takes a fresh one.
+			pc, _ := c.pool.acquire(carrier.Up, len(data), tries.Add(1) > 1)
+			actx = withConn(actx, pc)
+		}
 		req, err := c.newReq(actx, pathUp, data, seq, 0)
 		if err != nil {
 			results <- failed
 			return
 		}
-		var connected atomic.Bool
-		req = traced(req, &connected)
+		var connected, reused atomic.Bool
+		req = tracedReuse(req, &connected, &reused)
+		t0 := time.Now()
 		resp, err := c.hc.Do(req)
 		if err != nil {
-			if ctx.Err() == nil { // not abandoned because another attempt answered
-				c.ev.failed(carrier.Up, classify(err, connected.Load(), actx), big)
+			switch {
+			case ctx.Err() == nil: // not abandoned because another attempt answered
+				c.failed(carrier.Up, classify(err, connected.Load(), actx), big, reused.Load())
+			case reused.Load() && c.ctx.Err() == nil && time.Since(t0) >= chunkHedge:
+				// A reused connection that did not answer while a hedge on a fresh one
+				// did: what a per-connection cut looks like.
+				c.failed(carrier.Up, failCut, big, true)
 			}
 			results <- failed
 			return
@@ -390,7 +434,7 @@ func (c *clientConn) sendUpHedged(seq uint64, data []byte) int {
 		resp.Body.Close()
 		switch resp.StatusCode {
 		case http.StatusNoContent:
-			c.ev.passed(carrier.Up, full)
+			c.passed(carrier.Up, full, reused.Load())
 			results <- ok
 		case http.StatusTooManyRequests:
 			results <- busy
@@ -478,8 +522,12 @@ func (c *clientConn) poller(i int) {
 			}
 			continue
 		}
-		status, err := c.pollOnce()
+		status, reusedFail, err := c.pollOnce()
 		switch {
+		case reusedFail && c.ctx.Err() == nil:
+			// Cut on a reused connection: budget evidence (pollOnce recorded it), not a
+			// stuck session; the next poll goes on a fresh connection.
+			continue
 		case err == nil && (status == http.StatusOK || status == http.StatusNoContent):
 			backoff = 200 * time.Millisecond
 			if status == http.StatusOK || !c.chunk {
@@ -522,7 +570,10 @@ func (c *clientConn) poller(i int) {
 	}
 }
 
-func (c *clientConn) pollOnce() (int, error) {
+// pollOnce runs one poll. reusedFail reports a poll that failed on a reused
+// connection (chunk_reuse), which says something about the per-connection
+// budget, not about the session.
+func (c *clientConn) pollOnce() (status int, reusedFail bool, err error) {
 	pollTimeout := hold + 20*time.Second
 	if c.chunk {
 		pollTimeout = chunkPollTimeout
@@ -530,18 +581,40 @@ func (c *clientConn) pollOnce() (int, error) {
 	ctx, cancel := context.WithTimeout(c.ctx, pollTimeout)
 	defer cancel()
 	ack := c.ackValue()
-	req, err := c.newReq(ctx, pathDown, nil, 0, ack)
-	if err != nil {
-		return 0, err
+	mx := c.curDown()
+	if c.pool != nil {
+		c.pmu.Lock()
+		fresh := c.pollFresh
+		c.pollFresh = false
+		c.pmu.Unlock()
+		pc, rem := c.pool.acquire(carrier.Down, minDownChunk, fresh)
+		if rem >= 0 {
+			mx = min(mx, rem)
+		}
+		ctx = withConn(ctx, pc)
 	}
-	var connected, stalled atomic.Bool
-	req = traced(req, &connected)
+	req, err := c.newReqMx(ctx, pathDown, nil, 0, ack, mx)
+	if err != nil {
+		return 0, false, err
+	}
+	var connected, stalled, reused atomic.Bool
+	req = tracedReuse(req, &connected, &reused)
+	failed := func(kind int) {
+		if c.ctx.Err() != nil {
+			return
+		}
+		c.failed(carrier.Down, kind, true, reused.Load())
+		if reused.Load() {
+			reusedFail = true
+			c.pmu.Lock()
+			c.pollFresh = true
+			c.pmu.Unlock()
+		}
+	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		if c.ctx.Err() == nil {
-			c.ev.failed(carrier.Down, classify(err, connected.Load(), ctx), true)
-		}
-		return 0, err
+		failed(classify(err, connected.Load(), ctx))
+		return 0, reusedFail, err
 	}
 	defer resp.Body.Close()
 	if c.chunk {
@@ -555,29 +628,57 @@ func (c *clientConn) pollOnce() (int, error) {
 		switch {
 		case resp.StatusCode >= 500:
 			c.ev.failed(carrier.Down, failConn, true)
+		case resp.StatusCode == http.StatusNoContent:
+			c.passed(carrier.Down, false, reused.Load())
 		}
-		return resp.StatusCode, nil
+		return resp.StatusCode, false, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*downChunk+4096))
 	if err != nil {
-		if c.ctx.Err() == nil {
-			// The response started and did not finish (it stalled, or the connection
-			// closed in the middle): what a cut by size looks like.
-			c.ev.failed(carrier.Down, failCut, true)
-		}
-		return 0, err
+		// The response started and did not finish (it stalled, or the connection
+		// closed in the middle): what a cut by size looks like.
+		failed(failCut)
+		return 0, reusedFail, err
 	}
-	c.ev.passed(carrier.Down, len(body) >= full(c.curDown()))
+	c.passed(carrier.Down, len(body) >= full(c.curDown()), reused.Load())
 	for len(body) >= 12 {
 		seq := binary.BigEndian.Uint64(body[:8])
 		n := int(binary.BigEndian.Uint32(body[8:12]))
 		if n > downChunk || 12+n > len(body) {
-			return 0, errors.New("malformed downstream frame")
+			return 0, false, errors.New("malformed downstream frame")
 		}
 		c.deliver(seq, body[12:12+n])
 		body = body[12+n:]
 	}
-	return resp.StatusCode, nil
+	return resp.StatusCode, false, nil
+}
+
+// failed records a failed request in direction d. On a reused connection
+// (chunk_reuse) a cut is evidence about the per-connection budget, never about
+// the chunk sizes, and a connection-level failure is a kept-alive connection the
+// path or the server closed: neither feeds the session's size evidence.
+func (c *clientConn) failed(d carrier.Dir, kind int, big, reused bool) {
+	if !reused {
+		c.ev.failed(d, kind, big)
+		return
+	}
+	if kind == failCut && c.bev.cut(d) {
+		c.shrinkBudget(d)
+	}
+}
+
+// passed records a request in direction d that went through.
+func (c *clientConn) passed(d carrier.Dir, full, reused bool) {
+	c.ev.passed(d, full)
+	if c.pool != nil && !reused && c.bev.freshPassed(d) {
+		c.shrinkBudget(d)
+	}
+}
+
+func (c *clientConn) shrinkBudget(d carrier.Dir) {
+	if c.tuning != nil {
+		c.tuning.ShrinkBudget(d, c.born)
+	}
 }
 
 // deliver reorders downstream chunks and pushes contiguous data to the reader.
@@ -716,7 +817,18 @@ const (
 // traced reports, through connected, whether the request got a connection
 // (dial and TLS handshake done: DialTLSContext includes the handshake).
 func traced(req *http.Request, connected *atomic.Bool) *http.Request {
-	tr := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+	return tracedReuse(req, connected, nil)
+}
+
+// tracedReuse is traced that also reports, through reused, whether the
+// connection had carried a request before.
+func tracedReuse(req *http.Request, connected, reused *atomic.Bool) *http.Request {
+	tr := &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) {
+		connected.Store(true)
+		if reused != nil && i.Reused {
+			reused.Store(true)
+		}
+	}}
 	return req.WithContext(httptrace.WithClientTrace(req.Context(), tr))
 }
 

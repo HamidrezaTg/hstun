@@ -113,6 +113,12 @@ grep -q '^carrier     = "auto"$' "$T/etc/hstun-au/client.toml" && grep -q '^drai
 ./install.sh entry --yes --name fp --join "$J" --tls-fingerprint firefox --tls-fragment tcp --padding strong --session-age 30m --conns 2 --forward-listen "127.0.0.1:$((base + 58))" >"$T/fp.log" 2>&1 || { cat "$T/fp.log"; fail "entry with --tls-fingerprint"; }
 grep -q '^tls_fingerprint = "firefox"$' "$T/etc/hstun-fp/client.toml" || fail "tls_fingerprint is not in client.toml"
 grep -q '^tls_fragment = "tcp"$' "$T/etc/hstun-fp/client.toml" && grep -q '^padding = "strong"$' "$T/etc/hstun-fp/client.toml" && grep -q '^session_age = "30m"$' "$T/etc/hstun-fp/client.toml" || fail "tls_fragment, padding or session_age are missing from client.toml"
+./install.sh entry --yes --name cr --join "$J" --carrier chunk --chunk-reuse off --forward-listen "127.0.0.1:$((base + 76))" >"$T/cr.log" 2>&1 || { cat "$T/cr.log"; fail "entry with --chunk-reuse off"; }
+grep -q '^chunk_reuse = "off"$' "$T/etc/hstun-cr/client.toml" || fail "chunk_reuse is not in client.toml"
+"$T/bin/hstun" check -config "$T/etc/hstun-cr/client.toml" -mode client >/dev/null || fail "client.toml with chunk_reuse is invalid"
+grep -q 'chunk_reuse' "$T/etc/hstun-fp/client.toml" && fail "chunk_reuse written although not set"
+./install.sh uninstall --yes --purge --name cr >/dev/null 2>&1
+if ./install.sh entry --yes --name fp3 --join "$J" --chunk-reuse maybe --forward-listen "127.0.0.1:$((base + 61))" >/dev/null 2>&1; then fail "--chunk-reuse accepted maybe"; fi
 if ./install.sh entry --yes --name fp3 --join "$J" --padding loud --forward-listen "127.0.0.1:$((base + 61))" >/dev/null 2>&1; then fail "--padding accepted loud"; fi
 if ./install.sh entry --yes --name fp3 --join "$J" --tls-fragment sideways --forward-listen "127.0.0.1:$((base + 61))" >/dev/null 2>&1; then fail "--tls-fragment accepted sideways"; fi
 if ./install.sh entry --yes --name fp3 --join "$J" --tls-fragment record --forward-listen "127.0.0.1:$((base + 61))" >/dev/null 2>&1; then fail "--tls-fragment accepted record (it broke a real path; only off and tcp are offered)"; fi

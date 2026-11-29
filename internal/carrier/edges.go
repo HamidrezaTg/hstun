@@ -194,6 +194,13 @@ func (e *Edges) Stats() (list []EdgeStat, switches int64) {
 // result. A dial abandoned by its caller (context cancelled, not timed out)
 // does not count against the address.
 func (o Options) DialTLS(ctx context.Context, network, addr string, d net.Dialer, tlsTimeout time.Duration) (net.Conn, error) {
+	return o.DialTLSWrap(ctx, network, addr, d, tlsTimeout, nil)
+}
+
+// DialTLSWrap is DialTLS with wrap (if not nil) put around the TCP connection
+// under TLS, so it sees the bytes as the path does (the chunk carrier counts them
+// for its per-connection budget).
+func (o Options) DialTLSWrap(ctx context.Context, network, addr string, d net.Dialer, tlsTimeout time.Duration, wrap func(net.Conn) net.Conn) (net.Conn, error) {
 	target := addr
 	if o.Edges != nil {
 		target = o.Edges.Pick()
@@ -211,6 +218,9 @@ func (o Options) DialTLS(ctx context.Context, network, addr string, d net.Dialer
 		return nil, err
 	}
 	netx.Tune(c)
+	if wrap != nil {
+		c = wrap(c)
+	}
 	hctx, cancel := context.WithTimeout(ctx, tlsTimeout)
 	defer cancel()
 	tc, err := o.Handshake(hctx, c)

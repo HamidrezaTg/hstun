@@ -112,6 +112,7 @@ func New(cfg *config.ClientFile, logger *slog.Logger) (*Client, error) {
 			Fingerprint: cfg.Client.TLSFingerprint, Fragment: cfg.Client.TLSFragment,
 			ChunkUp:   cfg.Client.ChunkUpBytes,
 			ChunkDown: cfg.Client.ChunkDownBytes, ChunkPar: cfg.Client.ChunkParallel,
+			ChunkNoReuse: cfg.Client.ChunkReuse == "off",
 		},
 	}
 	c.tuning = carrier.NewChunkTuning(min(orInt(cfg.Client.ChunkUpBytes, httpmode.DefaultChunkUp), 64<<10), min(orInt(cfg.Client.ChunkDownBytes, httpmode.DefaultChunkDown), 128<<10))
