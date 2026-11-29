@@ -227,6 +227,7 @@ SOCKS_EXIT="" UDP="" USERS="" USER_TOKEN="" USER_SUB="" USER_LABEL="" EXPIRES=""
 SCAN_TRIES="" DOCTOR_RUNNING="" SCAN_ARGS=()
 FOLLOW=0 PURGE=0 ALL=0 IPV6="" FINISH=0 SECRET_OVERRIDE="" EDIT_MODE=0 FILE="" FILE_TEST=0 FORCE=0 RECONFIGURE=0 REINSTALL=0 NEW_CERT=0 CUSTOMIZE=0 SKIP_LOAD="" DRY_RUN=0 ADOPT_ONLY=""
 ADOPTED="" ADOPT_UNITS="" ADOPT_BIN="" UMASTER="" UREVOKED=""
+NO_WATCH=0 WATCH_ACT="" WATCH_FAILS="" QUIET=0
 
 set_paths() {
   ETC="$ETC_BASE/hstun${NAME:+-$NAME}"
@@ -1083,7 +1084,7 @@ start_unit() { # unit
 
 install_exit() {
   need_root
-  set_paths; existing_prompt || return 0; load_conf; guard_existing exit; begin_fresh
+  set_paths; watch_was "$ETC"; existing_prompt || return 0; load_conf; guard_existing exit; begin_fresh
   ROLE="exit"
   if [ -z "$MODE" ]; then
     if [ "$YES" != 1 ] && [ -n "$TTY" ]; then
@@ -1182,6 +1183,7 @@ EOF
   fi
   save_conf
   print_exit_summary
+  watch_after_install "$W_NEW" "$W_OTHERS"
 }
 print_exit_summary() {
   local pair; pair=$(make_join secret)
@@ -1242,7 +1244,7 @@ parse_join() {
 }
 install_entry() {
   need_root
-  set_paths; existing_prompt || return 0; load_conf; guard_existing entry; begin_fresh
+  set_paths; watch_was "$ETC"; existing_prompt || return 0; load_conf; guard_existing entry; begin_fresh
   ROLE=entry
   [ -n "$JOIN" ] && parse_join
   ask SERVER "Exit address (host:port)" ""
@@ -1321,6 +1323,7 @@ install_entry() {
     if [ "${n:-0}" -ge 1 ]; then info "tunnel is up ($n session(s))"; else warn "no session yet; check: hstun-ctl${NAME:+ --name $NAME} logs"; fi
   fi
   echo "  manage   hstun-ctl${NAME:+ --name $NAME} status | logs | restart | update | uninstall"
+  watch_after_install "$W_NEW" "$W_OTHERS"
 }
 
 # ---------- management ----------
@@ -1352,6 +1355,8 @@ cmd_status() {
   set_paths; need_installed
   echo "instance   ${NAME:-default}   role $ROLE${MODE:+   mode $MODE}   config $ETC${ADOPTED:+   (adopted)}"
   echo "binary     $("$(inst_bin)" version 2>/dev/null || echo missing)   $(inst_bin)"
+  local wl; wl=$(watch_line)
+  case "$wl" in DOWN*) printf '%s\n' "${R}${B}watch      $wl${N}" ;; off) echo "watch      off (hstun-ctl watch --enable)" ;; *) echo "watch      $wl" ;; esac
   if [ "$ROLE" = entry ]; then echo "carrier    ${CARRIER:-ws}   server ${SERVER:-?}   listens ${FORWARD_LISTEN:-?}"
   else echo "carriers   ws, http   public ${PORT:-?}${DOMAIN:+   domain $DOMAIN}   forwards to ${FORWARD_TARGET:-?}"
     echo "udp level  $(udp_level "$ETC/server.toml")"; fi
@@ -1489,6 +1494,7 @@ cmd_uninstall() {
   need_root; set_paths; need_installed
   confirm "Remove hstun instance ${NAME:-default} ($ROLE)?" n || { info "nothing removed"; return 0; }
   remove_instance_files
+  watch_after_uninstall
   [ -n "$ADOPTED" ] && info "firewall rules and certificates of an adopted instance were not created by hstun-ctl and are left in place"
   if [ "$PURGE" = 1 ]; then
     [ -n "$ADOPT_BIN" ] && [ "$ADOPT_BIN" != "$BIN_DIR/hstun" ] && rm -f "$ADOPT_BIN" "$ADOPT_BIN.prev"
@@ -2028,6 +2034,164 @@ cmd_restore() { # FILE [--test]: --test only reads and reports
 
 cmd_version() { echo "hstun-ctl $INSTALLER_VERSION; binary: $("$BIN_DIR/hstun" version 2>/dev/null || echo not installed)"; }
 
+# ---------- watch: down alerts in the journal ----------
+# hstun-watch.timer runs `hstun-ctl watch --quiet` every 5 minutes: the `test` checks of every managed instance (cheap:
+# one stream, no bulk transfer, a time limit each). After WATCH_FAILS failures in a row it writes ONE warning to the
+# journal (logger -t hstun-watch), and one line when the instance passes again. State: $ETC/watch.state.
+WATCH_UNIT=hstun-watch
+watch_on() { [ -f "$SYSTEMD_DIR/$WATCH_UNIT.timer" ]; }
+watch_log() { # one line to the journal (tests: HSTUN_TEST_WATCH_LOG collects them in a file instead)
+  if [ -n "${HSTUN_TEST_WATCH_LOG:-}" ]; then printf '%s\n' "$*" >>"$HSTUN_TEST_WATCH_LOG"; return 0; fi
+  if have logger; then logger -t hstun-watch -p daemon.warning -- "$*"; else printf 'hstun-watch: %s\n' "$*" >&2; fi
+}
+fmt_time() { date -u -d "@$1" '+%Y-%m-%d %H:%M UTC' 2>/dev/null || echo "$1"; }
+fmt_dur() { # seconds -> 2h 5m / 4m 10s / 40s
+  local s=$1
+  if [ "$s" -ge 3600 ]; then printf '%dh %dm' $((s / 3600)) $((s % 3600 / 60))
+  elif [ "$s" -ge 60 ]; then printf '%dm %ds' $((s / 60)) $((s % 60))
+  else printf '%ds' "$s"; fi
+}
+watch_units() { # writes hstun-watch.service and hstun-watch.timer
+  cat >"$SYSTEMD_DIR/$WATCH_UNIT.service" <<EOF
+[Unit]
+Description=hstun watch: test every instance, warn in the journal when one stays down
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$BIN_DIR/hstun-ctl watch --quiet
+Nice=10
+TimeoutStartSec=15min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=read-only
+EOF
+  cat >"$SYSTEMD_DIR/$WATCH_UNIT.timer" <<EOF
+[Unit]
+Description=hstun watch every 5 minutes (hstun-ctl watch --status)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+RandomizedDelaySec=60
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
+EOF
+}
+watch_enable() {
+  watch_units
+  sysd daemon-reload
+  sysd enable --now "$WATCH_UNIT.timer" >/dev/null 2>&1 || true
+  info "watch is on: every 5 minutes each instance is tested; ${WATCH_FAILS:-3} failures in a row write one warning to the journal (journalctl -t hstun-watch)"
+}
+watch_disable() {
+  local d
+  sysd disable --now "$WATCH_UNIT.timer" >/dev/null 2>&1 || true
+  rm -f "${SYSTEMD_DIR:?}/$WATCH_UNIT.timer" "$SYSTEMD_DIR/$WATCH_UNIT.service"
+  sysd daemon-reload
+  while IFS= read -r d; do [ -n "$d" ] && rm -f "$d/watch.state"; done < <(list_instances)
+}
+live_instances() { # managed instances whose hstun unit file is still there (uninstall without --purge keeps install.conf)
+  local d u
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    u=$( (reset_conf; NAME=$(name_of "$d"); set_paths; load_conf; daemon_units | head -1) )
+    [ -n "$u" ] && [ -f "$SYSTEMD_DIR/$u" ] && echo "$d"
+  done < <(list_instances)
+  return 0
+}
+W_NEW=0 W_OTHERS=0
+watch_was() { # DIR: before an install, note whether this instance is new and how many others are managed here
+  local d; W_NEW=0; W_OTHERS=0
+  [ -f "$1/install.conf" ] || W_NEW=1
+  while IFS= read -r d; do [ -n "$d" ] && [ "$d" != "$1" ] && W_OTHERS=$((W_OTHERS + 1)); done < <(list_instances)
+  return 0
+}
+watch_after_install() { # NEW OTHERS: the first install on a host turns watch on (unless --no-watch); later ones never add it
+  if [ "$NO_WATCH" = 1 ] || watch_on; then return 0; fi
+  if [ "$1" = 1 ] && [ "$2" = 0 ]; then watch_enable
+  elif [ "$1" = 1 ]; then echo "  watch    off (hstun-ctl watch --enable: a warning in the journal when an instance stays down)"; fi
+}
+watch_after_uninstall() { # the last instance is gone: remove the timer
+  watch_on || return 0
+  [ -z "$(live_instances)" ] || return 0
+  watch_disable
+  info "no instances left: removed the $WATCH_UNIT timer"
+}
+watch_state_get() { # FILE KEY
+  [ -f "$1" ] || return 0
+  sed -n "s/^$2=//p" "$1" | head -1
+}
+watch_line() { # the watch state of the loaded instance in one line (status, menu, watch --status)
+  local f="$ETC/watch.state" down since reason lastok fails
+  if ! watch_on; then echo "off"; return 0; fi
+  [ -f "$f" ] || { echo "on (not run yet)"; return 0; }
+  down=$(watch_state_get "$f" DOWN); since=$(watch_state_get "$f" FAIL_SINCE); reason=$(watch_state_get "$f" REASON)
+  lastok=$(watch_state_get "$f" LAST_OK); fails=$(watch_state_get "$f" FAILS)
+  if [ "$down" = 1 ]; then echo "DOWN since $(fmt_time "$since"): $reason"
+  elif [ "${fails:-0}" -gt 0 ]; then echo "failing ($fails in a row since $(fmt_time "$since")): $reason"
+  else echo "ok${lastok:+ (last ok $(fmt_time "$lastok"))}"; fi
+}
+watch_self() { # this script as a file, to run each test in its own process with a time limit
+  local s; s=$(readlink -f "$0" 2>/dev/null || true)
+  if [ -n "$s" ] && [ -f "$s" ] && [ "${s#/dev/}" = "$s" ] && [ "${s#/proc/}" = "$s" ]; then echo "$s"; return 0; fi
+  [ -x "$BIN_DIR/hstun-ctl" ] && echo "$BIN_DIR/hstun-ctl"
+  return 0
+}
+watch_one() { # DIR: test one instance, update its state, log the transitions
+  local d=$1 n f out rc now fails since down lastok reason self t=${HSTUN_WATCH_TIMEOUT:-60}
+  n=$(name_of "$d"); f="$d/watch.state"; now=$(date +%s)
+  self=$(watch_self)
+  set +e
+  if [ -n "$self" ] && have timeout; then
+    out=$(timeout -k 5 "$t" bash "$self" ${n:+--name "$n"} test 2>&1)
+  else
+    out=$( (NAME=$n; reset_conf; set_paths; cmd_test) 2>&1 )
+  fi
+  rc=$?; set -e
+  fails=$(watch_state_get "$f" FAILS); fails=${fails:-0}; since=$(watch_state_get "$f" FAIL_SINCE)
+  down=$(watch_state_get "$f" DOWN); lastok=$(watch_state_get "$f" LAST_OK)
+  if [ "$rc" = 0 ]; then
+    if [ "$down" = 1 ]; then watch_log "instance ${n:-default} recovered after $(fmt_dur $((now - ${since:-$now}))) (down since $(fmt_time "${since:-$now}"))"; fi
+    fails=0; since=""; down=0; lastok=$now; reason=""
+    [ "$QUIET" = 1 ] || echo "${n:-default}: ok"
+  else
+    if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then reason="the test did not finish within ${t}s"
+    else reason=$(printf '%s\n' "$out" | sed -n 's/^ *\[FAIL\] *//p' | head -1); reason=${reason:-$(printf '%s\n' "$out" | tail -1)}; fi
+    fails=$((fails + 1)); [ -n "$since" ] || since=$now
+    if [ "$down" != 1 ] && [ "$fails" -ge "${WATCH_FAILS:-3}" ]; then
+      down=1
+      watch_log "instance ${n:-default} down since $(fmt_time "$since"): $reason"
+    fi
+    if [ "$QUIET" != 1 ]; then echo "${n:-default}: FAIL ($fails in a row$([ "$down" != 1 ] || echo ", down")): $reason"; fi
+  fi
+  reason=${reason//$'\n'/ }
+  { echo "FAILS=$fails"; echo "FAIL_SINCE=$since"; echo "DOWN=${down:-0}"; echo "LAST_OK=$lastok"; echo "LAST_CHECK=$now"; echo "REASON=$reason"; } >"$f.new"
+  chmod 0600 "$f.new"; mv -f "$f.new" "$f"
+}
+cmd_watch() {
+  need_root
+  [[ "${WATCH_FAILS:-3}" =~ ^[1-9][0-9]*$ ]] || die "--fails must be a whole number of 1 or more"
+  local d
+  case "$WATCH_ACT" in
+    enable) watch_enable; return 0 ;;
+    disable) watch_disable; info "watch is off (hstun-ctl watch --enable turns it on again)"; return 0 ;;
+    status)
+      if watch_on; then info "watch is on ($SYSTEMD_DIR/$WATCH_UNIT.timer, every 5 minutes)"
+        have_systemd && systemctl list-timers "$WATCH_UNIT.timer" --no-pager 2>/dev/null | head -2 || true
+      else info "watch is off (hstun-ctl watch --enable)"; fi
+      while IFS= read -r d; do
+        [ -n "$d" ] || continue
+        ( reset_conf; NAME=$(name_of "$d"); set_paths; printf '  %-10s %s\n' "${NAME:-default}" "$(watch_line)" )
+      done < <(live_instances)
+      return 0 ;;
+  esac
+  while IFS= read -r d; do [ -n "$d" ] && watch_one "$d"; done < <(live_instances)
+  return 0
+}
+
 # ---------- menu ----------
 list_instances() { # config directory of every managed instance
   local d
@@ -2053,6 +2217,8 @@ instance_line() { # config directory: one status line
     fi
     local what=${MODE:-${CARRIER:-}}
     printf '  %-10s %-6s %-12s %-9s %s\n' "${NAME:-default}" "$ROLE" "$what" "${st:-?}" "${sess:+$sess session(s)}"
+    local wl; wl=$(watch_line)
+    case "$wl" in DOWN*) printf '%s\n' "${R}${B}             ${NAME:-default} is ${wl/DOWN/down}${N}" ;; esac
   )
 }
 update_banner() { # one red line when a newer release exists; cached for 6 hours, never waits long
@@ -2159,6 +2325,7 @@ menu() {
     if [ -n "$insts" ]; then
       echo "Installed on this host:"
       while IFS= read -r d; do instance_line "$d"; done <<<"$insts"
+      watch_on || echo "  watch: off (hstun-ctl watch --enable: a warning in the journal when an instance stays down)"
       echo
       labels+=("Status"); actions+=(act_status); hints+=("units, versions, sessions")
       labels+=("Test the tunnel"); actions+=(act_test); hints+=("end-to-end check: is traffic really passing?")
@@ -2210,7 +2377,7 @@ hstun installer/manager $INSTALLER_VERSION
   install.sh exit  [flags]            install the server side
   install.sh entry [flags]            install the client side
   install.sh adopt [--dry-run] [--unit U]   register hand-installed hstun units (writes one small file per instance, changes nothing else)
-  hstun-ctl status|test|doctor|logs|restart|edit|update|rollback|show-join|show-secret|backup|restore|user|scan-edges|uninstall|clean|forget|version   (installed by the first run)
+  hstun-ctl status|test|doctor|logs|restart|edit|update|rollback|show-join|show-secret|backup|restore|user|scan-edges|watch|uninstall|clean|forget|version   (installed by the first run)
     test       end-to-end check of the tunnel         doctor   checks of this host, certificate, DNS, firewall, then test
     edit       change settings, undone if the tunnel does not come back
     clean      remove leftovers of an install that stopped half-way (backs them up first)
@@ -2220,6 +2387,10 @@ hstun installer/manager $INSTALLER_VERSION
     scan-edges [IP | CIDR | A.B.C.D-N ...] [--tries N]   (entry) rank edge IPs for --connect from this host; changes nothing
     user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N] [--connect IP:443,...] | user list | user revoke NAME
                one key and pair code (and QR) per person for the device apps; revoking takes effect in seconds
+               (also on an adopted exit: its server.toml gets targeted edits, checked and undone if anything fails)
+    watch [--fails N] [--quiet] | watch --enable | --disable | --status
+               test every instance (the timer does it every 5 min); after N (3) failures in a row one warning in the
+               journal (journalctl -t hstun-watch), one line when it recovers; the first install turns it on (--no-watch)
 
 Common:    --name NAME   --yes   --version X.Y.Z   --repo OWNER/REPO   --no-firewall
 Exit:      --socks-exit (let device apps reach any public destination; user add turns it on)
@@ -2237,7 +2408,7 @@ Entry:     --join STRING   --server HOST:PORT   --carrier ws|http|chunk|auto   -
            --chunk-parallel N   --socks ADDR:PORT
 Limits:    --max-mbit N (exit: megabits per second per key, each direction)   --max-new-streams N (exit: new streams per second per key)
            --drain-timeout 10s (both: how long a stopping service lets connections in flight finish)
-Install:   --reconfigure (change an installed instance)   --reinstall (new certificate, secret, paths)   --new-cert   --customize (entry: ask the advanced questions)
+Install:   --no-watch (do not turn on the down-alert timer on the first install)   --reconfigure (change an installed instance)   --reinstall (new certificate, secret, paths)   --new-cert   --customize (entry: ask the advanced questions)
 Test:      test --matrix [--quick]   (entry) try every carrier x TLS fingerprint with echo sizes, an idle gap, a soak, speeds
            and a voice-like UDP echo (the calls column: ok, poor or no; calls need udp = on at the exit)
 Manage:    --force (update even when current)   --purge (uninstall)   --all (update)   -f (logs)   --dry-run, --unit NAME (adopt)   --file FILE, --test (backup/restore)   --ipv6 / --no-ipv6 (exit listens on IPv6 too; default: detected)   --no-secret (show-join)
@@ -2250,7 +2421,7 @@ EOF
 CMD=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    exit | entry | status | logs | restart | update | show-join | show-secret | uninstall | clean | adopt | forget | test | doctor | edit | rollback | backup | restore | rotate-secret | pin | user | scan-edges | version | menu | help) CMD=$1 ;;
+    exit | entry | status | logs | restart | update | show-join | show-secret | uninstall | clean | adopt | forget | test | doctor | edit | rollback | backup | restore | rotate-secret | pin | user | scan-edges | watch | version | menu | help) CMD=$1 ;;
     install) ;;
     --name) NAME=$2; shift ;;
     --yes | -y) YES=1 ;;
@@ -2316,6 +2487,12 @@ while [ $# -gt 0 ]; do
     --all) ALL=1 ;;
     --dry-run) DRY_RUN=1 ;;
     --unit) ADOPT_ONLY=$2; shift ;;
+    --no-watch) NO_WATCH=1 ;;
+    --enable) WATCH_ACT=enable ;;
+    --disable) WATCH_ACT=disable ;;
+    --status) WATCH_ACT=status ;;
+    --fails) WATCH_FAILS=$2; shift ;;
+    --quiet) QUIET=1 ;;
     -f) FOLLOW=1 ;;
     -h | --help) CMD=help ;;
     *) if { [ "$CMD" = backup ] || [ "$CMD" = restore ] || [ "$CMD" = pin ]; } && [ -z "$FILE" ]; then FILE=$1
@@ -2352,6 +2529,7 @@ case "$CMD" in
   rotate-secret) cmd_rotate_secret ;;
   pin) cmd_pin ;;
   scan-edges) cmd_scan_edges ;;
+  watch) cmd_watch ;;
   version) cmd_version ;;
   help) usage ;;
   menu | "") if [ -n "$TTY" ]; then menu; else usage; fi ;;

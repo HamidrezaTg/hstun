@@ -34,7 +34,8 @@ PY
 python3 "$T/echo.py" & pids+=($!)
 
 ./install.sh exit --yes --mode direct --forward-target "127.0.0.1:$((base + 1))" --port "$base" --backend-port "$((base + 5))" >"$T/exit.log" 2>&1 || { cat "$T/exit.log"; fail "exit install"; }
-ok "exit installed (direct, self-signed)"
+[ -f "$T/systemd/hstun-watch.timer" ] && [ -f "$T/systemd/hstun-watch.service" ] || fail "the first install did not turn on the watch timer"
+ok "exit installed (direct, self-signed); the first install turned on the watch timer"
 J=$("$T/bin/hstun-ctl" show-join 2>/dev/null); [ "${J#hstun-pair:}" != "$J" ] || fail "show-join prints a pair code"
 echo "${J#hstun-pair:}" | base64 -d | grep -q '^secret=' || fail "pair code lacks the secret"
 JN=$("$T/bin/hstun-ctl" show-join --no-secret 2>/dev/null); [ "${JN#hstun-join:}" != "$JN" ] || fail "show-join --no-secret"
@@ -139,7 +140,7 @@ grep -q "Install an exit" "$T/menu.log" && fail "menu offers a first install alt
 ok "menu shows the installed instances and only the relevant items"
 
 for n in e1 ""; do ./install.sh uninstall --yes --purge ${n:+--name "$n"} >/dev/null 2>&1 || fail "uninstall ${n:-default}"; done
-[ -z "$(ls -A "$T/etc" 2>/dev/null)" ] && [ ! -e "$T/bin/hstun" ] && [ -z "$(ls -A "$T/systemd")" ] || fail "files left after --purge"
+[ -z "$(ls -A "$T/etc" 2>/dev/null)" ] && [ ! -e "$T/bin/hstun" ] && [ -z "$(ls -A "$T/systemd")" ] || { ls -A "$T/etc" "$T/systemd"; fail "files left after --purge (the watch timer goes with the last instance)"; }
 [ -x "$T/bin/hstun-ctl" ] || fail "hstun-ctl was removed with the last instance"
 ok "uninstall --purge leaves nothing but hstun-ctl (kept so you can install again)"
 
