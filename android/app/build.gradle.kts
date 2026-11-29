@@ -17,8 +17,8 @@ android {
         targetSdk = 35
         // bump both for every release; the tag ptunnel-X.Y.Z must match versionName (checked by the release
         // workflow). A pre-release tag (ptunnel-X.Y.Z-test2) only changes the displayed name.
-        versionCode = 1
-        versionName = System.getenv("PTUNNEL_VERSION_NAME") ?: "0.1.0"
+        versionCode = 2
+        versionName = System.getenv("PTUNNEL_VERSION_NAME") ?: "0.2.0"
     }
 
     signingConfigs {
