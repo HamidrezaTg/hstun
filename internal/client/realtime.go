@@ -19,7 +19,7 @@ import (
 // sessions). Its writes go through a mux.Coalescer (mux.CoalesceWindow), it
 // announces proto.CapRealtime so a new exit coalesces too, it keeps the normal
 // keepalive and padding, and it closes once it has carried no stream for
-// realtimeIdle. To the exit it is just one more session of the same key.
+// rtTiming.idle (2 min). To the exit it is just one more session of the same key.
 
 // rtTimes are the realtime session's timings (SetRealtimeTiming changes them in tests).
 type rtTimes struct {
@@ -58,7 +58,7 @@ type rtState struct {
 }
 
 // ensureRealtime brings the realtime session up if it can (or waits for the one
-// being dialed), at most realtimeWait. It returns at once when realtime sessions
+// being dialed), at most rtTiming.wait (2 s). It returns at once when realtime sessions
 // are off, the client is not running, or the carrier is chunk.
 func (c *Client) ensureRealtime(ctx context.Context) {
 	if c.cfg.Client.RealtimeSession == "off" {
@@ -101,7 +101,7 @@ type runCtx struct{ soft, hard context.Context }
 // announcement arrived (the hub can use it) or the attempt is over. A session
 // that never heard the announcement (dial failed, the exit refused it, for
 // instance over max_sessions_per_key) keeps realtime on the main sessions for
-// realtimeRetry.
+// rtTiming.retry (30 s).
 func (c *Client) runRealtime(ctx context.Context, name string, up chan struct{}) {
 	var once sync.Once
 	var heard atomic.Bool
