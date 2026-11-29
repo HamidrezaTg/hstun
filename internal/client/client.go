@@ -114,7 +114,7 @@ func New(cfg *config.ClientFile, logger *slog.Logger) (*Client, error) {
 	c.opts.Tuning = c.tuning
 	c.ends = map[string]int64{}
 	if len(cfg.Client.Connect) > 0 {
-		logger.Info("dialing instead of the server name", "connect", strings.Join(cfg.Client.Connect, ","))
+		logger.Debug("dialing instead of the server name", "connect", strings.Join(cfg.Client.Connect, ","))
 	}
 	if f := cfg.Client.TLSFragment; f == "record" || f == "both" {
 		logger.Warn("tls_fragment = \""+f+"\" broke a real path (the session came up, then no data moved); use \"tcp\" unless you tested this one", "tls_fragment", f)

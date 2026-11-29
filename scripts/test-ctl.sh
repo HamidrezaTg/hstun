@@ -59,6 +59,25 @@ grep -Eq '^ws +go +ok ' "$T/matrix.log" && grep -Eq '^ws +chrome +ok ' "$T/matri
 grep -q "Best working row" "$T/matrix.log" && grep -q "A stranger on" "$T/matrix.log" || { cat "$T/matrix.log"; fail "matrix summary"; }
 ok "test --matrix measures carrier x fingerprint rows and names the best one"
 
+# --- a chunk entry with a connect list: the list becomes a TOML array, status shows the sizes in use next to the
+# configured ones and the edge in use, scan-edges ranks addresses and changes nothing ---
+dead=$((base + 9))
+./install.sh entry --yes --name ch --join "$J" --carrier chunk --connect "127.0.0.1:$base,127.0.0.1:$dead" --forward-listen "127.0.0.1:$((base + 3))" >"$T/ch.log" 2>&1 || { cat "$T/ch.log"; fail "chunk entry with a connect list"; }
+grep -q "^connect     = \[\"127.0.0.1:$base\", \"127.0.0.1:$dead\"\]$" "$T/etc/hstun-ch/client.toml" || { cat "$T/etc/hstun-ch/client.toml"; fail "the connect list is not a TOML array"; }
+"$T/bin/hstun" client -config "$T/etc/hstun-ch/client.toml" >"$T/ch-client.log" 2>&1 & chpid=$!; pids+=("$chpid")
+chadmin=$(sed -n 's/^admin_listen = "\(.*\)"/\1/p' "$T/etc/hstun-ch/client.toml")
+for _ in $(seq 1 30); do curl -s -m 2 "http://$chadmin/stats" 2>/dev/null | grep -q '"id":' && break; sleep 0.5; done
+"$T/bin/hstun-ctl" --name ch status >"$T/chst.log" 2>&1 || { cat "$T/chst.log"; fail "status of the chunk entry"; }
+grep -Eq '^chunk +up 12288/12288 +down 32768/32768 bytes' "$T/chst.log" && grep -q "^edge       127.0.0.1:$base " "$T/chst.log" || { cat "$T/chst.log"; fail "status does not show the chunk sizes and the edge"; }
+cp "$T/etc/hstun-ch/client.toml" "$T/ch.toml.before"
+"$T/bin/hstun-ctl" --name ch scan-edges "127.0.0.1:$((base + 8))" --tries 2 >"$T/scan.log" 2>&1 || { cat "$T/scan.log"; fail "scan-edges"; }
+grep -q "connect = \[\"127.0.0.1:$base\"\]" "$T/scan.log" && grep -q "(in connect now)" "$T/scan.log" || { cat "$T/scan.log"; fail "scan-edges did not rank the working address first"; }
+cmp -s "$T/ch.toml.before" "$T/etc/hstun-ch/client.toml" || fail "scan-edges changed the configuration"
+if "$T/bin/hstun-ctl" scan-edges >/dev/null 2>&1; then fail "scan-edges ran on an exit"; fi
+kill "$chpid" 2>/dev/null || true
+./install.sh uninstall --yes --purge --name ch >/dev/null 2>&1
+ok "a chunk entry with a connect list: TOML array, status shows sizes and edge, scan-edges ranks and changes nothing"
+
 # --- doctor ---
 "$T/bin/hstun-ctl" doctor >"$T/doc.log" 2>&1 || { cat "$T/doc.log"; fail "doctor on the exit"; }
 grep -q "configuration" "$T/doc.log" && grep -q "certificate is valid" "$T/doc.log" || { cat "$T/doc.log"; fail "doctor output"; }

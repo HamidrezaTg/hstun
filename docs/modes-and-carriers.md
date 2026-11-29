@@ -13,7 +13,9 @@ Two separate choices: how the **exit** is reached (mode), and how the **entry** 
 
 `ws` is the default and is chosen for you: the carrier is part of the pair code. Change it with `--carrier` on the entry.
 
-**Not sure which carrier your path allows?** Install the entry with `--carrier auto`: it starts on `ws`, moves to `http` and then `chunk` after three failed attempts in a row, and tries the better ones again every 10 minutes (moving back as soon as one works). `hstun-ctl status` and the admin `/stats` show the carrier in use. Optional `auto_order = ["ws", "chunk"]` in `client.toml` narrows or reorders the list. The exit needs the `http` carrier enabled (it is by default).
+**Through a CDN (Cloudflare) from Iran, use `chunk`**: that path cuts every connection after a few tens of KB, so `ws` and `http` come up and then stall or move nothing (details in [advanced-cloudflare.md](advanced-cloudflare.md)).
+
+**Not sure which carrier your path allows?** Install the entry with `--carrier auto`: it starts on `ws`, moves to `http` and then `chunk` after three failed attempts in a row, and tries the better ones again every 10 minutes (moving back as soon as one works). A ws or http session that comes up and then dies under its first transfer (the CDN cut) moves it straight to `chunk`, and it then waits an hour (doubling, up to eight) before trying ws again. `hstun-ctl status` and the admin `/stats` show the carrier in use. Optional `auto_order = ["ws", "chunk"]` in `client.toml` narrows or reorders the list. The exit needs the `http` carrier enabled (it is by default).
 
 ## IPv4 and IPv6
 

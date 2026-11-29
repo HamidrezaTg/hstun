@@ -40,6 +40,7 @@ WebSocket (`ws`) is the default carrier and is chosen for you; see below if you 
 | You have a domain and can run nginx | `nginx` (recommended: looks like an ordinary website) | `ws` |
 | Only an IP address, fewest parts | `direct` (self-signed certificate that the entry pins) | `ws` |
 | You already use a Cloudflare Tunnel | `cloudflared` | `chunk` if long connections to Cloudflare are cut on your path, else `ws` |
+| Through a CDN (Cloudflare) from Iran | `cloudflared` or `nginx` behind the CDN | `chunk` only: the path cuts every connection after a few tens of KB, so `ws` and `http` come up and then stall |
 | WebSocket is blocked on the path | any | `http` |
 
 More: [docs/modes-and-carriers.md](docs/modes-and-carriers.md). Each carrier works on its own: change it on the entry with `--carrier ws|http|chunk`, or use `--carrier auto` to let the entry fail over between them by itself (in the menu: *Settings*; or `hstun-ctl edit --carrier http`).

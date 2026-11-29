@@ -7,7 +7,8 @@
 [client]
 role        = "entry"
 server      = "tunnel.example.org:443"   # the Cloudflare-proxied hostname that reaches the exit
-connect     = "104.21.43.22:443"         # RECOMMENDED: a Cloudflare IPv4 that works from your side. IPv6 was blackholed and 188.114.98.0
+connect     = ["104.16.0.1:443", "104.21.43.22:443"]  # RECOMMENDED: Cloudflare IPv4s that work from your side (hstun-ctl scan-edges
+                                         # finds them); several are scored and failed over. IPv6 was blackholed and 188.114.98.0
                                          # lost ~15% of connections from the test host; resolver-chosen addresses can land on those.
 carrier     = "chunk"
 http_path   = "/CHANGE-http-path"        # must match the exit; CHANGE from the public default

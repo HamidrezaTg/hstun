@@ -224,6 +224,7 @@ JOIN="" JOIN_SECRET="" NO_SECRET=0 SERVER="" CARRIER="" WS_PATH="" HTTP_PATH="" 
 FORWARD_LISTEN="" FORWARD_NAME="" CONNS="" CHUNK_PARALLEL="" SOCKS_LISTEN="" NO_FW="" ADMIN_PORT="" SELF_SIGNED="" PUBLIC_ADDR=""
 MAX_MBIT="" MAX_NEW_STREAMS="" DRAIN_TIMEOUT="" TLS_FINGERPRINT="" PADDING="" TLS_FRAGMENT="" SESSION_AGE="" MATRIX=0 QUICK=0
 SOCKS_EXIT="" USERS="" USER_TOKEN="" USER_SUB="" USER_LABEL="" EXPIRES="" USER_MBIT=""
+SCAN_TRIES="" DOCTOR_RUNNING="" SCAN_ARGS=()
 FOLLOW=0 PURGE=0 ALL=0 IPV6="" FINISH=0 SECRET_OVERRIDE="" EDIT_MODE=0 FILE="" FILE_TEST=0 FORCE=0 RECONFIGURE=0 REINSTALL=0 NEW_CERT=0 CUSTOMIZE=0 SKIP_LOAD="" DRY_RUN=0 ADOPT_ONLY=""
 ADOPTED="" ADOPT_UNITS="" ADOPT_BIN=""
 
@@ -761,9 +762,29 @@ check_limits() { # --max-mbit, --max-new-streams and --drain-timeout, whichever 
   case "$MAX_NEW_STREAMS" in "") ;; *[!0-9]*) die "--max-new-streams must be a whole number (new streams per second, 0 = no limit)" ;; esac
   case "$DRAIN_TIMEOUT" in "" | [0-9]*s | [0-9]*m) ;; *) die "--drain-timeout must look like 10s or 1m (0s = stop at once)" ;; esac
   case "$PADDING" in "" | off | light | strong) ;; *) die "--padding must be off, light or strong" ;; esac
-  case "$TLS_FRAGMENT" in "" | off | tcp | record | both) ;; *) die "--tls-fragment must be off, tcp, record or both" ;; esac
+  case "$TLS_FRAGMENT" in
+    "" | off | tcp) ;;
+    record | both) warn "tls_fragment=$TLS_FRAGMENT broke a real path (the session came up, then no data moved); kept from the existing settings, but use --tls-fragment tcp or off" ;;
+    *) die "--tls-fragment must be off or tcp" ;;
+  esac
+  check_connect
   case "$SESSION_AGE" in "" | auto | off | [0-9]*m | [0-9]*h) ;; *) die "--session-age must be auto, off, or a duration like 30m or 2h (at least 1m)" ;; esac
   case "$TLS_FINGERPRINT" in "" | go | chrome | chrome_nopq | firefox | safari | ios | android) ;; *) die "--tls-fingerprint must be chrome, chrome_nopq, firefox, safari, ios, android or go" ;; esac
+}
+check_connect() { # --connect: one IP:PORT or a comma-separated list of them
+  local a
+  [ -n "$CONNECT" ] || return 0
+  CONNECT=${CONNECT// /}
+  for a in ${CONNECT//,/ }; do
+    case "$a" in *:[0-9]*) ;; *) die "--connect must be IP:PORT or a comma-separated list of them (got $a)" ;; esac
+  done
+}
+connect_toml() { # the connect line: a string for one address (as before), an array for several
+  local a items=""
+  case "$CONNECT" in
+    *,*) for a in ${CONNECT//,/ }; do items="$items\"$a\", "; done; echo "connect     = [${items%, }]" ;;
+    *) echo "connect     = \"$CONNECT\"" ;;
+  esac
 }
 render_server_toml() {
   local listen tls="" trust="" allow="" lim="" users=""
@@ -839,7 +860,7 @@ session_age = \"$SESSION_AGE\""
   [ -n "$DRAIN_TIMEOUT" ] && drain="drain_timeout = \"$DRAIN_TIMEOUT\""
   [ "$TLS_VERIFY" = spki ] && verify="tls_verify  = \"spki\"
 spki_sha256 = \"$SPKI\""
-  [ -n "$CONNECT" ] && conn="connect     = \"$CONNECT\""
+  [ -n "$CONNECT" ] && conn=$(connect_toml)
   [ -n "$SNI" ] && sni="sni         = \"$SNI\""
   [ "$CARRIER" = chunk ] && ch="chunk_parallel = $CHUNK_PARALLEL"
   [ -n "$SOCKS_LISTEN" ] && socks="
@@ -1119,7 +1140,7 @@ install_entry() {
   elif [ "$YES" != 1 ] && [ -n "$TTY" ] && [ -z "$CONNECT$SNI$FORWARD_LISTEN$FORWARD_NAME" ] \
     && confirm "Change advanced options (dial address, TLS name, forward name, listen address)?" n; then adv=1; fi
   if [ "$adv" = 1 ]; then
-    ask CONNECT "Dial this ip:port instead of resolving the name (empty = resolve)" "" opt
+    ask CONNECT "Dial this ip:port instead of resolving the name; several, comma-separated, are scored and failed over (empty = resolve)" "" opt
     ask SNI "TLS server name (empty = the host of the exit address)" "" opt
     ask FORWARD_LISTEN "Listen address for your proxy clients (host:port)" "0.0.0.0:20151"
     ask FORWARD_NAME "Forward name (must match the exit; default x1)" x1
@@ -1220,7 +1241,15 @@ cmd_status() {
   if [ -n "$ADMIN_PORT" ]; then
     local st; st=$(curl -s -m 3 "http://127.0.0.1:$ADMIN_PORT/stats" 2>/dev/null || true)
     if [ -n "$st" ]; then
-      if have jq; then jq -c '{sessions: (.sessions|length), streams_opened, stream_errors, handshake_ok, handshake_fail}' <<<"$st"; else echo "$st"; fi
+      if have jq; then
+        jq -c '{sessions: (.sessions|length), streams_opened, stream_errors, handshake_ok, handshake_fail}' <<<"$st"
+        # chunk carrier: the sizes in use next to the configured ones (they shrink on a path that cuts by size and grow back)
+        jq -r 'select(.chunk != null and (.carrier == "chunk" or .carrier_mode == "chunk")) | .chunk |
+          "chunk      up \(.up)/\(.configured_up)   down \(.down)/\(.configured_down) bytes (in use/configured)   shrinks \(.shrinks)  grows \(.grows)  resets \(.resets)"' <<<"$st"
+        jq -r 'select(.edge != null) | "edge       \(.edge) (score \(.edge_score_ms) ms, \(.edge_switches) switches)   " + ([.edges[] | "\(.addr) \(.score_ms)ms \(.fail)fail"] | join(", "))' <<<"$st"
+        jq -r 'select(.last_session_end != null) | .last_session_end | "last end   \(.reason)\(if .cause then " (" + .cause + (if .shrunk then ", shrunk" else "" end) + ")" else "" end) on \(.carrier), \(.at)"' <<<"$st"
+        jq -r 'select((.session_ends // {}) | length > 0) | "ends       " + ([.session_ends | to_entries[] | "\(.key) \(.value)"] | join(", "))' <<<"$st"
+      else echo "$st"; fi
     else echo "admin      http://127.0.0.1:$ADMIN_PORT/stats not answering"; fi
   fi
 }
@@ -1426,7 +1455,7 @@ adopt_one() {
     ROLE=entry
     SERVER=$(toml_val "$cfg" server client); CARRIER=$(toml_val "$cfg" carrier client)
     WS_PATH=$(toml_val "$cfg" ws_path client); HTTP_PATH=$(toml_val "$cfg" http_path client)
-    CONNECT=$(toml_val "$cfg" connect client); SNI=$(toml_val "$cfg" sni client)
+    CONNECT=$(toml_val "$cfg" connect client | tr -d '[]" '); SNI=$(toml_val "$cfg" sni client)
     CONNS=$(toml_val "$cfg" conns client); TLS_VERIFY=$(toml_val "$cfg" tls_verify client)
     SPKI=$(toml_val "$cfg" spki_sha256 client)
     FORWARD_LISTEN=$(toml_val "$cfg" listen forward); FORWARD_NAME=$(toml_val "$cfg" name forward)
@@ -1591,12 +1620,34 @@ cmd_test() { # end-to-end check of one instance: unit, sessions, and a stream th
       else chk fail "the exit closed the stream at once" "nothing listens on the exit's forward target? check the proxy on the exit host"; fi
       exec 7<&-
     else chk fail "nothing listens on $FORWARD_LISTEN on this host" "hstun-ctl restart"; fi
+    if [ -n "$CONNECT" ] && [ "$DOCTOR_RUNNING" != 1 ]; then cdn_note; fi
   else
     local t=$FORWARD_TARGET
     if tcp_ok "$(unbracket "${t%:*}")" "${t##*:}" 3; then chk ok "forward target $t accepts connections"; else chk fail "forward target $t does not accept connections" "start your proxy (for example the VLESS inbound) there"; fi
     if [ -n "${PORT:-$BACKEND_PORT}" ] && { [ "$TEST" = 1 ] || listening "${PORT:-$BACKEND_PORT}"; }; then chk ok "port ${PORT:-$BACKEND_PORT} is listening"; else chk fail "port ${PORT:-$BACKEND_PORT} is not listening" "hstun-ctl logs"; fi
   fi
   [ "$CHK_FAIL" = 0 ] && info "test passed" || { warn "test found problems"; return 1; }
+}
+# The plain truth about CDN paths, for entries on a persistent carrier: a warning when the entry dials
+# edge IPs (--connect, so almost certainly a CDN), a note otherwise (doctor only).
+cdn_note() {
+  local what why="the path cuts every connection after a few tens of KB, so ws and http come up and then stall or move nothing"
+  case "${CARRIER:-ws}" in
+    chunk) return 0 ;;
+    auto) what="carrier auto: through a CDN (Cloudflare) from Iran only chunk works"; why="$why; auto moves to chunk by itself when a session dies under its first transfer, or set it: hstun-ctl edit --carrier chunk" ;;
+    *) what="carrier ${CARRIER:-ws}: through a CDN (Cloudflare) from Iran only chunk works"; why="$why; if this entry goes through a CDN: hstun-ctl edit --carrier chunk" ;;
+  esac
+  if [ -n "$CONNECT" ]; then chk warn "$what" "$why"
+  elif [ "$DOCTOR_RUNNING" = 1 ]; then echo "  note   $what ($why)"; fi
+}
+cmd_scan_edges() { # entry: rank candidate edge IPs for --connect from this host; changes nothing
+  set_paths; need_installed
+  [ "$ROLE" = entry ] || die "scan-edges runs on an entry (the restricted side), where the path to the CDN is"
+  local bin; bin=$(inst_bin)
+  "$bin" edges -h 2>&1 | grep -q -- '-tries' || die "this hstun ($("$bin" version 2>/dev/null)) has no edges command: run hstun-ctl update first"
+  echo "Scanning from this host with the TLS name of instance ${NAME:-default}; the running tunnel is not touched."
+  "$bin" edges -config "$ETC/client.toml" ${SCAN_TRIES:+-tries "$SCAN_TRIES"} "${SCAN_ARGS[@]}" || return 1
+  echo "To use them: hstun-ctl${NAME:+ --name $NAME} edit --connect IP:PORT,IP:PORT,IP:PORT"
 }
 cmd_doctor() { # read-only checks of this host and one instance
   set_paths; need_installed
@@ -1655,11 +1706,18 @@ cmd_doctor() { # read-only checks of this host and one instance
     sh=$(unbracket "${SERVER%:*}")
     if [ "$TEST" != 1 ]; then
       if getent hosts "$sh" >/dev/null 2>&1 || [[ "$sh" =~ ^[0-9.]+$ ]]; then chk ok "exit address $sh resolves"; else chk fail "exit address $sh does not resolve"; fi
-      local tgt=${CONNECT:-$(bracket "$sh"):$sp}
-      if tcp_ok "$(unbracket "${tgt%:*}")" "${tgt##*:}" 5; then chk ok "TCP connection to the exit ($tgt) works"; else chk fail "cannot open a TCP connection to the exit ($tgt)" "firewall or blocked route; try --carrier chunk through a CDN"; fi
+      local tgt tgts=${CONNECT:-$(bracket "$sh"):$sp} nok=0 nall=0
+      for tgt in ${tgts//,/ }; do
+        nall=$((nall + 1))
+        if tcp_ok "$(unbracket "${tgt%:*}")" "${tgt##*:}" 5; then chk ok "TCP connection to the exit ($tgt) works"; nok=$((nok + 1))
+        elif [ "$nall" -gt 1 ] || [[ "$tgts" == *,* ]]; then chk warn "cannot open a TCP connection to $tgt" "the client skips it while others work; hstun-ctl scan-edges finds better ones"
+        else chk fail "cannot open a TCP connection to the exit ($tgt)" "firewall or blocked route; try --carrier chunk through a CDN"; fi
+      done
+      [ "$nok" = 0 ] && [ "$nall" -gt 1 ] && chk fail "none of the connect addresses accepts a TCP connection" "hstun-ctl scan-edges"
     fi
+    DOCTOR_RUNNING=1 cdn_note
   fi
-  cmd_test || CHK_FAIL=1
+  DOCTOR_RUNNING=1 cmd_test || CHK_FAIL=1
   [ "$CHK_FAIL" = 0 ] && info "no problems found" || { warn "problems found (see [FAIL] lines)"; return 1; }
 }
 
@@ -2002,13 +2060,14 @@ hstun installer/manager $INSTALLER_VERSION
   install.sh exit  [flags]            install the server side
   install.sh entry [flags]            install the client side
   install.sh adopt [--dry-run] [--unit U]   register hand-installed hstun units (writes one small file per instance, changes nothing else)
-  hstun-ctl status|test|doctor|logs|restart|edit|update|rollback|show-join|show-secret|backup|restore|user|uninstall|clean|forget|version   (installed by the first run)
+  hstun-ctl status|test|doctor|logs|restart|edit|update|rollback|show-join|show-secret|backup|restore|user|scan-edges|uninstall|clean|forget|version   (installed by the first run)
     test       end-to-end check of the tunnel         doctor   checks of this host, certificate, DNS, firewall, then test
     edit       change settings, undone if the tunnel does not come back
     clean      remove leftovers of an install that stopped half-way (backs them up first)
     rollback   go back to the previous binary          backup FILE / restore FILE [--test]   all instances in one private archive
     rotate-secret [--finish | --join CODE]   new secret without downtime (exit starts, entries follow, exit finishes)
     pin VERSION | pin --clear   make update install exactly one release (keep every host on the same one)
+    scan-edges [IP | CIDR | A.B.C.D-N ...] [--tries N]   (entry) rank edge IPs for --connect from this host; changes nothing
     user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N] | user list | user revoke NAME
                one key and pair code (and QR) per person for the device apps; revoking takes effect in seconds
 
@@ -2017,12 +2076,13 @@ Exit:      --socks-exit (let device apps reach any public destination; user add 
            --mode nginx|direct|cloudflared   --forward-target HOST:PORT   --port N   --domain D
            --cert FILE --key FILE | --acme [--email E]   --allow-from CIDR[,CIDR]   --decoy-dir DIR   --public-addr ADDR   --backend-port N
 Entry:     --join STRING   --server HOST:PORT   --carrier ws|http|chunk|auto   --ws-path P   --http-path P
+           (through a CDN from Iran only chunk works: the path cuts every connection after a few tens of KB)
            --secret-file FILE | --secret-from USER@HOST[:SSHPORT]   --tls-verify system|spki   --spki HEX
            --tls-fingerprint chrome|chrome_nopq|firefox|safari|ios|android|go (ClientHello the entry sends; default chrome)
-           --tls-fragment off|tcp|record|both (split the first TLS record, defeats filters that read only the first packet)
+           --tls-fragment off|tcp (split the first TLS packet, defeats filters that read only the first packet)
            --session-age auto|off|30m (replace carrier sessions on a timer; entry, needs --conns 2 or more)
            --padding off|light|strong (random filler on small records; both ends; default light)
-           --connect IP:PORT   --sni NAME   --forward-listen ADDR:PORT   --forward-name NAME   --conns N
+           --connect IP:PORT[,IP:PORT...] (several are scored and failed over)   --sni NAME   --forward-listen ADDR:PORT   --forward-name NAME   --conns N
            --chunk-parallel N   --socks ADDR:PORT
 Limits:    --max-mbit N (exit: megabits per second per key, each direction)   --max-new-streams N (exit: new streams per second per key)
            --drain-timeout 10s (both: how long a stopping service lets connections in flight finish)
@@ -2038,7 +2098,7 @@ EOF
 CMD=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    exit | entry | status | logs | restart | update | show-join | show-secret | uninstall | clean | adopt | forget | test | doctor | edit | rollback | backup | restore | rotate-secret | pin | user | version | menu | help) CMD=$1 ;;
+    exit | entry | status | logs | restart | update | show-join | show-secret | uninstall | clean | adopt | forget | test | doctor | edit | rollback | backup | restore | rotate-secret | pin | user | scan-edges | version | menu | help) CMD=$1 ;;
     install) ;;
     --name) NAME=$2; shift ;;
     --yes | -y) YES=1 ;;
@@ -2074,7 +2134,9 @@ while [ $# -gt 0 ]; do
     --chunk-parallel) CHUNK_PARALLEL=$2; shift ;;
     --socks) SOCKS_LISTEN=$2; shift ;;
     --tls-fingerprint) TLS_FINGERPRINT=$2; shift ;;
-    --tls-fragment) TLS_FRAGMENT=$2; shift ;;
+    --tls-fragment) case "$2" in off | tcp) ;; record | both) die "--tls-fragment $2 broke a real path (the session came up, then no data moved); use tcp or off (record and both stay accepted in config files)" ;; *) die "--tls-fragment must be off or tcp" ;; esac
+      TLS_FRAGMENT=$2; shift ;;
+    --tries) SCAN_TRIES=$2; shift ;;
     --padding) PADDING=$2; shift ;;
     --session-age) SESSION_AGE=$2; shift ;;
     --matrix) MATRIX=1 ;;
@@ -2106,6 +2168,7 @@ while [ $# -gt 0 ]; do
     *) if { [ "$CMD" = backup ] || [ "$CMD" = restore ] || [ "$CMD" = pin ]; } && [ -z "$FILE" ]; then FILE=$1
        elif [ "$CMD" = user ] && [ -z "$USER_SUB" ]; then USER_SUB=$1
        elif [ "$CMD" = user ] && [ -z "$USER_LABEL" ]; then USER_LABEL=$1
+       elif [ "$CMD" = scan-edges ]; then SCAN_ARGS+=("$1")
        else die "unknown argument: $1 (see: install.sh help)"; fi ;;
   esac
   shift
@@ -2135,6 +2198,7 @@ case "$CMD" in
   restore) cmd_restore ;;
   rotate-secret) cmd_rotate_secret ;;
   pin) cmd_pin ;;
+  scan-edges) cmd_scan_edges ;;
   version) cmd_version ;;
   help) usage ;;
   menu | "") if [ -n "$TTY" ]; then menu; else usage; fi ;;

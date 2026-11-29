@@ -23,6 +23,11 @@ cuts long connections to Cloudflare, or with `ws` where long connections survive
 
 ## Chunk carrier: when a path cuts long connections
 
+**Through a CDN from Iran only `chunk` works.** The path cuts every connection to a Cloudflare customer name after a few tens of KB,
+so `http` answers small requests and breaks every download, and `ws` comes up and is closed again every 20-30 seconds without moving
+anything (measured 2026-11-26). With `carrier = "auto"` the client notices a ws or http session that dies under its first transfer,
+moves straight to chunk and does not try the persistent carriers again for an hour (two, four, ... up to eight after further cuts).
+
 Some paths let only small connections through. On some networks (measured in November 2026 from a client host in Iran, to any Cloudflare customer hostname) a TLS
 connection survives about 20 KB upstream and 48 KB downstream; beyond that the rest is silently swallowed. That is independent of
 the IP and the port and is not fixed by ECH. `carrier = "chunk"` is the answer for such a path: it is the http carrier, but every
@@ -39,8 +44,14 @@ What makes it work in practice (all found by measuring through Cloudflare from t
   polls before the client gives up (hold 3 s while the session is busy, 10 s when idle, client timeout 15 s).
 - The carrier send buffer is limited to 192 KB in chunk mode (2 MB elsewhere); a bigger buffer queues seconds of upload in front of the
   downstream's window updates and starves downloads. The mux write timeout is 45 s for http and chunk sessions.
-- Set `connect = "ip:443"` to an edge address that works from your side. From the measured client host IPv6 was blackholed and 188.114.98.0 lost about 15%
-  of connections; 104.21.43.22 lost none.
+- Set `connect` to edge addresses that work from your side, best several:
+  `connect = ["104.16.0.1:443", "104.21.43.22:443"]`. The client scores them and fails over (see
+  [config reference](config-reference.md)). From the measured client host IPv6 was blackholed and 188.114.98.0 lost about 15% of
+  connections; 104.21.43.22 lost none, and 104.16.0.1 was about 20% faster two weeks later. `hstun-ctl scan-edges` tests candidates
+  from the entry host and suggests a list.
+- The chunk sizes adapt: they shrink only when large requests are cut while a small one passes (never on an outage or CDN 5xx), grow
+  back while a session runs well and reset after 30 quiet minutes. In 0.6.0 and older they only shrank in a long-running client, which then
+  moved a fifth of what a fresh one did until it was restarted.
 
 Measured from that client host to a Cloudflare-fronted exit abroad (real HTTPS through the exit's SOCKS support): exit IP correct, small page 0.9 s,
 5 MB download 8.8 s (about 4.6 Mbit/s), 2 MB upload 8.8 s, three parallel 5 MB downloads about 4.8 Mbit/s aggregate.

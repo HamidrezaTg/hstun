@@ -3,7 +3,7 @@
 [client]
 role        = "entry"
 server      = "exit.example.org:23456"   # the exit listener
-connect     = ""                         # optional ip:port to dial instead (keeps the name for SNI)
+connect     = ""                         # optional ip:port to dial instead (keeps the name for SNI), or a list ["a:443", "b:443"] (scored, failover)
 carrier     = "ws"                       # ws | http | chunk | auto
 ws_path     = "/hs/ws"                   # must match the exit; CHANGE from the public default
 # user_agent  = ""                       # empty = a common browser string
@@ -19,7 +19,7 @@ ping        = "25s"
 idle_timeout = "10m"
 # drain_timeout = "10s"                    # how long a stopping client lets streams in flight finish (0s = at once)
 # padding = "light"                       # off | light | strong
-# tls_fragment = "off"                   # off | tcp | record | both: split the first TLS record (defeats first-packet SNI filters)
+# tls_fragment = "off"                   # off | tcp: split the first TLS packet (defeats first-packet SNI filters); record/both broke a real path
 # session_age = "auto"                   # auto (10-40 min) | off | 30m: replace sessions on a timer (needs conns >= 2)
 max_streams_per_session = 256
 forward_max_conns_per_ip = 256           # per-source cap on forward/SOCKS ports (0 = off)
