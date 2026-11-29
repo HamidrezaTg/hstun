@@ -45,7 +45,10 @@ import (
 func exitFor(t *testing.T) string { return exitWith(t, false) }
 
 // exitWith starts the exit; with users it also has per-user keys and the code is a user's.
-func exitWith(t *testing.T, users bool) string {
+func exitWith(t *testing.T, users bool) string { return exitUDP(t, users, "") }
+
+// exitUDP is exitWith with a [socks_exit] udp mode ("" = the default, dns).
+func exitUDP(t *testing.T, users bool, udp string) string {
 	t.Helper()
 	certPath, keyPath := testutil.Cert(t)
 	secret := filepath.Join(t.TempDir(), "secret")
@@ -59,7 +62,7 @@ func exitWith(t *testing.T, users bool) string {
 			Carriers: []string{"ws", "http"}, WSPath: "/m1/ws", HTTPPath: "/m1/h", SecretFiles: []string{secret},
 			MaxConns: 256, MaxSessionsPerKey: 16, MaxStreamsPerSession: 256, AuthFailPerMinPerIP: 50, IdleTimeout: "30s",
 		},
-		SocksExit: config.SocksExit{Enabled: true, DenyPrivate: false},
+		SocksExit: config.SocksExit{Enabled: true, DenyPrivate: false, UDP: udp},
 	}
 	var master []byte
 	if users {
@@ -326,4 +329,121 @@ func TestAUserCodeConnects(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Close()
+}
+
+// udpServer answers every datagram with "ans:" + it.
+func udpServer(t *testing.T) string {
+	c, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	go func() {
+		buf := make([]byte, 65535)
+		for {
+			n, from, err := c.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+			_, _ = c.WriteToUDP(append([]byte("ans:"), buf[:n]...), from)
+		}
+	}()
+	return c.LocalAddr().String()
+}
+
+// With an exit that carries UDP, DNS goes as UDP (no TCP stream); QUIC stays
+// refused by default.
+func TestVPNModeCarriesUDPWhenTheExitDoes(t *testing.T) {
+	code := exitUDP(t, false, "on")
+	dns := udpServer(t)
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Start(profileJSON(t, map[string]any{"code": code, "dns": dns}), fds[0], &countingProtector{ok: true}); err != nil {
+		t.Fatal(err)
+	}
+	defer Stop()
+	waitStats(t, func(m map[string]any) bool { l, _ := m["udp_level"].(float64); return l == 2 })
+	dev := device(t, fds[1])
+	ask := func(ip [4]byte, port uint16, q string) (string, error) {
+		u, err := gonet.DialUDP(dev, nil, &tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4(ip), Port: port}, ipv4.ProtocolNumber)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer u.Close()
+		_, _ = u.Write([]byte(q))
+		_ = u.SetReadDeadline(time.Now().Add(5 * time.Second))
+		buf := make([]byte, 512)
+		n, err := u.Read(buf)
+		return string(buf[:n]), err
+	}
+	q := "0123456789abQUERY"
+	if ans, err := ask([4]byte{1, 1, 1, 1}, 53, q); err != nil || ans != "ans:"+q {
+		t.Fatalf("dns as udp: %q %v", ans, err)
+	}
+	// (other UDP flows go to their own destination, which a test cannot reach
+	// from the device side without a route; internal/tun and internal/e2e cover them)
+	if _, err := ask([4]byte{198, 51, 100, 1}, 443, "quic"); err == nil {
+		t.Fatal("QUIC was carried with the default quic = block")
+	}
+	m := waitStats(t, func(m map[string]any) bool { d, _ := m["dns_udp"].(float64); return d >= 1 })
+	if s, _ := m["streams"].(float64); s != 0 {
+		t.Fatalf("DNS used a TCP stream: %v", m)
+	}
+	if b, _ := m["quic_blocked"].(float64); b != 1 {
+		t.Fatalf("stats %v", m)
+	}
+	if a, _ := m["udp_assocs"].(float64); a < 1 {
+		t.Fatalf("stats %v", m)
+	}
+}
+
+// An exit that carries no UDP (udp off, as an older exit): DNS falls back to TCP.
+func TestVPNModeFallsBackToDNSOverTCP(t *testing.T) {
+	code := exitUDP(t, false, "off")
+	dns := dnsServer(t)
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Start(profileJSON(t, map[string]any{"code": code, "dns": dns, "udp": "auto"}), fds[0], &countingProtector{ok: true}); err != nil {
+		t.Fatal(err)
+	}
+	defer Stop()
+	waitStats(t, func(m map[string]any) bool { s, _ := m["sessions"].(float64); return s >= 1 })
+	time.Sleep(300 * time.Millisecond) // the capability stream has arrived
+	dev := device(t, fds[1])
+	u, err := gonet.DialUDP(dev, nil, &tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4([4]byte{1, 1, 1, 1}), Port: 53}, ipv4.ProtocolNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	q := []byte("0123456789abQUERY")
+	_, _ = u.Write(q)
+	_ = u.SetReadDeadline(time.Now().Add(10 * time.Second))
+	buf := make([]byte, 512)
+	n, err := u.Read(buf)
+	if err != nil || string(buf[:n]) != "ans:"+string(q) {
+		t.Fatalf("dns over tcp: %q %v", buf[:n], err)
+	}
+	m := waitStats(t, func(m map[string]any) bool { s, _ := m["streams"].(float64); return s >= 1 })
+	if d, _ := m["dns_udp"].(float64); d != 0 || m["udp_level"].(float64) != 0 {
+		t.Fatalf("stats %v", m)
+	}
+}
+
+func TestProfileUDPOptions(t *testing.T) {
+	code := exitFor(t)
+	for _, bad := range []map[string]any{{"udp": "maybe"}, {"quic": "yes"}} {
+		bad["code"], bad["proxy_listen"] = code, freePort(t)
+		if err := Start(profileJSON(t, bad), -1, nil); err == nil {
+			Stop()
+			t.Fatalf("%v accepted", bad)
+		}
+	}
+	if err := Start(profileJSON(t, map[string]any{"code": code, "proxy_listen": freePort(t), "udp": "off", "quic": "allow"}), -1, nil); err != nil {
+		t.Fatal(err)
+	}
+	Stop()
 }

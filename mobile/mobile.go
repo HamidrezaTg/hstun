@@ -10,7 +10,9 @@
 //	 "dns": "1.1.1.1:53",                  // resolver for the apps, reached through the tunnel
 //	 "bootstrap_dns": ["8.8.8.8:53"],      // resolvers used outside the tunnel to find the exit
 //	 "proxy_listen": "127.0.0.1:10808",    // optional local SOCKS5 for the proxy mode
-//	 "mtu": 1500}
+//	 "mtu": 1500,
+//	 "udp": "auto",                        // auto: UDP (and DNS as UDP) when the exit carries it; off: never
+//	 "quic": "block"}                      // block: refuse UDP 443 so apps use TCP; allow: carry it
 //
 // The exit must have [socks_exit] enabled: the device sends every app
 // connection to its own destination, not to a fixed forward.
@@ -61,6 +63,8 @@ type profile struct {
 	BootstrapDNS []string `json:"bootstrap_dns"`
 	ProxyListen  string   `json:"proxy_listen"`
 	MTU          int      `json:"mtu"`
+	UDP          string   `json:"udp"`
+	QUIC         string   `json:"quic"`
 }
 
 var (
@@ -147,8 +151,18 @@ func buildConfig(profileJSON string) (*config.ClientFile, *profile, error) {
 	if p.Fragment != "" {
 		cl.TLSFragment = p.Fragment
 	}
+	switch p.UDP {
+	case "", "auto", "off":
+	default:
+		return nil, nil, fmt.Errorf("profile: udp must be auto or off, got %q", p.UDP)
+	}
+	switch p.QUIC {
+	case "", "block", "allow":
+	default:
+		return nil, nil, fmt.Errorf("profile: quic must be block or allow, got %q", p.QUIC)
+	}
 	if p.ProxyListen != "" {
-		f.Socks = config.SocksSection{Enabled: true, Listen: p.ProxyListen}
+		f.Socks = config.SocksSection{Enabled: true, Listen: p.ProxyListen, QUIC: p.QUIC}
 	}
 	if err := f.Validate(); err != nil {
 		return nil, nil, err
