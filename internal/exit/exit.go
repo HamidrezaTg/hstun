@@ -277,6 +277,9 @@ const maxProbeBytes = 64 << 20
 //	echo       send back everything received (latency, soak, size escalation)
 //	source:N   send N bytes (download speed)
 //	sink       read until the end, answer with the byte count (upload speed)
+//	udpecho    datagram frames (proto/udp.go), each sent back unchanged (UDP round
+//	           trip, jitter and loss inside the tunnel; the exit answers it itself,
+//	           whatever its udp setting, and an exit before 0.8 refuses it)
 func (x *Exit) serveProbe(st net.Conn, payload string) {
 	defer st.Close()
 	if x.noProbe {
@@ -305,6 +308,24 @@ func (x *Exit) serveProbe(st net.Conn, payload string) {
 				return
 			}
 			n -= k
+		}
+	case payload == proto.ProbeUDPEcho:
+		_ = proto.WriteReply(st, proto.ReplyOK)
+		r := io.LimitReader(st, maxProbeBytes)
+		buf := make([]byte, proto.MaxUDPFrame)
+		out := make([]byte, 0, 2048)
+		for {
+			d, p, err := proto.ReadUDPFrame(r, buf)
+			if err != nil {
+				return
+			}
+			fr, err := proto.AppendUDPFrame(out[:0], d, p)
+			if err != nil {
+				return
+			}
+			if _, err := st.Write(fr); err != nil {
+				return
+			}
 		}
 	case payload == "sink":
 		_ = proto.WriteReply(st, proto.ReplyOK)

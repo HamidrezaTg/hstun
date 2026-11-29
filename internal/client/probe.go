@@ -11,6 +11,7 @@ import (
 	"net"
 	"sort"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -31,6 +32,7 @@ type ProbeOptions struct {
 	Soak        time.Duration // one small echo per second for this long (0 = skip)
 	BulkDown    int           // bytes downloaded for the speed figure (0 = skip)
 	BulkUp      int           // bytes uploaded for the speed figure (0 = skip)
+	UDP         time.Duration // voice-like datagram echo for this long (0 = skip)
 	// Control and Resolver are passed to SetDialer (a device keeps the probe's sockets out of its VPN).
 	Control  func(network, address string, rc syscall.RawConn) error
 	Resolver *net.Resolver
@@ -65,10 +67,12 @@ type ProbeResult struct {
 	SoakSent  int     `json:"soak_sent,omitempty"`
 	SoakLost  int     `json:"soak_lost,omitempty"`
 	SoakP50Ms float64 `json:"soak_p50_ms,omitempty"`
-	DownMbit  float64 `json:"down_mbit,omitempty"`
-	UpMbit    float64 `json:"up_mbit,omitempty"`
-	Verdict   string  `json:"verdict"` // ok, unstable or blocked
-	Seconds   float64 `json:"seconds"`
+	// UDP is the datagram echo (nil when skipped).
+	UDP      *UDPProbe `json:"udp,omitempty"`
+	DownMbit float64   `json:"down_mbit,omitempty"`
+	UpMbit   float64   `json:"up_mbit,omitempty"`
+	Verdict  string    `json:"verdict"` // ok, unstable or blocked
+	Seconds  float64   `json:"seconds"`
 }
 
 // Probe dials one carrier session with the given options and measures it against
@@ -115,10 +119,13 @@ func Probe(ctx context.Context, cfg *config.ClientFile, log *slog.Logger, po Pro
 	defer ms.Close()
 	res.ConnectMs = float64(time.Since(t0).Microseconds()) / 1000
 	res.Connected = true
+	var udpLevel atomic.Int32
+	udpLevel.Store(-1) // not heard yet
 	go mux.Refuse(ms, func(p string) {
 		if proto.HasCap(p, proto.CapPadding) {
 			conn.SetPeerPadding(true)
 		}
+		udpLevel.Store(int32(proto.UDPLevel(p)))
 	})
 	mux.Announce(ms)
 
@@ -161,6 +168,9 @@ func Probe(ctx context.Context, cfg *config.ClientFile, log *slog.Logger, po Pro
 	}
 	if po.Soak > 0 {
 		res.SoakSent, res.SoakLost, res.SoakP50Ms = soak(ctx, echo, po.Soak)
+	}
+	if po.UDP > 0 {
+		res.UDP = udpProbe(ctx, ms, po.UDP, po.Carrier, int(udpLevel.Load()))
 	}
 	if po.BulkDown > 0 {
 		if mbit, err := bulkDown(ms, po.BulkDown); err == nil {

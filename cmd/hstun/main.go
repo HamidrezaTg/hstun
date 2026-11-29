@@ -35,7 +35,7 @@ func usage() {
   hstun check  -config FILE     validate a server or client config (-mode server|client)
   hstun server -config FILE     run the tunnel server (listening side)
   hstun client -config FILE     run the tunnel client (dialing side)
-  hstun probe  -config FILE     measure the path to the exit (carrier, fingerprint, sizes, soak, speed)
+  hstun probe  -config FILE     measure the path to the exit (carrier, fingerprint, sizes, soak, UDP for calls, speed)
   hstun edges  -config FILE [ADDR|CIDR|A.B.C.D-N ...]
                                 rank edge IPs for connect: TLS handshakes with the config's name, loss and time; changes nothing
   hstun userkey -master FILE    make one per-user key (-expires 30d|2027-01-31, -mbit N); prints it: keep the output private
@@ -255,6 +255,7 @@ func runProbe(args []string) {
 	soak := fs.Duration("soak", 20*time.Second, "one small echo per second for this long (0 = skip)")
 	idle := fs.Duration("idle", 10*time.Second, "quiet time before one more echo (0 = skip)")
 	bulk := fs.Int("bulk", 4<<20, "bytes moved each way for the speed figure (0 = skip)")
+	udp := fs.Duration("udp", 5*time.Second, "voice-like UDP echo (50 datagrams/s) for this long, rated for calls (0 = skip)")
 	asJSON := fs.Bool("json", false, "print one JSON object")
 	_ = fs.Parse(args)
 	if *path == "" {
@@ -275,7 +276,7 @@ func runProbe(args []string) {
 	defer stop()
 	res := client.Probe(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), client.ProbeOptions{
 		Carrier: carrierName, Fingerprint: *fp, Fragment: *frag,
-		Idle: *idle, Soak: *soak, BulkDown: *bulk, BulkUp: *bulk,
+		Idle: *idle, Soak: *soak, BulkDown: *bulk, BulkUp: *bulk, UDP: *udp,
 	})
 	if *asJSON {
 		_ = json.NewEncoder(os.Stdout).Encode(res)
@@ -394,6 +395,22 @@ func printProbe(r client.ProbeResult) {
 	}
 	if r.SoakSent > 0 {
 		fmt.Printf("  soak: %d sent, %d lost, median %.0f ms\n", r.SoakSent, r.SoakLost, r.SoakP50Ms)
+	}
+	if u := r.UDP; u != nil {
+		switch {
+		case !u.Supported:
+			fmt.Println("  udp: not supported (the exit is older than 0.8, or has probes off); calls: no")
+		case u.Sent > 0:
+			fmt.Printf("  udp: %d sent, %.1f%% lost, round trip p50 %.0f ms p95 %.0f ms, jitter %.0f ms (exit udp = %s)\n",
+				u.Sent, u.LossPct, u.P50Ms, u.P95Ms, u.JitterMs, u.ExitUDP)
+			fallthrough
+		default:
+			if u.Why != "" {
+				fmt.Printf("  calls: %s (%s)\n", u.Calls, u.Why)
+			} else {
+				fmt.Printf("  calls: %s\n", u.Calls)
+			}
+		}
 	}
 	if r.DownMbit > 0 || r.UpMbit > 0 {
 		fmt.Printf("  speed: down %.1f Mbit/s, up %.1f Mbit/s\n", r.DownMbit, r.UpMbit)
