@@ -26,7 +26,8 @@ only on an exit; SOCKS5 and admin listeners must be loopback (SOCKS only with
 `allow_public = true` otherwise).
 
 Server (`deploy/server.example.toml`): `role`, `listen`, `tls_cert`/`tls_key`, `carriers`,
-`ws_path`/`http_path` (set your own; anything else is answered by the decoy site), `decoy_dir`, `secret_files` (several
+`ws_path`/`http_path` (set your own; anything else is answered by the decoy site), `decoy_dir` (a static site, its `404.html`
+answers every missing path; empty = a site generated in memory from the host's name; `hstun decoy -out DIR` writes one), `secret_files` (several
 allowed for rotation), `trust_proxy = "cloudflare"` + `cf_ranges_file` (or `"loopback"` behind a local nginx, or `"cloudflared"` behind a local cloudflared, see below)
 (`CF-Connecting-IP` is trusted only from those ranges), connection and auth-failure
 limits (`max_conns`, `max_conns_per_ip`, `auth_fail_per_min_per_ip`,
@@ -192,4 +193,4 @@ the client dial arbitrary addresses unless `socks_exit` is enabled.
 | `server-cloudflared.example.toml` | exit behind a Cloudflare Tunnel |
 | `client-chunk.example.toml` | entry with the chunk carrier |
 | `server.example.toml` + `client.example.toml` | reverse arrangement (the entry listens, the exit dials) |
-| `decoy-example/` | static decoy site |
+| `decoy-example/` | the old static example decoy (the installer generates a site with `hstun decoy` instead and uses this only with a binary that cannot) |

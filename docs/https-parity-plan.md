@@ -121,6 +121,12 @@ kept, same SNI (over h2 once Phase 2 exists). Tunnel connections then look like 
 
 - Exit on port 443, with its own domain, on a clean IP that serves a real site: several pages and assets, `robots.txt`, `favicon.ico`, consistent headers; T20 TLS hygiene
   (unknown SNI gets the default decoy, session tickets on, no distinct default server).
+  **Status (built, not deployed):** `hstun decoy` generates a per-host site (8-12 pages, dated articles, CSS, SVG, favicon.ico,
+  robots.txt, sitemap.xml); the installer writes it for new exits and `hstun-ctl decoy regenerate` refreshes it; the Go server
+  serves it with nginx-like headers and its own 404 page for every refused request, and generates one in memory when there is
+  no `decoy_dir`. `--clean` (nginx mode) adds the decoy default server with a self-made certificate, session tickets, HSTS and
+  port 80; `doctor` checks port, other public listeners, CA certificate and DNS. Steps in [clean-exit.md](clean-exit.md).
+  Open: deploy on a fresh VPS, measure JARM for nginx and direct mode.
 - Direct mode (hstun's own TLS server answers): documented as weaker, since JARM and header order differ from nginx; nginx stays the recommended mode. Measure JARM for both.
 
 ## Phase 6: prove it

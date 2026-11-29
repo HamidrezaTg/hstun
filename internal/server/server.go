@@ -224,9 +224,14 @@ func (s *Server) Serve(ctx context.Context) error {
 		}, s.log)
 		mux.Handle(s.cfg.Server.HTTPPath+"/", http.StripPrefix(s.cfg.Server.HTTPPath, s.httpSrv.Handler()))
 	}
-	mux.Handle("/", decoy.Handler(s.cfg.Server.DecoyDir))
+	site, err := decoy.New(s.cfg.Server.DecoyDir, "")
+	if err != nil {
+		return fmt.Errorf("decoy: %w", err)
+	}
+	mux.Handle("/", site)
 	srv := &http.Server{
-		Handler:           mux,
+		// every NotFound below (rejected tunnel requests too) answers with the site's own 404 page
+		Handler:           site.Wrap(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		// ReadTimeout also bounds the TLS handshake (net/http applies it there);
 		// without it a silent TCP connection could hold a slot forever. A
