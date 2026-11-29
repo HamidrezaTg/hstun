@@ -39,6 +39,10 @@ admin_listen = "127.0.0.1:9199"
 [[forward]]
 name   = "x1"
 target = "127.0.0.1:19990"
+
+[socks_exit]
+enabled = false   # made by hand: user add must switch it on and keep the rest
+allow_ports = [8443]
 EOF
 cat >"$T/etc/hstun/nginx.conf" <<EOF
 events {}
@@ -140,7 +144,40 @@ cmp -s "$T/bin/hstun" "$T/old/hstun" && cmp -s "$T/bin/hstun-chunk" "$T/old/hstu
 cmp -s "$T/bin/hstun.prev" "$T/bin.hstun.before" && cmp -s "$T/bin/hstun-chunk.prev" "$T/chunk.before" || fail ".prev copies wrong"
 ok "update replaced shared and custom binaries, kept .prev"
 
-# 6. forget, then purge
+# 6. device users on the adopted exit: targeted edits of the hand-made server.toml (never re-rendered), the
+# hand-made users.tsv and user-master are used as they are, a broken edit is undone
+"$T/bin/hstun" keygen -out "$T/etc/hstun/user-master" >/dev/null; chmod 0600 "$T/etc/hstun/user-master"
+hand=$("$T/bin/hstun" userkey -master "$T/etc/hstun/user-master" -expires 30d | sed -n 's/^id=//p')
+[ -n "$hand" ] || fail "userkey gave no id"
+printf '%s\told-phone\t2026-11-01T10:00:00Z\t2030-01-01T00:00:00Z\t0\n' "$hand" >"$T/etc/hstun/users.tsv"
+cp "$T/etc/hstun/server.toml" "$T/server.users.before"; master=$(sha256sum "$T/etc/hstun/user-master" | cut -d' ' -f1)
+if HSTUN_TEST_FAIL_AT=user-edit "$T/bin/hstun-ctl" user add new-phone --yes >"$T/ubad.log" 2>&1; then fail "user add passed with an edit the binary rejects"; fi
+grep -q "rejected the edited config" "$T/ubad.log" || { cat "$T/ubad.log"; fail "no message for the rejected edit"; }
+cmp -s "$T/etc/hstun/server.toml" "$T/server.users.before" && [ ! -e "$T/etc/hstun/users-revoked" ] || fail "the rejected edit was not undone"
+if HSTUN_TEST_HEALTH=fail "$T/bin/hstun-ctl" user add new-phone --yes >"$T/ubad2.log" 2>&1; then fail "user add passed with an unhealthy exit"; fi
+grep -q "previous .* restored" "$T/ubad2.log" || { cat "$T/ubad2.log"; fail "no message for the undone edit"; }
+cmp -s "$T/etc/hstun/server.toml" "$T/server.users.before" || fail "the edit was not undone after a failed health check"
+ls "$T/etc/hstun"/server.toml.bak-* >/dev/null 2>&1 || fail "no timestamped backup of server.toml"
+ok "user add on an adopted exit: an edit hstun check rejects, or an exit that does not come back, is undone"
+"$T/bin/hstun-ctl" user add new-phone --mbit 10 --yes >"$T/uok.log" 2>&1 || { cat "$T/uok.log"; fail "user add on the adopted exit"; }
+grep -q 'hstun-pair:' "$T/uok.log" || fail "no pair code"
+cfg="$T/etc/hstun/server.toml"
+grep -q "^user_master_files = \[\"$T/etc/hstun/user-master\"\]" "$cfg" && grep -q "^users_revoked_file = \"$T/etc/hstun/users-revoked\"" "$cfg" || { cat "$cfg"; fail "user key lines missing"; }
+grep -q '^enabled = true' "$cfg" && grep -q '^allow_ports = \[8443\]' "$cfg" && grep -q '^udp = "dns"' "$cfg" && ! grep -q '^enabled = false' "$cfg" || { cat "$cfg"; fail "[socks_exit] not edited as expected"; }
+[ "$(grep -c '^\[socks_exit\]' "$cfg")" = 1 ] && grep -q '^ws_path      = "/aa11/bb22"' "$cfg" && grep -q '^trust_proxy  = "loopback"' "$cfg" || fail "the hand-made config was rewritten, not edited"
+"$T/bin/hstun" check -config "$cfg" -mode server >/dev/null || fail "edited config is invalid"
+[ "$(sha256sum "$T/etc/hstun/user-master" | cut -d' ' -f1)" = "$master" ] || fail "the hand-made user-master was replaced"
+grep -q '^USERS=1' "$T/etc/hstun/install.conf" || fail "install.conf does not record USERS=1"
+"$T/bin/hstun-ctl" user list >"$T/ul.log" 2>&1 || fail "user list"
+grep -Eq "^$hand +old-phone .* active$" "$T/ul.log" && grep -Eq '^[0-9a-f]{12} +new-phone .* 10 +active$' "$T/ul.log" || { cat "$T/ul.log"; fail "user list does not show both users"; }
+cp "$cfg" "$T/server.users.after"
+"$T/bin/hstun-ctl" user add third --yes >/dev/null 2>&1 || fail "a second user add"
+cmp -s "$cfg" "$T/server.users.after" || fail "a second user add edited the config again"
+"$T/bin/hstun-ctl" user revoke old-phone >"$T/ur.log" 2>&1 || { cat "$T/ur.log"; fail "revoke the hand-made user"; }
+grep -q "^$hand " "$T/etc/hstun/users-revoked" && grep -Eq "^$hand +old-phone .* revoked$" <("$T/bin/hstun-ctl" user list 2>&1) || fail "revoke of the hand-made user"
+ok "user add, list, revoke on an adopted exit: targeted edits, hand-made users.tsv and user-master used as they are"
+
+# 7. forget, then purge
 "$T/bin/hstun-ctl" --name cf forget --yes >/dev/null 2>&1 || fail "forget"
 [ ! -e "$T/etc/hstun-cf/install.conf" ] && [ -e "$T/etc/hstun-cf/client.toml" ] && [ -e "$T/systemd/hstun-chunk.service" ] || fail "forget removed too much"
 ok "forget removes only the registration"

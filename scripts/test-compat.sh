@@ -26,6 +26,9 @@ echo "new: $("$NEW" version), old: $("$HSTUN_OLD" version)"
 OLD_UDP=0
 old_v=$("$HSTUN_OLD" version | grep -o '[0-9]*\.[0-9]*\.[0-9]*' | head -1)
 if [ "$(printf '%s\n0.7.0\n' "$old_v" | sort -V | head -1)" = 0.7.0 ]; then OLD_UDP=1; fi
+# does the old exit answer the probe's UDP echo (0.8.0 and later)?
+OLD_ECHO=0
+if [ "$(printf '%s\n0.8.0\n' "$old_v" | sort -V | head -1)" = 0.8.0 ]; then OLD_ECHO=1; fi
 base=$((20000 + RANDOM % 20000))
 ok() { echo "ok   $*"; }
 fail() { echo "FAIL $*" >&2; exit 1; }
@@ -254,8 +257,8 @@ EOF
   done
   [ "$up" = 1 ] || { tail -n 20 "$T/s$i.log" "$T/c$i.log"; fail "$label ($carrier): the call's datagrams did not come back"; }
   python3 "$T/rtcheck.py" "$ca" "$xa" || { tail -n 20 "$T/s$i.log" "$T/c$i.log"; fail "$label ($carrier): the call did not use a second session"; }
-  # the probe's UDP echo: a new exit answers it, an old one refuses it and the probe says "not supported"
-  local want=true; [ "$xbin" = "$NEW" ] || want=false
+  # the probe's UDP echo: a new exit (0.8.0 or later) answers it, an older one refuses it and the probe says "not supported"
+  local want=true; [ "$xbin" = "$NEW" ] || [ "$OLD_ECHO" = 1 ] || want=false
   "$NEW" probe -config "$T/c$i.toml" -carrier "$carrier" -soak 0 -idle 0 -bulk 0 -udp 1s -json 2>/dev/null >"$T/p$i.json" || true
   python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); sys.exit(0 if str(r["udp"]["supported"]).lower() == sys.argv[2] else 1)' "$T/p$i.json" "$want" \
     || { cat "$T/p$i.json"; fail "$label ($carrier): probe udp supported should be $want"; }
