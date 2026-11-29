@@ -33,7 +33,7 @@ Several instances can live on one host (`--name NAME` on every command, or pick 
 On the entry host (direct mode, where the entry dials the exit):
 
 ```bash
-hstun-ctl test --matrix            # every carrier (ws, http, chunk) x TLS fingerprint (go, chrome, chrome_nopq, firefox)
+hstun-ctl test --matrix            # every carrier (ws, http, chunk) x TLS fingerprint (go, chrome, chrome133, chrome_nopq, firefox)
 hstun-ctl test --matrix --quick    # shorter soak, smaller transfers
 hstun probe -config /etc/hstun/client.toml -carrier ws -fingerprint chrome -fragment tcp   # one row, human or -json
 ```

@@ -9,12 +9,18 @@ benchmarked in [stealth-plan.md](stealth-plan.md).
 
 What is done (each has a test):
 
-- **Browser ClientHello (uTLS).** `tls_fingerprint` picks the profile: `chrome` (the default: Chrome 133 with the
-  X25519MLKEM768 key share), `chrome_nopq` (Chrome 120, a smaller hello), `firefox`, `safari`, `ios`, `android`, or `go`.
-  Every browser profile offers `http/1.1` as its only ALPN and leaves out ALPS, as a browser's WebSocket connection does,
-  because hstun speaks HTTP/1.1; it resumes sessions with a ticket. The User-Agent follows the profile. A test
-  captures the hello and checks GREASE, ALPN, extensions, the key shares and Chrome's JA4 cipher hash
-  (`8daaf6152771`). Verification (CA file or SPKI pin) works the same with every profile. Checked against four real public sites on 2026-11-14:
+- **Browser ClientHello (uTLS).** `tls_fingerprint` picks the profile: `chrome` (the default: the hello of Chrome 158
+  for a WebSocket connection, built from a capture of the real browser, JA4 `t13d1516h1_8daaf6152771_5b37b36a67c0`),
+  `chrome133` (the library's Chrome 133 preset, the default up to 0.6), `chrome_nopq` (Chrome 120, a smaller hello),
+  `firefox`, `safari`, `ios`, `android`, or `go`. Every browser profile offers `http/1.1` as its only ALPN and leaves out
+  ALPS, as a browser's WebSocket connection does, because hstun speaks HTTP/1.1; it resumes sessions with a ticket
+  (`pre_shared_key` last, as Chrome; the `firefox` preset has no `psk_key_exchange_modes` and so does not resume).
+  `chrome` has Chrome's GREASE signature algorithm, the ML-DSA entries, `trust_anchors` (`0xCA34`), GREASE ECH and a new
+  extension order on every connection. The User-Agent and Sec-CH-UA follow the profile's Chrome version. Golden tests
+  compare hstun's hello (first and resumed) with the stored Chrome samples (`internal/carrier/profiles/`, refreshed with
+  `scripts/capture-chrome-hello.sh`) and fail on any structural difference; another test completes every profile's
+  handshake with `openssl s_server`, the TLS library nginx uses. The http and chunk carriers send the same WebSocket-type
+  hello although Chrome's fetches offer `h2` (see [https-parity-plan.md](https-parity-plan.md)). Verification (CA file or SPKI pin) works the same with every profile. Checked against four real public sites on 2026-11-14:
   `chrome`, `chrome_nopq` and `firefox` completed a request on all of them; `safari` failed once with a signature error
   (a uTLS quirk), and `ios` and `android` were not tried, so prefer chrome or firefox. The profiles are those
   of the pinned uTLS snapshot, so they age: a browser profile that is years old is itself a tell, so update the
