@@ -63,6 +63,9 @@ type Client struct {
 	hub   *entry.Hub   // role entry
 	entry *entry.Entry // role entry
 	exit  *exit.Exit   // role exit
+
+	rt     rtState                // the realtime session (entry role, realtime.go)
+	runCtx atomic.Pointer[runCtx] // set while Run runs
 }
 
 func New(cfg *config.ClientFile, logger *slog.Logger) (*Client, error) {
@@ -131,6 +134,7 @@ func New(cfg *config.ClientFile, logger *slog.Logger) (*Client, error) {
 	if cfg.Client.Role == config.RoleEntry {
 		c.hub = entry.NewHub(0, cfg.Client.MaxStreamsPerSession)
 		c.entry = entry.New(c.hub, logger, idle, cfg.Forward, cfg.Socks, cfg.Client.ForwardMaxConnsPerIP)
+		c.hub.SetRealtime(c.ensureRealtime)
 	} else {
 		c.exit = exit.New(cfg.Forward, cfg.SocksExit, idle, cfg.Client.MaxStreamsPerSession)
 		c.exit.SetProbe(!cfg.Client.DisableProbe)
@@ -268,12 +272,13 @@ func (c *Client) Listen() error {
 func (c *Client) ForwardAddr(name string) net.Addr { return c.entry.ForwardAddr(name) }
 func (c *Client) SocksAddr() net.Addr              { return c.entry.SocksAddr() }
 
-// Sessions is the number of live carrier sessions (entry role).
+// Sessions is the number of live carrier sessions (entry role), not counting the
+// realtime session (RealtimeSessions).
 func (c *Client) Sessions() int {
 	if c.hub == nil {
 		return 0
 	}
-	return c.hub.Count()
+	return c.hub.Count() - c.hub.RealtimeCount()
 }
 
 // Run starts `conns` independent slots and blocks until ctx is cancelled and
@@ -283,6 +288,8 @@ func (c *Client) Sessions() int {
 func (c *Client) Run(ctx context.Context) {
 	hard, hardStop := context.WithCancel(context.Background())
 	defer hardStop()
+	c.runCtx.Store(&runCtx{soft: ctx, hard: hard})
+	defer c.runCtx.Store(nil)
 	var bg sync.WaitGroup
 	defer bg.Wait()
 	if c.entry != nil {

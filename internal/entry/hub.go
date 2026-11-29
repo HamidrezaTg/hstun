@@ -45,6 +45,10 @@ type Session struct {
 	UDP func() int
 	// Draining sessions take no new streams; the ones they have run to the end.
 	Draining atomic.Bool
+	// Realtime sessions carry only realtime UDP associations (calls): the entry
+	// opened them for that (it announces proto.CapRealtime), and no other stream goes
+	// to them. On an exit the flag records that the entry announced it.
+	Realtime atomic.Bool
 }
 
 // Hub tracks live tunnel sessions and opens streams on the least loaded one.
@@ -57,7 +61,14 @@ type Hub struct {
 	maxStreams   int
 	openTimeout  time.Duration
 	replyTimeout time.Duration
+	// ensureRT, when set, makes sure a realtime session is up (or gives up) before a
+	// realtime association is opened; it returns at once when it cannot have one.
+	ensureRT func(ctx context.Context)
 }
+
+// SetRealtime sets what OpenUDP calls before it opens a realtime association
+// (the client dials its realtime session there). Call it before serving.
+func (h *Hub) SetRealtime(ensure func(ctx context.Context)) { h.ensureRT = ensure }
 
 // NewHub creates a hub; maxPerKey 0 means no per-key session cap.
 func NewHub(maxPerKey, maxStreams int) *Hub {
@@ -131,6 +142,8 @@ type SessionInfo struct {
 	Streams int       `json:"streams"`
 	Padding bool      `json:"padding"`
 	User    string    `json:"user,omitempty"`
+	// Realtime: a session only for realtime UDP associations (calls).
+	Realtime bool `json:"realtime,omitempty"`
 }
 
 // Snapshot lists live sessions.
@@ -147,7 +160,7 @@ func (h *Hub) Snapshot() []SessionInfo {
 		if s.User != nil {
 			u = s.User.IDHex()
 		}
-		out = append(out, SessionInfo{s.id, s.Name, c, s.IP, s.Since, s.Mux.NumStreams(), s.Padding != nil && s.Padding(), u})
+		out = append(out, SessionInfo{s.id, s.Name, c, s.IP, s.Since, s.Mux.NumStreams(), s.Padding != nil && s.Padding(), u, s.Realtime.Load()})
 	}
 	return out
 }
@@ -176,17 +189,22 @@ func (h *Hub) CloseAll() {
 	}
 }
 
-// candidates returns live sessions under the stream cap, least loaded first. A
+// candidates returns the live sessions for ordinary streams (not realtime ones),
+// under the stream cap, least loaded first.
+func (h *Hub) candidates() []*Session { return h.pick(false) }
+
+// pick returns live sessions of one kind (realtime or not) under the stream cap,
+// least loaded first. A
 // session that is being replaced (Draining) is used only when nothing else is
 // there: between the old session being flagged and the new one coming up there
 // can be a moment with no other session, and a stream then is better served
 // by the old one than refused.
-func (h *Hub) candidates() []*Session {
+func (h *Hub) pick(realtime bool) []*Session {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var out, drain []*Session
 	for _, s := range h.sessions {
-		if s.Mux.IsClosed() || s.Mux.NumStreams() >= h.maxStreams {
+		if s.Realtime.Load() != realtime || s.Mux.IsClosed() || s.Mux.NumStreams() >= h.maxStreams {
 			continue
 		}
 		if s.Draining.Load() {
@@ -254,39 +272,62 @@ func (h *Hub) UDPLevel() int {
 	defer h.mu.Unlock()
 	best := proto.UDPNone
 	for _, s := range h.sessions {
-		if s.UDP != nil && !s.Mux.IsClosed() && !s.Draining.Load() {
+		if s.UDP != nil && !s.Mux.IsClosed() && !s.Draining.Load() && !s.Realtime.Load() {
 			best = max(best, s.UDP())
 		}
 	}
 	return best
 }
 
+// RealtimeCount is the number of live realtime sessions.
+func (h *Hub) RealtimeCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, s := range h.sessions {
+		if s.Realtime.Load() {
+			n++
+		}
+	}
+	return n
+}
+
 // OpenUDP opens a KindUDP stream on the least loaded session whose exit announced
-// at least level need. It does not wait for the exit's reply byte: the first
-// datagram goes right behind the open header (one round trip for a DNS query),
-// and the caller reads the reply first (dgram.Options.ExpectReply).
-func (h *Hub) OpenUDP(ctx context.Context, payload string, need int) (net.Conn, error) {
+// at least level need. A realtime association goes to a realtime session when
+// there is one (SetRealtime gets a chance to bring one up first) and to an
+// ordinary session otherwise. It does not wait for the exit's reply byte: the
+// first datagram goes right behind the open header (one round trip for a DNS
+// query), and the caller reads the reply first (dgram.Options.ExpectReply).
+// onRT says whether the stream went to a realtime session.
+func (h *Hub) OpenUDP(ctx context.Context, payload string, need int, realtime bool) (st net.Conn, onRT bool, err error) {
+	cands := h.candidates()
+	if realtime {
+		if h.ensureRT != nil {
+			h.ensureRT(ctx)
+		}
+		cands = append(h.pick(true), cands...)
+	}
 	var lastErr error = ErrNoUDP
-	for _, s := range h.candidates() {
+	for _, s := range cands {
 		if s.UDP == nil || s.UDP() < need {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		st, err := s.Mux.OpenStream()
+		ys, err := s.Mux.OpenStream()
 		if err != nil {
 			lastErr = err
 			continue
 		}
-		_ = st.SetWriteDeadline(time.Now().Add(h.replyTimeout))
-		if err := proto.WriteOpen(st, proto.OpenHeader{Kind: proto.KindUDP, Payload: payload}); err != nil {
-			_ = st.Close()
+		_ = ys.SetWriteDeadline(time.Now().Add(h.replyTimeout))
+		if err := proto.WriteOpen(ys, proto.OpenHeader{Kind: proto.KindUDP, Payload: payload}); err != nil {
+			_ = ys.Close()
 			lastErr = err
 			continue
 		}
-		_ = st.SetWriteDeadline(time.Time{})
-		return mux.Stream{Stream: st}, nil
+		_ = ys.SetWriteDeadline(time.Time{})
+		return mux.Stream{Stream: ys}, s.Realtime.Load(), nil
 	}
-	return nil, lastErr
+	return nil, false, lastErr
 }

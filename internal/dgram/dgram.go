@@ -157,6 +157,8 @@ type Options struct {
 	ExpectReply bool
 	// Counters, when set, are added to as well as the association's own.
 	Counters *Counters
+	// OnSend, when set, hears the payload size of every datagram given to Send.
+	OnSend func(size int)
 }
 
 // ErrRefused is the association's error when the exit refused the stream.
@@ -170,6 +172,7 @@ type Assoc struct {
 	once    sync.Once
 	err     atomic.Pointer[error]
 	shared  *Counters
+	onSend  func(int)
 	own     Counters
 	last    atomic.Int64 // unix nanos of the last datagram either way
 }
@@ -182,6 +185,7 @@ func New(st net.Conn, o Options) *Assoc {
 		in:     NewQueue(o.QueueLen, o.QueueBytes),
 		done:   make(chan struct{}),
 		shared: o.Counters,
+		onSend: o.OnSend,
 	}
 	drop := func() {
 		a.own.Drops.Add(1)
@@ -209,6 +213,9 @@ func (a *Assoc) Send(d Datagram) {
 	default:
 	}
 	a.touch()
+	if a.onSend != nil {
+		a.onSend(len(d.Data))
+	}
 	a.out.Push(d)
 }
 
