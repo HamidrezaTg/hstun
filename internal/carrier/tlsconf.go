@@ -25,8 +25,9 @@ func (o Options) NetDialer(timeout, keepAlive time.Duration) net.Dialer {
 
 // Options describe how a client reaches the server.
 type Options struct {
-	Server   string // host:port used in URLs and the Host header
-	Connect  string // optional ip:port to dial instead of Server
+	Server string // host:port used in URLs and the Host header
+	// Edges, when set, are the ip:port addresses dialed instead of Server (`connect`).
+	Edges    *Edges
 	SNI      string // TLS server name; defaults to the host of Server
 	WSPath   string
 	HTTPPath string
@@ -38,7 +39,7 @@ type Options struct {
 	// NoCookies makes the http carrier send its metadata in the old X-Hs-* headers
 	// (a hello without the cookie marker). For tests of old-server behaviour.
 	NoCookies bool
-	// Tuning adapts the chunk sizes between sessions (chunk mode); nil keeps them fixed.
+	// Tuning adapts the chunk sizes (chunk mode); nil keeps them fixed.
 	Tuning *ChunkTuning
 	// UserAgent is sent on every request; empty means the one that matches Fingerprint (see UA).
 	UserAgent string

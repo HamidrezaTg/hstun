@@ -130,7 +130,7 @@ func buildConfig(profileJSON string) (*config.ClientFile, *profile, error) {
 	}
 	cl.TLSVerify = orStr(c.TLS, "system")
 	cl.SPKISHA256 = c.SPKI
-	cl.Connect, cl.SNI = p.Connect, p.SNI
+	cl.Connect, cl.SNI = config.ParseAddrList(p.Connect), p.SNI
 	cl.Conns = 2
 	if p.Conns > 0 {
 		cl.Conns = p.Conns

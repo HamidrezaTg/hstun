@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"io"
+	"log"
 	"math/big"
 	mrand "math/rand/v2"
 	"net"
@@ -306,4 +307,183 @@ func FlakyBudgetProxy(t testing.TB, target string, upBudget, downBudget, blackho
 		}
 	}()
 	return l.Addr().String(), cuts
+}
+
+// Outage modes for SwitchProxy.
+const (
+	Pass      int32 = iota // forward normally
+	Reset                  // accept and close at once (a refused or reset connection)
+	Blackhole              // accept and never answer (a dial or TLS handshake that times out)
+)
+
+// SwitchProxy is a TCP forwarder whose behaviour for new connections can be
+// switched at run time, to imitate an outage made of connection-level failures
+// (resets, handshakes that never finish) on an otherwise healthy path. Switching
+// away from Pass also severs the connections already open.
+func SwitchProxy(t testing.TB, target string) (addr string, set func(mode int32)) {
+	t.Helper()
+	raw, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { raw.Close() })
+	l := &tracking{Listener: raw}
+	var mode atomic.Int32
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			switch mode.Load() {
+			case Reset:
+				if tc, ok := c.(*net.TCPConn); ok {
+					_ = tc.SetLinger(0)
+				}
+				c.Close()
+				continue
+			case Blackhole:
+				go func() { _, _ = io.Copy(io.Discard, c) }()
+				continue
+			}
+			go func() {
+				s, err := net.Dial("tcp", target)
+				if err != nil {
+					c.Close()
+					return
+				}
+				go func() { _, _ = io.Copy(s, c); s.Close() }()
+				_, _ = io.Copy(c, s)
+				c.Close()
+			}()
+		}
+	}()
+	return l.Addr().String(), func(m int32) {
+		mode.Store(m)
+		if m != Pass {
+			l.kill()
+		}
+	}
+}
+
+// CDN is a TLS-terminating reverse proxy in front of the tunnel server (see
+// NewCDN) that can answer every request with an error status (a CDN 502/524
+// burst while the origin or its tunnel restarts) and records the largest
+// request and response bodies it carried.
+type CDN struct {
+	Addr, Cert string
+	status     atomic.Int32
+	maxUp      atomic.Int64
+	maxDown    atomic.Int64
+}
+
+// SetStatus makes every request get this status (0 = forward normally).
+func (c *CDN) SetStatus(s int) { c.status.Store(int32(s)) }
+
+// TakeMax returns the largest request and response bodies since the last call.
+func (c *CDN) TakeMax() (up, down int64) { return c.maxUp.Swap(0), c.maxDown.Swap(0) }
+
+func storeMax(v *atomic.Int64, n int64) {
+	for {
+		c := v.Load()
+		if n <= c || v.CompareAndSwap(c, n) {
+			return
+		}
+	}
+}
+
+// NewCDN starts a CDN in front of origin (an https host:port, not verified).
+func NewCDN(t testing.TB, origin string) *CDN {
+	t.Helper()
+	c := &CDN{}
+	var keyPath string
+	c.Cert, keyPath = Cert(t)
+	u, _ := url.Parse("https://" + origin)
+	rp := httputil.NewSingleHostReverseProxy(u)
+	rp.Transport = &http.Transport{
+		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}},
+		ForceAttemptHTTP2: false,
+		TLSNextProto:      map[string]func(string, *tls.Conn) http.RoundTripper{},
+	}
+	rp.FlushInterval = -1
+	rp.ErrorLog = log.New(io.Discard, "", 0) // a client that gave a request up is normal here
+	rp.ModifyResponse = func(r *http.Response) error {
+		storeMax(&c.maxDown, r.ContentLength)
+		return nil
+	}
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s := c.status.Load(); s != 0 {
+			_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 1<<20))
+			http.Error(w, "error code: 502", int(s))
+			return
+		}
+		storeMax(&c.maxUp, r.ContentLength)
+		rp.ServeHTTP(w, r)
+	})
+	cert, err := tls.LoadX509KeyPair(c.Cert, keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := tls.NewListener(raw, &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"http/1.1"}})
+	srv := &http.Server{Handler: h}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+	c.Addr = l.Addr().String()
+	return c
+}
+
+// CutProxy is a TCP forwarder that closes every connection once it has carried
+// more than upBudget bytes upstream or downBudget bytes downstream: a path that
+// cuts long connections and says so (the WebSocket through a CDN from Iran came
+// up and was closed again within seconds).
+func CutProxy(t testing.TB, target string, upBudget, downBudget int) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				s, err := net.Dial("tcp", target)
+				if err != nil {
+					c.Close()
+					return
+				}
+				cut := func(dst, src net.Conn, budget int) {
+					defer dst.Close()
+					defer src.Close()
+					buf := make([]byte, 16*1024)
+					sent := 0
+					for {
+						n, err := src.Read(buf)
+						if n > 0 {
+							if sent+n > budget {
+								return
+							}
+							if _, werr := dst.Write(buf[:n]); werr != nil {
+								return
+							}
+							sent += n
+						}
+						if err != nil {
+							return
+						}
+					}
+				}
+				go cut(s, c, upBudget)
+				cut(c, s, downBudget)
+			}()
+		}
+	}()
+	return l.Addr().String()
 }

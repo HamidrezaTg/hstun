@@ -16,6 +16,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -47,6 +48,13 @@ type Client struct {
 	drain time.Duration
 
 	pick *picker
+	// tuning is the chunk carrier's sizes (shared by every session).
+	tuning *carrier.ChunkTuning
+
+	endMu   sync.Mutex
+	ends    map[string]int64 // session end reasons, counted
+	lastEnd *sessionEnd
+
 	// fresh counts sessions that are up and not being replaced; an exit-role session that is
 	// being replaced still takes streams when this is zero (the replacement is not up yet).
 	fresh atomic.Int32
@@ -95,14 +103,22 @@ func New(cfg *config.ClientFile, logger *slog.Logger) (*Client, error) {
 	c := &Client{
 		cfg: cfg, log: logger, key: key, ping: ping, idle: idle, stagger: stagger, drain: drain,
 		opts: carrier.Options{
-			Server: cfg.Client.Server, Connect: cfg.Client.Connect, SNI: sni,
+			Server: cfg.Client.Server, Edges: carrier.NewEdges(cfg.Client.Connect), SNI: sni,
 			WSPath: cfg.Client.WSPath, HTTPPath: cfg.Client.HTTPPath, TLS: tc, UserAgent: cfg.Client.UserAgent,
 			Fingerprint: cfg.Client.TLSFingerprint, Fragment: cfg.Client.TLSFragment,
 			ChunkUp:   cfg.Client.ChunkUpBytes,
 			ChunkDown: cfg.Client.ChunkDownBytes, ChunkPar: cfg.Client.ChunkParallel,
 		},
 	}
-	c.opts.Tuning = carrier.NewChunkTuning(min(orInt(cfg.Client.ChunkUpBytes, httpmode.DefaultChunkUp), 64<<10), min(orInt(cfg.Client.ChunkDownBytes, httpmode.DefaultChunkDown), 128<<10))
+	c.tuning = carrier.NewChunkTuning(min(orInt(cfg.Client.ChunkUpBytes, httpmode.DefaultChunkUp), 64<<10), min(orInt(cfg.Client.ChunkDownBytes, httpmode.DefaultChunkDown), 128<<10))
+	c.opts.Tuning = c.tuning
+	c.ends = map[string]int64{}
+	if len(cfg.Client.Connect) > 0 {
+		logger.Info("dialing instead of the server name", "connect", strings.Join(cfg.Client.Connect, ","))
+	}
+	if f := cfg.Client.TLSFragment; f == "record" || f == "both" {
+		logger.Warn("tls_fragment = \""+f+"\" broke a real path (the session came up, then no data moved); use \"tcp\" unless you tested this one", "tls_fragment", f)
+	}
 	order := []string{cfg.Client.Carrier}
 	if cfg.Client.Carrier == "auto" {
 		order = defaultAutoOrder
@@ -159,6 +175,40 @@ func (c *Client) Reconnect() {
 	if c.hub != nil {
 		c.hub.CloseAll()
 	}
+}
+
+// ChunkTuning is the chunk carrier's current sizes (shared by every session).
+func (c *Client) ChunkTuning() *carrier.ChunkTuning { return c.tuning }
+
+// SessionEnds counts the reasons sessions ended (see carrier.End*).
+func (c *Client) SessionEnds() map[string]int64 {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+	out := make(map[string]int64, len(c.ends))
+	for k, v := range c.ends {
+		out[k] = v
+	}
+	return out
+}
+
+// Edges is the scored `connect` list (nil when the server name is dialed).
+func (c *Client) Edges() *carrier.Edges { return c.opts.Edges }
+
+// sessionEnd is the last session end, for /stats.
+type sessionEnd struct {
+	Slot    int       `json:"slot"`
+	Carrier string    `json:"carrier"`
+	At      time.Time `json:"at"`
+	Lived   float64   `json:"lived_seconds"`
+	carrier.EndInfo
+	Err string `json:"err,omitempty"`
+}
+
+func (c *Client) noteEnd(e *sessionEnd) {
+	c.endMu.Lock()
+	c.ends[e.Reason]++
+	c.lastEnd = e
+	c.endMu.Unlock()
 }
 
 // Carrier is the carrier in use now (with carrier = "auto" it changes).
@@ -219,6 +269,10 @@ func (c *Client) Run(ctx context.Context) {
 	if c.pick.auto() {
 		bg.Add(1)
 		go func() { defer bg.Done(); c.probeLoop(ctx) }()
+	}
+	if e := c.opts.Edges; e != nil && e.Len() > 1 {
+		bg.Add(1)
+		go func() { defer bg.Done(); c.edgeLoop(ctx) }()
 	}
 	bg.Add(1)
 	go func() {
@@ -284,10 +338,16 @@ func (c *Client) slot(ctx, hard context.Context, i int) {
 	for ctx.Err() == nil {
 		start := time.Now()
 		name, _ := c.pick.current()
-		up, err := c.session(hard, i, name)
+		res, err := c.session(hard, i, name)
+		up := res.up
 		if ctx.Err() != nil {
 			return
 		}
+		end := &sessionEnd{Slot: i, Carrier: name, At: time.Now(), Lived: time.Since(start).Seconds(), EndInfo: res.end}
+		if err != nil {
+			end.Err = err.Error()
+		}
+		c.noteEnd(end)
 		if errors.Is(err, errRotated) { // planned replacement of an old session: dial the next at once
 			backoff = time.Second
 			select {
@@ -297,18 +357,38 @@ func (c *Client) slot(ctx, hard context.Context, i int) {
 			}
 			continue
 		}
+		switched := false
+		// A persistent carrier (ws, http) whose session came up and died soon after,
+		// in the middle of moving data, met a path that cuts long connections (a CDN
+		// from Iran): go straight to chunk instead of trying the next one in turn.
+		if c.pick.auto() && up && name != "chunk" && res.end.Reason != carrier.EndCarrier && time.Since(start) < autoCutWindow && res.moved >= autoCutBytes {
+			switched = c.pick.cut(name)
+		}
 		// A carrier counts as working only after its session stayed up for autoSoak (the
 		// session reports that itself); one that dies sooner counts against it.
-		if c.pick.auto() && (!up || time.Since(start) < autoSoak()) {
-			if c.pick.report(name, false) {
-				backoff = time.Second // fresh start on the new carrier
-			}
+		if !switched && c.pick.auto() && (!up || time.Since(start) < autoSoak()) {
+			switched = c.pick.report(name, false)
+		}
+		if switched {
+			backoff = time.Second // fresh start on the new carrier
 		}
 		if time.Since(start) > time.Minute {
 			backoff = time.Second // it was healthy for a while
 		}
 		wait := backoff/2 + time.Duration(rand.Int64N(int64(backoff)))
-		c.log.Warn("session ended", "slot", i, "err", errString(err), "retry_in", wait.Round(time.Millisecond))
+		args := []any{"slot", i, "carrier", name, "reason", end.Reason}
+		if end.Cause != "" {
+			args = append(args, "cause", end.Cause, "shrunk", end.Shrunk)
+		}
+		if name == "chunk" {
+			st := c.tuning.Stats()
+			args = append(args, "chunk_up", st.Up, "chunk_down", st.Down)
+		}
+		if e := c.opts.Edges; e != nil {
+			args = append(args, "edge", e.Pick())
+		}
+		args = append(args, "lived", time.Since(start).Round(time.Second).String(), "err", errString(err), "retry_in", wait.Round(time.Millisecond))
+		c.log.Warn("session ended", args...)
 		select {
 		case <-ctx.Done():
 			return
@@ -357,9 +437,36 @@ func errString(err error) string {
 	return err.Error()
 }
 
+// counted is the sealed carrier conn with a byte count (what the session moved).
+type counted struct {
+	seal.Conn
+	n       *atomic.Int64
+	timeout *atomic.Bool // a read timed out: nothing arrived for mux.ReadIdle
+}
+
+func (c counted) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.n.Add(int64(n))
+	if err != nil && netx.IsTimeout(err) {
+		c.timeout.Store(true)
+	}
+	return n, err
+}
+
+func (c counted) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.n.Add(int64(n))
+	return n, err
+}
+
 // dialCarrier opens one carrier session, runs the handshake and seals the
-// stream with the session key.
+// stream with the session key. raw is the carrier conn under the seal.
 func (c *Client) dialCarrier(ctx context.Context, name string) (seal.Conn, error) {
+	s, _, err := c.dialCarrierRaw(ctx, name)
+	return s, err
+}
+
+func (c *Client) dialCarrierRaw(ctx context.Context, name string) (seal.Conn, net.Conn, error) {
 	dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	var conn net.Conn
@@ -370,17 +477,17 @@ func (c *Client) dialCarrier(ctx context.Context, name string) (seal.Conn, error
 	if name == "http" || name == "chunk" {
 		conn, sk, err = httpmode.Dial(dctx, opts, c.key, c.helloName())
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	} else {
 		if conn, err = ws.Dial(dctx, opts); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 		res, err := proto.ClientHandshake(conn, c.key, proto.CarrierWS, c.helloName())
 		if err != nil {
 			_ = conn.Close()
-			return nil, fmt.Errorf("handshake: %w", err)
+			return nil, nil, fmt.Errorf("handshake: %w", err)
 		}
 		_ = conn.SetDeadline(time.Time{})
 		sk = res.SessionKey
@@ -388,24 +495,34 @@ func (c *Client) dialCarrier(ctx context.Context, name string) (seal.Conn, error
 	sealed, err := seal.Wrap(conn, sk, true)
 	if err != nil {
 		_ = conn.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	pad := c.cfg.Client.Padding
 	if pad == "" {
 		pad = seal.PadLight
 	}
 	sealed.SetPadding(pad)
-	return sealed, nil
+	return sealed, conn, nil
 }
 
-// session runs one carrier session on the carrier the picker named. up is
-// true when the session got established.
-func (c *Client) session(ctx context.Context, slot int, name string) (up bool, err error) {
+// sessResult is what one session run reports to its slot.
+type sessResult struct {
+	up    bool            // the session got established
+	moved int64           // bytes it carried (both directions, sealed)
+	end   carrier.EndInfo // why it ended
+}
+
+// session runs one carrier session on the carrier the picker named.
+func (c *Client) session(ctx context.Context, slot int, name string) (res sessResult, err error) {
 	_, changed := c.pick.current()
-	conn, err := c.dialCarrier(ctx, name)
+	sealed, raw, err := c.dialCarrierRaw(ctx, name)
 	if err != nil {
-		return false, err
+		res.end.Reason = carrier.EndDialFailed
+		return res, err
 	}
+	var moved atomic.Int64
+	var timedOut atomic.Bool
+	conn := counted{Conn: sealed, n: &moved, timeout: &timedOut}
 	var mopts []mux.Option
 	if carrierID(name) == proto.CarrierHTTP {
 		mopts = append(mopts, mux.SlowCarrier())
@@ -413,16 +530,41 @@ func (c *Client) session(ctx context.Context, slot int, name string) (up bool, e
 	ms, err := mux.Dialer(conn, c.ping, mopts...)
 	if err != nil {
 		_ = conn.Close()
-		return false, err
+		res.end.Reason = carrier.EndDialFailed
+		return res, err
+	}
+	res.up = true
+	var why atomic.Pointer[string] // set when this side ends the session on purpose
+	endOn := func(r string) { why.CompareAndSwap(nil, &r); _ = ms.Close() }
+	// finish fills in why the session ended: on purpose here, or what the carrier saw.
+	finish := func() {
+		res.moved = moved.Load()
+		if r := why.Load(); r != nil {
+			res.end.Reason = *r
+			return
+		}
+		if en, ok := raw.(carrier.Ender); ok {
+			res.end = en.EndInfo(4 * time.Second)
+		}
+		if res.end.Reason == "" || res.end.Reason == carrier.EndClosed {
+			res.end.Reason = carrier.EndClosed
+			if timedOut.Load() {
+				res.end.Reason = carrier.EndKeepalive
+			}
+		}
 	}
 	role := c.cfg.Client.Role
-	c.log.Info("session up", "slot", slot, "carrier", name, "role", role)
+	args := []any{"slot", slot, "carrier", name, "role", role}
+	if e := c.opts.Edges; e != nil {
+		args = append(args, "edge", e.Pick())
+	}
+	c.log.Info("session up", args...)
 	go func() {
 		select {
 		case <-ctx.Done():
-			_ = ms.Close()
+			endOn(carrier.EndStopped)
 		case <-changed: // a better (or another) carrier was chosen: end this session so the slot redials on it
-			_ = ms.Close()
+			endOn(carrier.EndCarrier)
 		case <-ms.CloseChan():
 		}
 	}()
@@ -481,7 +623,8 @@ func (c *Client) session(ctx context.Context, slot int, name string) (up bool, e
 	select {
 	case err := <-done:
 		_ = conn.Close()
-		return true, err
+		finish()
+		return res, err
 	case <-rotate:
 	}
 	// Planned replacement: stop taking new streams here, let the ones running finish.
@@ -514,7 +657,54 @@ func (c *Client) session(ctx context.Context, slot int, name string) (up bool, e
 		<-done
 		_ = conn.Close()
 	}()
-	return true, errRotated
+	res.moved = moved.Load()
+	res.end.Reason = carrier.EndRotated
+	return res, errRotated
+}
+
+// edgeProbeEvery is how often the `connect` addresses not in use are tried
+// (one TLS handshake each), so the client can move to a clearly faster one and
+// knows where to go when the current one fails. A variable: tests shorten it.
+var edgeProbeEvery = 5 * time.Minute
+
+// edgeLoop probes the other `connect` addresses now and then.
+func (c *Client) edgeLoop(ctx context.Context) {
+	t := time.NewTicker(edgeProbeEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		for _, a := range c.opts.Edges.Others() {
+			d, err := c.handshakeTo(ctx, a)
+			if ctx.Err() != nil {
+				return
+			}
+			c.opts.Edges.Probed(a, d, err)
+		}
+	}
+}
+
+// handshakeTo dials addr and runs the TLS handshake the carriers use (same
+// SNI and fingerprint), then closes. It returns the time both took.
+func (c *Client) handshakeTo(ctx context.Context, addr string) (time.Duration, error) {
+	d := c.opts.NetDialer(5*time.Second, 0)
+	t0 := time.Now()
+	raw, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return 0, err
+	}
+	defer raw.Close()
+	hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tc, err := c.opts.Handshake(hctx, raw)
+	if err != nil {
+		return 0, err
+	}
+	_ = tc.Close()
+	return time.Since(t0), nil
 }
 
 // probeLoop, while the client sits on a carrier that is not the first choice,
@@ -558,18 +748,44 @@ func (c *Client) serveAdmin(ctx context.Context, addr string) {
 	h := http.NewServeMux()
 	h.HandleFunc("/stats", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"role":           c.cfg.Client.Role,
-			"sessions":       c.hub.Snapshot(),
-			"streams_opened": c.entry.Streams.Load(),
-			"stream_errors":  c.entry.StreamErr.Load(),
-			"carrier_mode":   c.cfg.Client.Carrier,
-			"carrier":        currentName(c.pick),
-		})
+		_ = json.NewEncoder(w).Encode(c.stats())
 	})
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	_ = srv.Serve(l)
+}
+
+// stats is the /stats document of an entry-role client.
+func (c *Client) stats() map[string]any {
+	m := map[string]any{
+		"role":           c.cfg.Client.Role,
+		"sessions":       c.hub.Snapshot(),
+		"streams_opened": c.entry.Streams.Load(),
+		"stream_errors":  c.entry.StreamErr.Load(),
+		"carrier_mode":   c.cfg.Client.Carrier,
+		"carrier":        currentName(c.pick),
+		"session_ends":   c.SessionEnds(),
+	}
+	c.endMu.Lock()
+	if c.lastEnd != nil {
+		m["last_session_end"] = *c.lastEnd
+	}
+	c.endMu.Unlock()
+	if c.cfg.Client.Carrier == "chunk" || c.pick.has("chunk") {
+		m["chunk"] = c.tuning.Stats()
+	}
+	if e := c.opts.Edges; e != nil {
+		list, sw := e.Stats()
+		m["edges"] = list
+		m["edge_switches"] = sw
+		for _, x := range list {
+			if x.InUse {
+				m["edge"] = x.Addr
+				m["edge_score_ms"] = x.Score
+			}
+		}
+	}
+	return m
 }
 
 // OpenForTest opens a forward stream by name (entry role); for loopback tests.

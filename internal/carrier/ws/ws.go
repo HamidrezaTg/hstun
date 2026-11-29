@@ -60,22 +60,7 @@ func Dial(ctx context.Context, o carrier.Options) (net.Conn, error) {
 		// net/http drops ALPN from the ClientHello for websocket upgrades. A
 		// browser always sends it, so the TLS handshake is done here instead.
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if o.Connect != "" {
-				addr = o.Connect
-			}
-			raw, err := d.DialContext(ctx, network, addr)
-			if err != nil {
-				return nil, err
-			}
-			netx.Tune(raw)
-			hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			conn, err := o.Handshake(hctx, raw)
-			if err != nil {
-				_ = raw.Close()
-				return nil, err
-			}
-			return conn, nil
+			return o.DialTLS(ctx, network, addr, d, 10*time.Second)
 		},
 		TLSHandshakeTimeout: 10 * time.Second,
 		ForceAttemptHTTP2:   false,

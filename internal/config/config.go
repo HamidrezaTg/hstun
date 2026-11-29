@@ -110,11 +110,13 @@ type ClientFile struct {
 }
 
 type ClientSection struct {
-	Role    string `toml:"role"` // exit (default) or entry
-	Server  string `toml:"server"`
-	Connect string `toml:"connect"`
-	SNI     string `toml:"sni"`
-	Carrier string `toml:"carrier"` // ws, http, chunk (the http carrier with one connection per request) or auto (fail over ws, http, chunk)
+	Role   string `toml:"role"` // exit (default) or entry
+	Server string `toml:"server"`
+	// Connect is dialed instead of resolving the server name: one "ip:port" or a
+	// list of them (scored, with failover; see docs/config-reference.md).
+	Connect AddrList `toml:"connect"`
+	SNI     string   `toml:"sni"`
+	Carrier string   `toml:"carrier"` // ws, http, chunk (the http carrier with one connection per request) or auto (fail over ws, http, chunk)
 	// AutoOrder is the order tried by carrier = "auto" (default ws, http, chunk).
 	AutoOrder []string `toml:"auto_order"`
 	Conns     int      `toml:"conns"`
@@ -401,10 +403,18 @@ func (f *ClientFile) validate() error {
 			return fmt.Errorf("client: user_token: %w", err)
 		}
 	}
-	if c.Connect != "" {
-		if _, _, err := net.SplitHostPort(c.Connect); err != nil {
-			return fmt.Errorf("client: connect: %w", err)
+	if len(c.Connect) > 32 {
+		return errors.New("client: connect lists more than 32 addresses")
+	}
+	seenAddr := map[string]bool{}
+	for _, a := range c.Connect {
+		if _, _, err := net.SplitHostPort(a); err != nil {
+			return fmt.Errorf("client: connect %q: %w", a, err)
 		}
+		if seenAddr[a] {
+			return fmt.Errorf("client: connect lists %q twice", a)
+		}
+		seenAddr[a] = true
 	}
 	if !carrier.ValidFragment(c.TLSFragment) {
 		return fmt.Errorf("client: tls_fragment must be off, tcp, record or both, got %q", c.TLSFragment)
@@ -538,4 +548,41 @@ func loopbackListen(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// AddrList is a TOML value that is either one string or an array of strings
+// (`connect = "1.2.3.4:443"` and `connect = ["1.2.3.4:443", "5.6.7.8:443"]`).
+// A single string may also hold a comma-separated list. Empty entries are dropped.
+type AddrList []string
+
+// ParseAddrList splits a comma-separated list.
+func ParseAddrList(s string) AddrList {
+	var out AddrList
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// UnmarshalTOML accepts a string or an array of strings.
+func (l *AddrList) UnmarshalTOML(v any) error {
+	switch x := v.(type) {
+	case string:
+		*l = ParseAddrList(x)
+	case []any:
+		var out AddrList
+		for _, e := range x {
+			s, ok := e.(string)
+			if !ok {
+				return fmt.Errorf("connect: %v is not a string", e)
+			}
+			out = append(out, ParseAddrList(s)...)
+		}
+		*l = out
+	default:
+		return fmt.Errorf("connect must be a string or an array of strings, got %T", v)
+	}
+	return nil
 }

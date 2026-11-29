@@ -70,7 +70,7 @@ func newMetaRig(t *testing.T) *metaRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.opts = carrier.Options{Server: strings.TrimPrefix(ts.URL, "https://"), Connect: "", SNI: "localhost", HTTPPath: r.path, TLS: tc, Fingerprint: "go"}
+	r.opts = carrier.Options{Server: strings.TrimPrefix(ts.URL, "https://"), SNI: "localhost", HTTPPath: r.path, TLS: tc, Fingerprint: "go"}
 	return r
 }
 

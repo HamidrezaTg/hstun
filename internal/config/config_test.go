@@ -395,3 +395,36 @@ func TestStealthKeysConfig(t *testing.T) {
 		t.Error("server padding loud accepted")
 	}
 }
+
+// connect: one string (as before), an array, or a comma list in one string.
+func TestConnectList(t *testing.T) {
+	base := "[client]\nserver=\"h.example:443\"\nsecret_file=\"s\"\n"
+	for _, tc := range []struct {
+		line string
+		want []string
+	}{
+		{"", nil},
+		{"connect=\"104.16.0.1:443\"\n", []string{"104.16.0.1:443"}},
+		{"connect=[\"104.16.0.1:443\", \"104.21.43.22:443\"]\n", []string{"104.16.0.1:443", "104.21.43.22:443"}},
+		{"connect=\"104.16.0.1:443, 104.21.43.22:443\"\n", []string{"104.16.0.1:443", "104.21.43.22:443"}},
+		{"connect=\"[2606:4700::1]:443\"\n", []string{"[2606:4700::1]:443"}},
+	} {
+		f, err := LoadClient(write(t, base+tc.line))
+		if err != nil {
+			t.Fatalf("%q: %v", tc.line, err)
+		}
+		if strings.Join(f.Client.Connect, "|") != strings.Join(tc.want, "|") {
+			t.Fatalf("%q: got %v", tc.line, f.Client.Connect)
+		}
+	}
+	for _, bad := range []string{
+		"connect=\"104.16.0.1\"\n",                           // no port
+		"connect=[\"104.16.0.1:443\", 7]\n",                  // not a string
+		"connect=443\n",                                      // not a string
+		"connect=[\"104.16.0.1:443\", \"104.16.0.1:443\"]\n", // twice
+	} {
+		if _, err := LoadClient(write(t, base+bad)); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+}

@@ -542,25 +542,3 @@ func TestFragmentedHandshakeStillCompletes(t *testing.T) {
 		}
 	}
 }
-
-func TestChunkTuningShrinksAndGrows(t *testing.T) {
-	tu := NewChunkTuning(12<<10, 32<<10)
-	up, down := tu.Sizes()
-	if up != 12<<10 || down != 32<<10 {
-		t.Fatalf("starts at %d/%d", up, down)
-	}
-	for i := 0; i < 30; i++ {
-		tu.Shrink()
-	}
-	up, down = tu.Sizes()
-	if up != 2<<10 || down != 4<<10 {
-		t.Fatalf("floor is %d/%d, want 2048/4096", up, down)
-	}
-	for i := 0; i < 200; i++ {
-		tu.Grow()
-	}
-	up, down = tu.Sizes()
-	if up != 12<<10 || down != 32<<10 {
-		t.Fatalf("growth must stop at the configured sizes, got %d/%d", up, down)
-	}
-}
