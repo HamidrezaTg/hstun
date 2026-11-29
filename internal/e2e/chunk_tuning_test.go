@@ -48,7 +48,9 @@ func sessionIDs(e *env) map[uint64]bool {
 // sizes while it runs (x1.5 every growAfter), and the bigger chunks are used by the
 // same session, without replacing it.
 func TestChunkSizesRecoverWhileTheSessionRuns(t *testing.T) {
-	t.Cleanup(carrier.SetTuningTiming(300*time.Millisecond, time.Hour, 0, 50*time.Millisecond))
+	// No growth while the shrunk size is checked: on a slow machine the 256 KB round trip below takes longer than
+	// one growth step, and a grown chunk would look like the shrink was not applied.
+	t.Cleanup(carrier.SetTuningTiming(time.Hour, time.Hour, 0, 50*time.Millisecond))
 	e := startServer(t, []string{"ws", "http"})
 	cdn := testutil.NewCDN(t, e.tunnel)
 	c := e.startChunkClient(t, cdn.Addr, cdn.Cert)
@@ -72,6 +74,7 @@ func TestChunkSizesRecoverWhileTheSessionRuns(t *testing.T) {
 	}
 	// A healthy run brings them back to the configured sizes in bounded time
 	// (6 steps of x1.5 at 300 ms each here).
+	t.Cleanup(carrier.SetTuningTiming(300*time.Millisecond, time.Hour, 0, 50*time.Millisecond))
 	stop := make(chan struct{})
 	go func() {
 		for {
