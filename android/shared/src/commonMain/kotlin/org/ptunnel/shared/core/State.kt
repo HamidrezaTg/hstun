@@ -1,0 +1,88 @@
+package org.ptunnel.shared.core
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.ptunnel.shared.data.bool
+import org.ptunnel.shared.data.int
+import org.ptunnel.shared.data.long
+import org.ptunnel.shared.data.parseObject
+import org.ptunnel.shared.data.str
+
+enum class Phase { STOPPED, STARTING, CONNECTED, CONNECTING, STOPPING, FAILED }
+
+/** A tunnel that is connecting or connected (a failed one still shows its error). */
+fun isActive(p: Phase): Boolean = p != Phase.STOPPED && p != Phase.FAILED
+
+/** What the UI shows: phase, the core's counters, the last error. */
+data class Status(
+    val phase: Phase = Phase.STOPPED,
+    val profileId: String? = null,
+    val carrier: String = "",
+    val sessions: Int = 0,
+    val streams: Long = 0,
+    val streamErrors: Long = 0,
+    val dnsQueries: Long = 0,
+    val uptime: Long = 0,
+    /** The exit's UDP level (0 none, 1 DNS only, 2 all); null when the core does not report it (older core). */
+    val udpLevel: Int? = null,
+    /** UDP flows (VPN mode) or associations (proxy mode), datagrams out and in, datagrams dropped. */
+    val udpFlows: Long = 0,
+    val udpOut: Long = 0,
+    val udpIn: Long = 0,
+    val udpDrops: Long = 0,
+    val error: String? = null,
+)
+
+/**
+ * Process-wide facts the UI, the tile and the services share. They live as long as the process: after Android kills it,
+ * everything starts as false again, which is right because the services died with it. On the desktop "alive" means the
+ * app has started the core (there are no services).
+ */
+object AppState {
+    /** The UI is on screen (Android: MainActivity between onStart and onStop): only then is it worth polling the core every second. */
+    val uiVisible = MutableStateFlow(false)
+
+    /** Set in the services' onCreate / onDestroy: the truth about "is a tunnel service there". */
+    val vpnAlive = MutableStateFlow(false)
+    val proxyAlive = MutableStateFlow(false)
+}
+
+/** The tunnel's state as the UI sees it: phase and counters, and the log. Each app feeds it from its own core binding. */
+object CoreState {
+    private val _status = MutableStateFlow(Status())
+    val status: StateFlow<Status> = _status
+    private val _log = MutableStateFlow<List<String>>(emptyList())
+    val log: StateFlow<List<String>> = _log
+
+    /** "HH:mm:ss" now; each app sets it (common Kotlin has no clock formatting). */
+    var timeOfDay: () -> String = { "" }
+
+    fun addLog(line: String) {
+        val l = _log.value
+        _log.value = (if (l.size >= 500) l.drop(100) else l) + "${timeOfDay()} $line"
+    }
+
+    fun setPhase(p: Phase, profileId: String? = _status.value.profileId, error: String? = null) {
+        _status.value = _status.value.copy(phase = p, profileId = profileId, error = error)
+    }
+
+    /** Reads the core's Stats JSON into [status]. */
+    fun applyStats(json: String) {
+        val o = parseObject(json) ?: return
+        val s = _status.value
+        if (!o.bool("running")) return
+        val sessions = o.int("sessions")
+        val phase = when (s.phase) {
+            Phase.STARTING, Phase.CONNECTED, Phase.CONNECTING -> if (sessions > 0) Phase.CONNECTED else Phase.CONNECTING
+            else -> s.phase
+        }
+        _status.value = s.copy(
+            phase = phase, carrier = o.str("carrier"), sessions = sessions,
+            streams = o.long("streams"), streamErrors = o.long("stream_errors"),
+            dnsQueries = o.long("dns_queries"), uptime = o.long("uptime_s"),
+            udpLevel = if (o.containsKey("udp_level")) o.int("udp_level") else null,
+            udpFlows = if (o.containsKey("udp_flows")) o.long("udp_flows") else o.long("udp_assocs"),
+            udpOut = o.long("udp_out"), udpIn = o.long("udp_in"), udpDrops = o.long("udp_drops"),
+        )
+    }
+}

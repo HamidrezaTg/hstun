@@ -1,7 +1,10 @@
 .gradle/
 build/
-app/build/
+androidApp/build/
+shared/build/
+desktopApp/build/
 local.properties
-app/libs/*.aar
+androidApp/libs/*.aar
+desktopApp/native/
 *.keystore
 *.jks
