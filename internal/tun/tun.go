@@ -1,5 +1,3 @@
-//go:build linux
-
 // Package tun turns the packets of a TUN device (Android's VpnService, a
 // Linux tun) into tunnel streams: every TCP connection an app opens becomes
 // one hstun stream to the same address. DNS queries to port 53 go to the
@@ -28,7 +26,6 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
-	"gvisor.dev/gvisor/pkg/tcpip/link/fdbased"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv6"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
@@ -43,7 +40,7 @@ import (
 
 // Config says where the packets come from and where the flows go.
 type Config struct {
-	FD  int    // TUN file descriptor (IP packets, no ethernet header)
+	FD  int    // TUN file descriptor (IP packets, no ethernet header); Linux and Android, New only
 	MTU uint32 // 0 = 1500
 	// DialTCP opens the tunnel stream for one app connection ("ip:port").
 	DialTCP func(ctx context.Context, addr string) (net.Conn, error)
@@ -126,19 +123,8 @@ func (t *Stack) srcRealtime(src netip.AddrPort, mark bool) bool {
 
 const nicID tcpip.NICID = 1
 
-// New starts a stack on the TUN file descriptor in cfg.FD.
-func New(cfg Config) (*Stack, error) {
-	if cfg.MTU == 0 {
-		cfg.MTU = 1500
-	}
-	ep, err := fdbased.New(&fdbased.Options{FDs: []int{cfg.FD}, MTU: cfg.MTU})
-	if err != nil {
-		return nil, fmt.Errorf("tun: %v", err)
-	}
-	return NewWithEndpoint(ep, cfg)
-}
-
-// NewWithEndpoint starts a stack on any link endpoint (tests use a socket pair).
+// NewWithEndpoint starts a stack on any link endpoint (tests use a socket pair,
+// Windows a Wintun adapter through package internal/wintun).
 func NewWithEndpoint(ep stack.LinkEndpoint, cfg Config) (*Stack, error) {
 	if cfg.DialTCP == nil {
 		return nil, errors.New("tun: DialTCP is required")
