@@ -75,8 +75,8 @@ type clientConn struct {
 	attempt   time.Duration // timeout of one upstream request
 
 	ev      evidence
-	pool    *connPool      // chunk_reuse: the connections requests go on (nil: one per request)
-	bev     budgetEvidence // chunk_reuse: cuts on reused connections
+	pool    *connPool                       // chunk_reuse: the connections requests go on (nil: one per request)
+	bev     budgetEvidence                  // chunk_reuse: cuts on reused connections
 	end     atomic.Pointer[carrier.EndInfo] // why the session ended, once known
 	endDone chan struct{}                   // closed when end is final
 	stuckAt atomic.Int32                    // 0, or 1+Dir of the direction that got stuck
