@@ -226,7 +226,7 @@ MAX_MBIT="" MAX_NEW_STREAMS="" DRAIN_TIMEOUT="" TLS_FINGERPRINT="" PADDING="" TL
 SOCKS_EXIT="" UDP="" USERS="" USER_TOKEN="" USER_SUB="" USER_LABEL="" EXPIRES="" USER_MBIT=""
 SCAN_TRIES="" DOCTOR_RUNNING="" SCAN_ARGS=()
 FOLLOW=0 PURGE=0 ALL=0 IPV6="" FINISH=0 SECRET_OVERRIDE="" EDIT_MODE=0 FILE="" FILE_TEST=0 FORCE=0 RECONFIGURE=0 REINSTALL=0 NEW_CERT=0 CUSTOMIZE=0 SKIP_LOAD="" DRY_RUN=0 ADOPT_ONLY=""
-ADOPTED="" ADOPT_UNITS="" ADOPT_BIN=""
+ADOPTED="" ADOPT_UNITS="" ADOPT_BIN="" UMASTER="" UREVOKED=""
 
 set_paths() {
   ETC="$ETC_BASE/hstun${NAME:+-$NAME}"
@@ -295,15 +295,115 @@ users_on() { # switch on per-user keys and the SOCKS exit for this exit; restart
     info "per-user keys are on (restarted $UNIT-server; entries reconnect by themselves)"
   fi
 }
+user_paths() { # UMASTER and UREVOKED: the files this exit's server.toml names (a hand-made exit may keep them elsewhere), else the defaults
+  UMASTER="$ETC/user-master"; UREVOKED="$ETC/users-revoked"
+  [ -f "$ETC/server.toml" ] || return 0
+  local m r
+  if toml_has "$ETC/server.toml" server user_master_files; then
+    m=$(toml_val "$ETC/server.toml" user_master_files server | tr -d '[] ' | cut -d, -f1 | tr -d '"')
+    [ -n "$m" ] || die "cannot read user_master_files in $ETC/server.toml (a one-line array is expected); add users by hand there"
+    UMASTER=$m
+  fi
+  r=$(toml_val "$ETC/server.toml" users_revoked_file server)
+  if [ -n "$r" ]; then UREVOKED=$r; fi
+}
+toml_has() { # FILE SECTION KEY: true when KEY is set inside [SECTION]
+  awk -v want="$2" -v k="$3" '
+    /^[ \t]*\[/ { sec=$0; sub(/#.*$/, "", sec); gsub(/[][ \t]/, "", sec); next }
+    sec == want && $0 ~ "^[ \t]*" k "[ \t]*=" { found=1; exit }
+    END { exit !found }' "$1"
+}
+unit_user() { # the account the instance's hstun unit runs as (root when the unit names none)
+  local f u; f="$SYSTEMD_DIR/$(daemon_units | head -1)"
+  [ -n "$ADOPTED" ] || { echo "$SVC_USER"; return 0; }
+  u=$(sed -n 's/^User=//p' "$f" 2>/dev/null | head -1)
+  echo "${u:-root}"
+}
+# users_on for an adopted exit: its server.toml is never re-rendered, only edited in place (user key lines in
+# [server], [socks_exit] enabled), checked with the instance's own binary, restarted, and put back if anything fails
+users_on_adopted() {
+  local cfg="$ETC/server.toml" bin owner tmp bak made="" f msg u
+  bin=$(inst_bin); owner=$(unit_user)
+  user_paths
+  grep -Eq '^[[:space:]]*\[server\]' "$cfg" || die "$cfg has no [server] section; add the user key lines by hand"
+  if [ ! -s "$UMASTER" ]; then
+    "$bin" keygen -out "$UMASTER" >/dev/null || die "could not make $UMASTER"
+    own "$owner:$owner" "$UMASTER"; chmod 0600 "$UMASTER"; made="$made $UMASTER"
+  fi
+  if [ ! -e "$UREVOKED" ]; then
+    printf '# revoked user ids (hstun-ctl user revoke); the exit re-reads this file when it changes\n' >"$UREVOKED"
+    own "$owner:$owner" "$UREVOKED"; chmod 0600 "$UREVOKED"; made="$made $UREVOKED"
+  fi
+  tmp=$(mktemp)
+  # pass 1 (NR == FNR) notes what is there, pass 2 prints the file with the missing lines added after the section headers
+  awk -v m="$UMASTER" -v r="$UREVOKED" '
+    function hdr(l) { sub(/#.*$/, "", l); gsub(/[ \t]/, "", l); return l }
+    NR == FNR {
+      if ($0 ~ /^[ \t]*\[/) { sec=hdr($0); if (sec == "[socks_exit]") have_se=1; next }
+      if (sec == "[server]" && $0 ~ /^[ \t]*user_master_files[ \t]*=/) have_m=1
+      if (sec == "[server]" && $0 ~ /^[ \t]*users_revoked_file[ \t]*=/) have_r=1
+      if (sec == "[socks_exit]" && $0 ~ /^[ \t]*enabled[ \t]*=/) have_en=1
+      if (sec == "[socks_exit]" && $0 ~ /^[ \t]*udp[ \t]*=/) have_udp=1
+      next
+    }
+    /^[ \t]*\[/ {
+      sec=hdr($0); print
+      if (sec == "[server]") {
+        if (!have_m) print "user_master_files = [\"" m "\"]   # added by hstun-ctl user add"
+        if (!have_r) print "users_revoked_file = \"" r "\""
+      }
+      if (sec == "[socks_exit]") {
+        if (!have_en) print "enabled = true   # added by hstun-ctl user add (device apps)"
+        if (!have_udp) print "udp = \"dns\""
+      }
+      next
+    }
+    sec == "[socks_exit]" && /^[ \t]*enabled[ \t]*=/ && $0 !~ /=[ \t]*true([ \t]|#|$)/ { print "enabled = true   # was: " $0 " (hstun-ctl user add)"; next }
+    { print }
+    END {
+      if (!have_se) {
+        print ""
+        print "# added by hstun-ctl user add: device apps send each connection to its own destination;"
+        print "# private and loopback addresses and port 25 stay refused"
+        print "[socks_exit]"
+        print "enabled = true"
+        print "deny_private = true"
+        print "allow_ports = []"
+        print "udp = \"dns\""
+      }
+    }' "$cfg" "$cfg" >"$tmp" || { rm -f "$tmp"; die "could not read $cfg"; }
+  if [ "${HSTUN_TEST_FAIL_AT:-}" = user-edit ]; then echo 'bogus_key = 1' >>"$tmp"; fi # test hook: an edit the binary rejects
+  if cmp -s "$tmp" "$cfg"; then rm -f "$tmp"; USERS=1; SOCKS_EXIT=1; save_conf; return 0; fi
+  bak="$cfg.bak-$(date +%Y%m%d-%H%M%S)"
+  cp -p "$cfg" "$bak"
+  cat "$tmp" >"$cfg" # in place: owner and mode of the hand-made file stay
+  rm -f "$tmp"
+  info "edited $cfg for per-user keys (user_master_files, users_revoked_file, [socks_exit] enabled; backup: $bak)"
+  if ! msg=$("$bin" check -config "$cfg" -mode server 2>&1); then
+    cat "$bak" >"$cfg"
+    for f in $made; do rm -f "$f"; done
+    die "$bin check rejected the edited config ($(printf '%s' "$msg" | tail -1)); the previous $cfg is back and nothing was restarted"
+  fi
+  for u in $(daemon_units); do sysd restart "$u"; done
+  if ! health_ok; then
+    warn "the exit did not come back healthy with per-user keys: putting the previous config back"
+    cat "$bak" >"$cfg"
+    for f in $made; do rm -f "$f"; done
+    for u in $(daemon_units); do sysd restart "$u"; done
+    die "previous $cfg restored and restarted (the edited one was checked fine; see hstun-ctl logs)"
+  fi
+  USERS=1; SOCKS_EXIT=1; save_conf
+  info "per-user keys are on (restarted $(daemon_units | xargs); entries reconnect by themselves; backup: $bak)"
+}
 user_state() { # ID EXPIRES: active, expired or revoked
-  if grep -qs "^$1" "$ETC/users-revoked"; then echo revoked; return; fi
+  if grep -qs "^$1" "$UREVOKED"; then echo revoked; return; fi
   if [ "$2" != never ] && [ "$(date -u -d "$2" +%s 2>/dev/null || echo 0)" -le "$(date -u +%s)" ]; then echo expired; return; fi
   echo active
 }
 cmd_user() {
   need_root; set_paths; need_installed
   [ "$ROLE" = exit ] || die "users are added on an exit"
-  [ -z "$ADOPTED" ] || die "per-user keys need an exit installed by hstun-ctl (an adopted config is never rewritten). Add user_master_files and users_revoked_file to its server.toml by hand"
+  user_paths # an adopted exit may name other files; users.tsv, user-master and users-revoked made by hand are used as they are
   local db="$ETC/users.tsv" line id label created exp mbit
   case "$USER_SUB" in
     add)
@@ -311,13 +411,14 @@ cmd_user() {
       [[ "$USER_LABEL" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || die "a user name is 1-32 letters, digits, dot, dash or underscore"
       if [ -f "$db" ]; then
         while IFS=$'\t' read -r id label created exp mbit; do
+          case "$id" in "" | \#*) continue ;; esac
           [ "$label" = "$USER_LABEL" ] && [ "$(user_state "$id" "$exp")" = active ] && die "user $USER_LABEL exists (revoke it first, or pick another name)"
         done <"$db"
       fi
       [ -z "$USER_MBIT" ] || [[ "$USER_MBIT" =~ ^[0-9]+$ ]] || die "--mbit must be a whole number"
-      users_on
+      if [ -n "$ADOPTED" ]; then users_on_adopted; else users_on; fi
       local out tok sec
-      out=$("$BIN_DIR/hstun" userkey -master "$ETC/user-master" ${EXPIRES:+-expires "$EXPIRES"} ${USER_MBIT:+-mbit "$USER_MBIT"}) || die "could not make the user key"
+      out=$("$(inst_bin)" userkey -master "$UMASTER" ${EXPIRES:+-expires "$EXPIRES"} ${USER_MBIT:+-mbit "$USER_MBIT"}) || die "could not make the user key"
       id=$(sed -n 's/^id=//p' <<<"$out"); tok=$(sed -n 's/^token=//p' <<<"$out"); sec=$(sed -n 's/^secret=//p' <<<"$out"); exp=$(sed -n 's/^expires=//p' <<<"$out")
       [ -f "$db" ] || { : >"$db"; chmod 0600 "$db"; }
       printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$USER_LABEL" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$exp" "${USER_MBIT:-0}" >>"$db"
@@ -336,6 +437,7 @@ cmd_user() {
       [ -s "$db" ] || { info "no users yet (hstun-ctl user add NAME)"; return 0; }
       printf '%-14s %-20s %-22s %-22s %-6s %s\n' ID NAME CREATED EXPIRES MBIT STATE
       while IFS=$'\t' read -r id label created exp mbit; do
+        case "$id" in "" | \#*) continue ;; esac
         printf '%-14s %-20s %-22s %-22s %-6s %s\n' "$id" "$label" "$created" "$exp" "$mbit" "$(user_state "$id" "$exp")"
       done <"$db"
       ;;
@@ -344,10 +446,12 @@ cmd_user() {
       [ -s "$db" ] || die "no users"
       local hit=""
       while IFS=$'\t' read -r id label created exp mbit; do
+        case "$id" in "" | \#*) continue ;; esac
         { [ "$label" = "$USER_LABEL" ] || [ "$id" = "$USER_LABEL" ]; } && [ "$(user_state "$id" "$exp")" != revoked ] && hit="$hit $id"
       done <"$db"
       [ -n "$hit" ] || die "no active user named $USER_LABEL"
-      for id in $hit; do printf '%s  # %s, revoked %s\n' "$id" "$USER_LABEL" "$(date -u +%Y-%m-%d)" >>"$ETC/users-revoked"; done
+      toml_has "$ETC/server.toml" server users_revoked_file || die "$ETC/server.toml names no users_revoked_file, so a revocation would not reach the exit (user add turns per-user keys on)"
+      for id in $hit; do printf '%s  # %s, revoked %s\n' "$id" "$USER_LABEL" "$(date -u +%Y-%m-%d)" >>"$UREVOKED"; done
       info "revoked $USER_LABEL ($(echo "$hit" | xargs)); the exit closes its sessions within a few seconds"
       ;;
     *) die "usage: hstun-ctl user add NAME [--expires 30d] [--mbit N] | user list | user revoke NAME" ;;
