@@ -1,6 +1,38 @@
 # Plan: carry UDP (DNS, QUIC, calls), also through Cloudflare
 
-Status: plan only, written 2026-11-28. Nothing here is built. It follows the Android client plan, whose first version is TCP only.
+Status: written 2026-11-28. **Phases 1 and 2 are built (2026-11-29, branch `feat/udp`, for 0.7.0); phases 3-6 are not.** It
+follows the Android client plan, whose first version is TCP only.
+
+## What is built (phases 1-2)
+
+- Wire (`internal/proto/udp.go`): `KindUDP = 5`; open payload `u8 flags | u8 atyp | addr | u16 port` (first destination;
+  flags `dns` = 1, `realtime` = 2); frames `u16 length | u8 atyp | addr | u16 port | payload`, address types as SOCKS5
+  (1 IPv4, 3 name, 4 IPv6), the address in every frame. Fuzz test `FuzzUDPFrame`.
+- Caps: the capability stream now carries words; an exit announces `pad1 udp` (`udp = "on"`) or `pad1 udp53` (`"dns"`),
+  entries still announce `pad1`. Older peers look for `pad1` as a substring, so they are unaffected. The entry's hub opens
+  `KindUDP` streams only on sessions whose exit announced the level a destination needs (53 needs `udp53`, others `udp`),
+  and sends the first datagram right behind the open header without waiting for the reply byte (one round trip for DNS).
+- Queues (`internal/dgram`): 64 datagrams / 64 KB per direction, oldest dropped and counted; a stuck stream blocks only
+  its writer goroutine, the reader always drains the stream.
+- Exit (`internal/exit/udp.go`): `[socks_exit] udp = off|dns|on` (default `dns`, only with the SOCKS exit enabled); one
+  unconnected UDP socket per association (one public source port for every destination, which STUN/ICE need; replies
+  only from destinations sent to), names resolved by the exit and cached for a minute, at most 256 destinations; idle
+  10 s (dns flag and only port 53 so far) / 60 s / 5 min (realtime); policy = `deny_private` + always no multicast,
+  broadcast or unspecified, port 0 refused, `allow_ports` for `on`; per key `max_udp_assocs_per_key` (128) and
+  `max_udp_pps_per_key` (2000, datagrams sent out), bytes in `max_mbit_per_key`; per-key counters under `udp` in `/stats`.
+- Entry: SOCKS5 UDP ASSOCIATE (`internal/socks5`, `internal/entry/udp.go`), `[socks] quic = block|allow`.
+- Device core: `internal/tun` sends DNS as UDP when the exit carries it (else DNS over TCP as before), other UDP flows
+  as associations when the exit announced `udp`, refuses UDP 443 unless `quic = "allow"`, refuses IPv6 UDP flows;
+  `mobile` profile keys `udp` and `quic`, new counters in `Stats()`.
+- Tests: `internal/proto/udp_test.go`, `internal/dgram`, `internal/exit/udp_test.go` (policy, limits, timeouts, strangers),
+  `internal/e2e/udp_test.go` (echo and DNS-flagged association on ws, http, chunk; SOCKS5 UDP ASSOCIATE direct and
+  reverse; no-UDP exit), `internal/tun` (fake associations), `mobile` (DNS as UDP, fallback to TCP), and UDP cases in
+  `scripts/test-compat.sh`.
+
+Not built yet: the separate realtime session and coalescing (phase 3; nothing sets the `realtime` flag yet, the exit
+already honours its 5 min timeout), the UDP echo in `hstun probe` and `test --matrix`, the Android UI for `quic` and a
+calls indicator (phase 4), real-path tests (phase 5), a native UDP carrier (phase 6), and `hstun-ctl`/installer flags for
+`udp` (edit the config by hand for now).
 
 ## Goal and the main constraint
 

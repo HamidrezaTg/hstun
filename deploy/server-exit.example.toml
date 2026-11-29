@@ -33,3 +33,4 @@ target = "127.0.0.1:19990"                # fixed loopback target; the entry onl
 enabled      = false                      # turn on only if you want a general exit
 deny_private = true
 allow_ports  = []
+# udp        = "dns"                       # UDP inside the tunnel (0.7.0): off, dns (port 53 only) or on

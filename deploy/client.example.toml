@@ -33,3 +33,4 @@ target = "127.0.0.1:19990"               # a loopback service on this host
 enabled      = true
 deny_private = true                      # refuse loopback, private, CGNAT, link-local and own IPs
 allow_ports  = []                        # empty = any port
+# udp        = "dns"                       # UDP inside the tunnel (0.7.0): off, dns (port 53 only) or on

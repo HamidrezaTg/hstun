@@ -94,6 +94,17 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
   (including IPv4 hidden in `::ffff:`, NAT64 and 6to4), resolves once and dials
   the IP, and can be limited to `allow_ports`. Streams per session are capped on
   both ends.
+- **UDP through the exit (0.7.0):** only through the SOCKS exit and only when the exit announced it (`[socks_exit] udp`,
+  default `dns`: port 53 only; `on`: any port allowed by `allow_ports`). The same address policy as TCP (`deny_private`)
+  applies to every datagram's destination, after resolving a name, and multicast, broadcast (255.255.255.255 and the
+  host's own directed broadcasts) and unspecified addresses are always refused, so one datagram reaches one host. Each
+  association has one UDP socket on the exit; replies are accepted only from destinations it sent to, so the socket is
+  not an open port for the world. Per key or user: associations open at once (`max_udp_assocs_per_key`, default 128),
+  datagrams sent per second (`max_udp_pps_per_key`, default 2000), at most 256 destinations per association, bandwidth
+  in `max_mbit_per_key`. Frames are length-prefixed (u16) and parsed with caps (fuzz test `FuzzUDPFrame`); queues are
+  bounded (64 datagrams / 64 KB per direction, the oldest is dropped), so a slow reader cannot grow memory or block the mux.
+  On the entry, the SOCKS5 UDP relay accepts datagrams only from the control connection's IP (and one port) and drops
+  fragments; it closes with the control connection.
 - **Local services:** SOCKS5 (no auth) and `/stats` only bind loopback unless
   explicitly overridden. Key files must be 0600; keys are never printed or logged.
 - **Not a goal:** hiding that tunnelling happens, or defeating traffic analysis.
@@ -129,4 +140,9 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
   (see `third_party/yamux/PATCHES.md`). One case is still not signalled: an idle timeout ends the stream with a normal close.
 - Cloudflare peers are exempt from `max_conns_per_ip`; the global `max_conns` still applies.
 - See "Looking like ordinary HTTPS" for what traffic analysis can still tell.
+- UDP inside the tunnel: an observer of the carrier sees only TLS records, as for TCP; the datagrams (and their
+  addresses) are inside the sealed stream. What changes is the rhythm: DNS adds small, short request/response bursts, and a
+  call would be a steady stream of small records (about 50 per second each way), which padding `light` does not hide.
+  Coalescing and record-size buckets for that are phase 3 of [udp-plan.md](udp-plan.md), not built yet. Through a TCP
+  tunnel UDP also inherits TCP's head-of-line delay on loss.
 
