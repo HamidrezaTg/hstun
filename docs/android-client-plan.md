@@ -12,7 +12,9 @@ with all of the above; phase 4 started: release workflow for `ptunnel-*` tags wi
 released and working in VPN mode on the maintainer's phone. **0.2.0 prepared** (branch `feat/app-polish`, 2026-11-29, not yet compiled by
 CI or tried on a phone): exit IP on request (`mobile.ExitIP`), plain-language path test (`mobile.ProbeSummary`), automatic carrier in the
 editor, server and mode on the home screen, state taken from the running services (tile and home correct after process death or an
-always-on restart), stats polled every second only while the UI is visible. Phase 5 not started.
+always-on restart), stats polled every second only while the UI is visible. **0.3.0 prepared** (branch `feat/app-udp`, 2026-11-29, not yet compiled by
+CI or tried on a phone): UI for the UDP support of core 0.7.0 (profile `udp` auto/off and `quic` block/allow, UDP state and counters on
+the home screen, a calls hint per carrier, updated limits note). Phase 5 not started.
 ## Context
 Today hstun is used host-to-host: an entry on a server inside Iran forwards to a VLESS inbound behind the exit, and phones use ordinary v2ray apps
 against that entry. The user wants GUI clients so a device can run hstun itself. Decisions (asked 2026-11-28): **Android first**

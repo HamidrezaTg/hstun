@@ -1,0 +1,1 @@
+UDP through the tunnel when the server allows it: DNS goes as UDP, and calls and games can work (best on the ws carrier; chunk cannot carry calls). New profile options: UDP (automatic or off) and QUIC (blocked by default, so browsers use TCP, which is usually faster). The home screen shows the UDP state and counters.
