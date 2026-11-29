@@ -121,10 +121,16 @@ func TestClientValidation(t *testing.T) {
 		"verify":     "[client]\nserver=\"h:1\"\nsecret_file=\"s\"\ntls_verify=\"off\"\n",
 		"spki short": "[client]\nserver=\"h:1\"\nsecret_file=\"s\"\ntls_verify=\"spki\"\nspki_sha256=\"ab\"\n",
 		"no port":    "[client]\nserver=\"h\"\nsecret_file=\"s\"\n",
+		"realtime":   "[client]\nserver=\"h:1\"\nsecret_file=\"s\"\nrealtime_session=\"maybe\"\n",
 	}
 	for name, s := range bad {
 		if _, err := LoadClient(write(t, s)); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+	for _, v := range []string{"on", "off"} {
+		if _, err := LoadClient(write(t, "[client]\nserver=\"h:1\"\nsecret_file=\"s\"\nrealtime_session=\""+v+"\"\n")); err != nil {
+			t.Errorf("realtime_session = %s: %v", v, err)
 		}
 	}
 }
