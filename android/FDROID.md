@@ -16,9 +16,9 @@ RepoType: git
 Repo: https://github.com/HamidrezaTg/hstun.git
 
 Builds:
-  - versionName: 0.1.0
-    versionCode: 1
-    commit: ptunnel-0.1.0
+  - versionName: 0.2.0
+    versionCode: 2
+    commit: ptunnel-0.2.0
     subdir: android/app
     sudo:
       - apt-get update
@@ -35,8 +35,8 @@ Builds:
 
 AutoUpdateMode: Version ptunnel-%v
 UpdateCheckMode: Tags ^ptunnel-[0-9.]+$
-CurrentVersion: 0.1.0
-CurrentVersionCode: 1
+CurrentVersion: 0.2.0
+CurrentVersionCode: 2
 ```
 
 Open points before submitting:
