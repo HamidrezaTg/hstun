@@ -115,7 +115,11 @@ func Probe(ctx context.Context, cfg *config.ClientFile, log *slog.Logger, po Pro
 	defer ms.Close()
 	res.ConnectMs = float64(time.Since(t0).Microseconds()) / 1000
 	res.Connected = true
-	go mux.Refuse(ms, func(string) { conn.SetPeerPadding(true) })
+	go mux.Refuse(ms, func(p string) {
+		if proto.HasCap(p, proto.CapPadding) {
+			conn.SetPeerPadding(true)
+		}
+	})
 	mux.Announce(ms)
 
 	// Does the exit speak probe streams? (0.5.0 and later, probes not disabled.)

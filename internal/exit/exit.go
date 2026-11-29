@@ -12,6 +12,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -36,6 +37,13 @@ type Exit struct {
 	noProbe  bool         // refuse KindProbe streams
 	active   atomic.Int64 // streams being served
 	draining atomic.Bool  // refuse new streams (shutdown in progress)
+
+	udpMode      int // proto.UDPNone, UDPDNS or UDPAll ([socks_exit] udp)
+	udpMaxAssocs int // per key, 0 = no limit
+	udpPPS       int // per key, 0 = no limit
+	udpIdle      udpTimeouts
+	udpMu        sync.Mutex
+	udpKeys      map[string]*udpKey
 }
 
 // New builds the exit. maxStreams caps concurrent streams per session (0 = no
@@ -47,6 +55,7 @@ func New(forwards []config.Forward, se config.SocksExit, idle time.Duration, max
 		targets: map[string]string{},
 		allow:   map[int]bool{},
 		dialer:  net.Dialer{Timeout: 8 * time.Second, KeepAlive: netx.KeepAlive},
+		udpMode: udpModeOf(se), udpIdle: defaultUDPTimeouts, udpKeys: map[string]*udpKey{},
 	}
 	for _, f := range forwards {
 		x.targets[f.Name] = f.Target
@@ -70,6 +79,11 @@ func New(forwards []config.Forward, se config.SocksExit, idle time.Duration, max
 
 // Handle serves one stream the entry opened and closes it when done.
 func (x *Exit) Handle(ctx context.Context, st net.Conn, onCaps func(string)) {
+	x.handle(ctx, st, Session{OnCaps: onCaps})
+}
+
+func (x *Exit) handle(ctx context.Context, st net.Conn, sess Session) {
+	onCaps := sess.OnCaps
 	_ = st.SetReadDeadline(time.Now().Add(5 * time.Second))
 	hdr, err := proto.ReadOpen(st)
 	if err != nil {
@@ -83,6 +97,10 @@ func (x *Exit) Handle(ctx context.Context, st net.Conn, onCaps func(string)) {
 	}
 	if hdr.Kind == proto.KindProbe {
 		x.serveProbe(st, hdr.Payload)
+		return
+	}
+	if hdr.Kind == proto.KindUDP {
+		x.serveUDP(ctx, st, hdr.Payload, sess.Key)
 		return
 	}
 	var target net.Conn
@@ -314,6 +332,22 @@ func (x *Exit) Serve(ctx context.Context, ms *yamux.Session) error {
 // refused (reset) unless allow returns true. The server uses it for the
 // per-key rate of new streams. onCaps hears the peer's capability announcement.
 func (x *Exit) ServeLimited(ctx context.Context, ms *yamux.Session, allow func() bool, onCaps func(string)) error {
+	return x.ServeSession(ctx, ms, Session{Allow: allow, OnCaps: onCaps})
+}
+
+// Session describes the peer of one carrier session.
+type Session struct {
+	// Allow, when not nil, gates every new stream (the per-key stream rate).
+	Allow func() bool
+	// OnCaps hears the peer's capability announcement.
+	OnCaps func(string)
+	// Key is what per-key UDP limits and stats count by (proto.ServerResult.LimitKey).
+	Key string
+}
+
+// ServeSession accepts streams on the session until it ends.
+func (x *Exit) ServeSession(ctx context.Context, ms *yamux.Session, sess Session) error {
+	allow := sess.Allow
 	var sem chan struct{}
 	if x.maxStr > 0 {
 		sem = make(chan struct{}, x.maxStr)
@@ -341,7 +375,7 @@ func (x *Exit) ServeLimited(ctx context.Context, ms *yamux.Session, allow func()
 			if sem != nil {
 				defer func() { <-sem }()
 			}
-			x.Handle(ctx, mux.Stream{Stream: st}, onCaps)
+			x.handle(ctx, mux.Stream{Stream: st}, sess)
 		}()
 	}
 }

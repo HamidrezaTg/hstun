@@ -86,6 +86,10 @@ type ServerSection struct {
 
 	// DisableProbe refuses the measuring streams of `hstun probe` (exit role).
 	DisableProbe bool `toml:"disable_probe"`
+
+	// UDP through the SOCKS exit ([socks_exit] udp), per key or user; 0 = off.
+	MaxUDPAssocsPerKey int `toml:"max_udp_assocs_per_key"` // UDP associations open at once
+	MaxUDPPPSPerKey    int `toml:"max_udp_pps_per_key"`    // datagrams per second sent out for the key
 }
 
 type Forward struct {
@@ -100,6 +104,9 @@ type SocksSection struct {
 	// SOCKS5 here has no authentication, so a non-loopback listen address is
 	// refused unless this is set on purpose.
 	AllowPublic bool `toml:"allow_public"`
+	// QUIC: "block" (default) drops UDP ASSOCIATE datagrams to port 443, so apps use
+	// TCP, which is usually faster through a TCP tunnel; "allow" carries them.
+	QUIC string `toml:"quic"`
 }
 
 type ClientFile struct {
@@ -180,7 +187,17 @@ type SocksExit struct {
 	Enabled     bool  `toml:"enabled"`
 	DenyPrivate bool  `toml:"deny_private"`
 	AllowPorts  []int `toml:"allow_ports"`
+	// UDP is what the SOCKS exit carries as UDP (KindUDP streams): "off", "dns"
+	// (the default: port 53 only) or "on". It needs enabled = true; empty means "dns".
+	UDP string `toml:"udp"`
 }
+
+// UDP modes of the SOCKS exit.
+const (
+	UDPOff = "off"
+	UDPDNS = "dns"
+	UDPOn  = "on"
+)
 
 func decode(path string, v any) error {
 	md, err := toml.DecodeFile(path, v)
@@ -213,6 +230,9 @@ func LoadServer(path string) (*ServerFile, error) {
 	f.Server.IdleTimeout = "10m"
 	f.Server.DrainTimeout = "10s"
 	f.Server.Padding = "light"
+	f.Server.MaxUDPAssocsPerKey = 128
+	f.Server.MaxUDPPPSPerKey = 2000
+	f.SocksExit.UDP = UDPDNS
 	if err := decode(path, f); err != nil {
 		return nil, err
 	}
@@ -280,6 +300,9 @@ func (f *ServerFile) validate() error {
 	}
 	if s.MaxConnsPerIP < 0 || s.MaxSessionsPerKey < 0 || s.AuthFailPerMinPerIP < 0 || s.ForwardMaxConnsPerIP < 0 {
 		return errors.New("server: max_conns_per_ip, max_sessions_per_key, auth_fail_per_min_per_ip and forward_max_conns_per_ip must be >= 0 (0 = off)")
+	}
+	if s.MaxUDPAssocsPerKey < 0 || s.MaxUDPPPSPerKey < 0 {
+		return errors.New("server: max_udp_assocs_per_key and max_udp_pps_per_key must be >= 0 (0 = off)")
 	}
 	if s.MaxMbitPerKey < 0 || s.MaxMbitPerKey > 100000 || s.MaxNewStreamsPerSecPerKey < 0 {
 		return errors.New("server: max_mbit_per_key (0..100000) and max_new_streams_per_sec_per_key must be >= 0 (0 = off)")
@@ -350,6 +373,16 @@ func validateRole(role string, fws []Forward, socks SocksSection, se SocksExit) 
 	if se.Enabled && role != RoleExit {
 		return errors.New("socks_exit only applies to the exit role")
 	}
+	switch se.UDP {
+	case "", UDPOff, UDPDNS, UDPOn:
+	default:
+		return fmt.Errorf("socks_exit: udp must be off, dns or on, got %q", se.UDP)
+	}
+	switch socks.QUIC {
+	case "", "block", "allow":
+	default:
+		return fmt.Errorf("socks: quic must be block or allow, got %q", socks.QUIC)
+	}
 	return nil
 }
 
@@ -385,6 +418,7 @@ func DefaultClient() *ClientFile {
 	f.Client.Padding = "light"
 	f.Client.SessionAge = "auto"
 	f.SocksExit.DenyPrivate = true
+	f.SocksExit.UDP = UDPDNS
 	return f
 }
 

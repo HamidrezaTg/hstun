@@ -395,3 +395,32 @@ func TestStealthKeysConfig(t *testing.T) {
 		t.Error("server padding loud accepted")
 	}
 }
+
+func TestUDPKeys(t *testing.T) {
+	f, err := LoadServer(write(t, srvBase+"role=\"exit\"\n[socks_exit]\nenabled=true\n"))
+	if err != nil || f.SocksExit.UDP != UDPDNS || f.Server.MaxUDPAssocsPerKey != 128 || f.Server.MaxUDPPPSPerKey != 2000 {
+		t.Fatalf("udp defaults: %v %+v %+v", err, f.SocksExit, f.Server)
+	}
+	for _, v := range []string{"off", "dns", "on"} {
+		if _, err := LoadServer(write(t, srvBase+"role=\"exit\"\nmax_udp_assocs_per_key=0\n[socks_exit]\nenabled=true\nudp=\""+v+"\"\n")); err != nil {
+			t.Errorf("udp=%s: %v", v, err)
+		}
+	}
+	if c, err := LoadClient(write(t, cliBase+"[socks_exit]\nenabled=true\nudp=\"on\"\n")); err != nil || c.SocksExit.UDP != UDPOn {
+		t.Fatalf("client exit udp: %v", err)
+	}
+	if c, err := LoadClient(write(t, "[client]\nrole=\"entry\"\nserver=\"h:1\"\nsecret_file=\"s\"\n[socks]\nenabled=true\nlisten=\"127.0.0.1:3\"\nquic=\"allow\"\n")); err != nil || c.Socks.QUIC != "allow" {
+		t.Fatalf("socks quic: %v", err)
+	}
+	bad := map[string]string{
+		"udp value":       srvBase + "role=\"exit\"\n[socks_exit]\nenabled=true\nudp=\"all\"\n",
+		"quic value":      srvBase + "[socks]\nenabled=true\nlisten=\"127.0.0.1:3\"\nquic=\"maybe\"\n",
+		"negative assocs": srvBase + "role=\"exit\"\nmax_udp_assocs_per_key=-1\n",
+		"negative pps":    srvBase + "role=\"exit\"\nmax_udp_pps_per_key=-1\n",
+	}
+	for name, s := range bad {
+		if _, err := LoadServer(write(t, s)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

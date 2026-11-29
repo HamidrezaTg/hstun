@@ -31,6 +31,8 @@ type Entry struct {
 
 	// Streams counts streams opened, StreamErr the ones that failed to open.
 	Streams, StreamErr atomic.Int64
+	// UDP counts the UDP associations and datagrams.
+	UDP UDPCounters
 }
 
 func New(hub *Hub, logger *slog.Logger, idle time.Duration, forwards []config.Forward, socks config.SocksSection, maxConnsPerIP int) *Entry {
@@ -136,9 +138,13 @@ func (e *Entry) serveSocks(ctx context.Context, l net.Listener) {
 		netx.Tune(c)
 		go func() {
 			_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-			addr, err := socks5.ReadRequest(c)
+			cmd, addr, err := socks5.ReadCommand(c)
 			if err != nil {
 				_ = c.Close()
+				return
+			}
+			if cmd == socks5.CmdUDPAssociate {
+				e.serveUDPAssociate(ctx, c, addr)
 				return
 			}
 			sctx, cancel := context.WithTimeout(ctx, 25*time.Second)

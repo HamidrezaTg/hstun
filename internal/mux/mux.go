@@ -7,7 +7,6 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
-	"strings"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -109,7 +108,12 @@ func keepalive(s *yamux.Session, c net.Conn, base time.Duration) {
 
 // Announce tells the peer, on a stream of its own, what this end can read (padding).
 // An older peer refuses the stream, which is how it says no. It never blocks.
-func Announce(s *yamux.Session) {
+func Announce(s *yamux.Session) { AnnounceCaps(s, proto.CapPadding) }
+
+// AnnounceCaps is Announce with a list of capability words (space-separated, the
+// first is always CapPadding: peers before 0.7.0 look for it as a substring).
+// An exit adds CapUDP or CapUDPDNS when it serves KindUDP streams.
+func AnnounceCaps(s *yamux.Session, caps string) {
 	go func() {
 		st, err := s.OpenStream()
 		if err != nil {
@@ -117,15 +121,16 @@ func Announce(s *yamux.Session) {
 		}
 		defer st.Close()
 		_ = st.SetDeadline(time.Now().Add(10 * time.Second))
-		if proto.WriteOpen(st, proto.OpenHeader{Kind: proto.KindCaps, Payload: proto.CapPadding}) == nil {
+		if proto.WriteOpen(st, proto.OpenHeader{Kind: proto.KindCaps, Payload: caps}) == nil {
 			_, _ = proto.ReadReply(st)
 		}
 	}()
 }
 
-// HandleCaps answers a KindCaps stream whose header was already read.
+// HandleCaps answers a KindCaps stream whose header was already read. onCaps
+// hears the whole announcement (proto.HasCap reads it).
 func HandleCaps(st net.Conn, hdr proto.OpenHeader, onCaps func(payload string)) {
-	if onCaps != nil && strings.Contains(hdr.Payload, proto.CapPadding) {
+	if onCaps != nil {
 		onCaps(hdr.Payload)
 	}
 	_ = proto.WriteReply(st, proto.ReplyOK)

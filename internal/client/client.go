@@ -26,6 +26,7 @@ import (
 	"hstun/internal/carrier/httpmode"
 	"hstun/internal/carrier/ws"
 	"hstun/internal/config"
+	"hstun/internal/dgram"
 	"hstun/internal/entry"
 	"hstun/internal/exit"
 	"hstun/internal/mux"
@@ -138,6 +139,32 @@ func (c *Client) Dial(ctx context.Context, addr string) (net.Conn, error) {
 	}
 	c.entry.Streams.Add(1)
 	return st, nil
+}
+
+// OpenUDP opens one UDP association through the tunnel (entry role); the exit
+// must have announced UDP (see UDPLevel). flags are proto.UDPFlagDNS / UDPFlagRealtime.
+func (c *Client) OpenUDP(ctx context.Context, first proto.UDPDest, flags byte) (*dgram.Assoc, error) {
+	if c.entry == nil {
+		return nil, errors.New("client: OpenUDP needs the entry role")
+	}
+	return c.entry.OpenUDP(ctx, first, flags)
+}
+
+// UDPLevel is what the exit announced about UDP: proto.UDPNone (an older exit, or
+// udp off), UDPDNS (port 53 only) or UDPAll.
+func (c *Client) UDPLevel() int {
+	if c.hub == nil {
+		return proto.UDPNone
+	}
+	return c.hub.UDPLevel()
+}
+
+// UDPStats are the entry's UDP counters (nil for the exit role).
+func (c *Client) UDPStats() map[string]int64 {
+	if c.entry == nil {
+		return nil
+	}
+	return c.entry.UDPStats()
 }
 
 // helloName is what goes in the hello's name field: the user token for a
@@ -449,18 +476,29 @@ func (c *Client) session(ctx context.Context, slot int, name string) (up bool, e
 		}
 	}
 	defer leave()
-	var sessRef atomic.Pointer[entry.Session]            // the hub entry of an entry-role session
-	onCaps := func(string) { conn.SetPeerPadding(true) } // the peer announced that it reads padding
-	mux.Announce(ms)
+	var sessRef atomic.Pointer[entry.Session] // the hub entry of an entry-role session
+	var udpLevel atomic.Int32                 // what the peer (an exit) announced about KindUDP streams
+	onCaps := func(p string) {
+		if proto.HasCap(p, proto.CapPadding) { // the peer announced that it reads padding
+			conn.SetPeerPadding(true)
+		}
+		udpLevel.Store(int32(proto.UDPLevel(p)))
+	}
+	if c.exit != nil {
+		mux.AnnounceCaps(ms, c.exit.Caps())
+	} else {
+		mux.Announce(ms)
+	}
 	done := make(chan error, 1)
 	go func() {
 		if c.exit != nil {
-			done <- c.exit.ServeLimited(ctx, ms, func() bool { return !draining.Load() || c.fresh.Load() == 0 }, onCaps)
+			done <- c.exit.ServeSession(ctx, ms, exit.Session{Allow: func() bool { return !draining.Load() || c.fresh.Load() == 0 }, OnCaps: onCaps, Key: "entry"})
 			return
 		}
 		sess := &entry.Session{
 			Name: c.cfg.Client.Name, Carrier: carrierID(name),
 			IP: c.cfg.Client.Server, Since: time.Now(), Mux: ms,
+			UDP: func() int { return int(udpLevel.Load()) },
 		}
 		if err := c.hub.Add(sess); err != nil {
 			done <- err
@@ -565,6 +603,7 @@ func (c *Client) serveAdmin(ctx context.Context, addr string) {
 			"stream_errors":  c.entry.StreamErr.Load(),
 			"carrier_mode":   c.cfg.Client.Carrier,
 			"carrier":        currentName(c.pick),
+			"udp":            c.entry.UDPStats(),
 		})
 	})
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}

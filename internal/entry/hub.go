@@ -22,6 +22,7 @@ import (
 var (
 	ErrNoSession = errors.New("no tunnel session available")
 	ErrKeyCap    = errors.New("too many sessions for this key")
+	ErrNoUDP     = errors.New("no tunnel session whose exit carries udp")
 )
 
 // Session is one authenticated carrier session registered with the hub.
@@ -39,6 +40,9 @@ type Session struct {
 	Mux     *yamux.Session
 	// Padding reports whether the peer announced that it reads padding frames (nil = unknown).
 	Padding func() bool
+	// UDP is what the peer (an exit) announced about KindUDP streams: proto.UDPNone,
+	// UDPDNS or UDPAll (nil = none). No UDP stream goes to a session below the level it needs.
+	UDP func() int
 	// Draining sessions take no new streams; the ones they have run to the end.
 	Draining atomic.Bool
 }
@@ -240,4 +244,49 @@ func (h *Hub) OpenStream(ctx context.Context, hdr proto.OpenHeader) (net.Conn, b
 		return mux.Stream{Stream: st}, proto.ReplyOK, nil
 	}
 	return nil, proto.ReplyFailure, lastErr
+}
+
+// UDPLevel is the best KindUDP support among the live sessions (proto.UDPNone,
+// UDPDNS or UDPAll): what the exit announced. Until a session has heard the
+// announcement it counts as none.
+func (h *Hub) UDPLevel() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	best := proto.UDPNone
+	for _, s := range h.sessions {
+		if s.UDP != nil && !s.Mux.IsClosed() && !s.Draining.Load() {
+			best = max(best, s.UDP())
+		}
+	}
+	return best
+}
+
+// OpenUDP opens a KindUDP stream on the least loaded session whose exit announced
+// at least level need. It does not wait for the exit's reply byte: the first
+// datagram goes right behind the open header (one round trip for a DNS query),
+// and the caller reads the reply first (dgram.Options.ExpectReply).
+func (h *Hub) OpenUDP(ctx context.Context, payload string, need int) (net.Conn, error) {
+	var lastErr error = ErrNoUDP
+	for _, s := range h.candidates() {
+		if s.UDP == nil || s.UDP() < need {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		st, err := s.Mux.OpenStream()
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		_ = st.SetWriteDeadline(time.Now().Add(h.replyTimeout))
+		if err := proto.WriteOpen(st, proto.OpenHeader{Kind: proto.KindUDP, Payload: payload}); err != nil {
+			_ = st.Close()
+			lastErr = err
+			continue
+		}
+		_ = st.SetWriteDeadline(time.Time{})
+		return mux.Stream{Stream: st}, nil
+	}
+	return nil, lastErr
 }
