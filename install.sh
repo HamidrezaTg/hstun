@@ -18,7 +18,7 @@ ORIG_PWD="${PWD:-}" # where the user's shell is, to warn when we delete that dir
 # run from a directory that was just deleted (uninstall --purge from inside /etc/hstun): move out of it, quietly
 pwd >/dev/null 2>&1 || cd / 2>/dev/null || true
 
-INSTALLER_VERSION="0.8.0"
+INSTALLER_VERSION="0.8.1"
 REPO="${HSTUN_REPO:-HamidrezaTg/hstun}"
 WANT_VERSION="${HSTUN_VERSION:-}"
 TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
@@ -307,7 +307,7 @@ cmd_user() {
   local db="$ETC/users.tsv" line id label created exp mbit
   case "$USER_SUB" in
     add)
-      [ -n "$USER_LABEL" ] || die "usage: hstun-ctl user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N]"
+      [ -n "$USER_LABEL" ] || die "usage: hstun-ctl user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N] [--connect IP:443,IP:443]"
       [[ "$USER_LABEL" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || die "a user name is 1-32 letters, digits, dot, dash or underscore"
       if [ -f "$db" ]; then
         while IFS=$'\t' read -r id label created exp mbit; do
@@ -321,7 +321,12 @@ cmd_user() {
       id=$(sed -n 's/^id=//p' <<<"$out"); tok=$(sed -n 's/^token=//p' <<<"$out"); sec=$(sed -n 's/^secret=//p' <<<"$out"); exp=$(sed -n 's/^expires=//p' <<<"$out")
       [ -f "$db" ] || { : >"$db"; chmod 0600 "$db"; }
       printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$USER_LABEL" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$exp" "${USER_MBIT:-0}" >>"$db"
-      local code; code=$(USER_SECRET_HEX=$sec USER_TOKEN_OUT=$tok make_join secret)
+      # --connect a:443,b:443 puts clean CDN edge addresses into the code (the app dials them instead of resolving the name)
+      local edges=${CONNECT//[[:space:]]/}
+      if [ -n "$edges" ]; then
+        local e; for e in ${edges//,/ }; do case "$e" in *:[0-9]*) ;; *) die "--connect wants ip:port[,ip:port...] (for example 104.16.0.1:443)" ;; esac; done
+      fi
+      local code; code=$(USER_SECRET_HEX=$sec USER_TOKEN_OUT=$tok USER_CONNECT_OUT=$edges make_join secret)
       info "user $USER_LABEL added (id $id, expires $exp${USER_MBIT:+, ${USER_MBIT} Mbit/s})"
       warn "this code contains the user's key: give it only to that person, over a private channel"
       echo; echo "$code"; echo
@@ -962,6 +967,7 @@ make_join() { # [secret]: prints the join string (everything the entry needs, se
     if [ -z "$sv" ]; then [ -r "$sf" ] || die "cannot read $sf (run as root)"; sv=$(tr -d '\n' <"$sf"); fi
     text=$(printf '%s\nsecret=%s\n' "$text" "$sv"); kind=pair
     if [ -n "${USER_TOKEN_OUT:-}" ]; then text=$(printf '%s\nuser=%s\n' "$text" "$USER_TOKEN_OUT"); fi
+    if [ -n "${USER_CONNECT_OUT:-}" ]; then text=$(printf '%s\nconnect=%s\n' "$text" "$USER_CONNECT_OUT"); fi
   fi
   printf 'hstun-%s:%s' "$kind" "$(printf '%s\n' "$text" | base64 -w0)"
 }
@@ -1120,6 +1126,7 @@ parse_join() {
     case "$k" in
       server) [ -n "$SERVER" ] || SERVER=$v ;;
       carrier) [ -n "$CARRIER" ] || CARRIER=$v ;;
+      connect) [ -n "$CONNECT" ] || CONNECT=$v ;;
       ws_path) [ -n "$WS_PATH" ] || WS_PATH=$v ;;
       http_path) [ -n "$HTTP_PATH" ] || HTTP_PATH=$v ;;
       tls) [ -n "$TLS_VERIFY" ] || TLS_VERIFY=$v ;;
@@ -2107,7 +2114,7 @@ hstun installer/manager $INSTALLER_VERSION
     rotate-secret [--finish | --join CODE]   new secret without downtime (exit starts, entries follow, exit finishes)
     pin VERSION | pin --clear   make update install exactly one release (keep every host on the same one)
     scan-edges [IP | CIDR | A.B.C.D-N ...] [--tries N]   (entry) rank edge IPs for --connect from this host; changes nothing
-    user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N] | user list | user revoke NAME
+    user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N] [--connect IP:443,...] | user list | user revoke NAME
                one key and pair code (and QR) per person for the device apps; revoking takes effect in seconds
 
 Common:    --name NAME   --yes   --version X.Y.Z   --repo OWNER/REPO   --no-firewall

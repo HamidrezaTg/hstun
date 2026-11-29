@@ -447,3 +447,37 @@ func TestProfileUDPOptions(t *testing.T) {
 	}
 	Stop()
 }
+
+func TestCodeConnectAndScanEdges(t *testing.T) {
+	code := exitFor(t)
+	c, _ := pair.Parse(code)
+	host, port, _ := net.SplitHostPort(c.Server)
+	c.Server = "edge.test:" + port // a name that does not resolve: only the code's connect list can reach the exit
+	c.Connect = net.JoinHostPort(host, port)
+	cfg, _, err := buildConfig(profileJSON(t, map[string]any{"code": c.String()}))
+	if err != nil || len(cfg.Client.Connect) != 1 || cfg.Client.Connect[0] != c.Connect {
+		t.Fatalf("the code's connect list was not used: %v %v", err, cfg)
+	}
+	cfg, _, _ = buildConfig(profileJSON(t, map[string]any{"code": c.String(), "connect": "10.9.9.9:443"}))
+	if cfg.Client.Connect[0] != "10.9.9.9:443" {
+		t.Fatal("the profile's connect list must win over the code's")
+	}
+	var r struct {
+		Results []struct {
+			Addr string `json:"addr"`
+			OK   int    `json:"ok"`
+		} `json:"results"`
+		Suggest string `json:"suggest"`
+		Error   string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(ScanEdges(profileJSON(t, map[string]any{"code": c.String()}), c.Connect+",127.0.0.1:1", nil)), &r); err != nil || r.Error != "" {
+		t.Fatalf("scan: %v %s", err, r.Error)
+	}
+	if len(r.Results) != 2 || r.Results[0].Addr != c.Connect || r.Results[0].OK != 3 || r.Results[1].OK != 0 || r.Suggest != c.Connect {
+		t.Fatalf("scan results: %+v", r)
+	}
+	info, _ := ParsePair(c.String())
+	if !strings.Contains(info, `"connect":"`+c.Connect+`"`) {
+		t.Fatalf("ParsePair does not show the connect list: %s", info)
+	}
+}

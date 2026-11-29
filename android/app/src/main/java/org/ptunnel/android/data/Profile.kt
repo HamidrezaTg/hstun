@@ -22,6 +22,8 @@ data class Profile(
     val fingerprint: String = "",
     val padding: String = "",
     val dns: String = "",
+    /** CDN edge addresses to dial instead of resolving the server name ("ip:443,ip:443"); empty = the code's list or the name. */
+    val connect: String = "",
     val mode: Mode = Mode.VPN,
     val proxyPort: Int = 10808,
     val split: Split = Split.ALL,
@@ -38,6 +40,7 @@ data class Profile(
         if (fingerprint.isNotEmpty()) o.put("fingerprint", fingerprint)
         if (padding.isNotEmpty()) o.put("padding", padding)
         if (dns.isNotEmpty()) o.put("dns", dns)
+        if (connect.isNotEmpty()) o.put("connect", connect)
         if (mode == Mode.PROXY) o.put("proxy_listen", "127.0.0.1:$proxyPort")
         if (udp != UDP_AUTO) o.put("udp", udp)
         if (quic != QUIC_BLOCK) o.put("quic", quic)
@@ -46,7 +49,7 @@ data class Profile(
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("code", code).put("server", server)
-        .put("carrier", carrier).put("fingerprint", fingerprint).put("padding", padding).put("dns", dns)
+        .put("carrier", carrier).put("fingerprint", fingerprint).put("padding", padding).put("dns", dns).put("connect", connect)
         .put("mode", mode.name).put("proxyPort", proxyPort).put("split", split.name)
         .put("apps", JSONArray(apps.toList()))
         .put("udp", udp).put("quic", quic)
@@ -68,6 +71,7 @@ data class Profile(
                 fingerprint = o.optString("fingerprint"),
                 padding = o.optString("padding"),
                 dns = o.optString("dns"),
+                connect = o.optString("connect"),
                 mode = runCatching { Mode.valueOf(o.optString("mode")) }.getOrDefault(Mode.VPN),
                 proxyPort = o.optInt("proxyPort", 10808),
                 split = runCatching { Split.valueOf(o.optString("split")) }.getOrDefault(Split.ALL),

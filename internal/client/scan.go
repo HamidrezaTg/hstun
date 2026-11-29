@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"hstun/internal/config"
@@ -116,10 +117,18 @@ func ExpandTargets(in []string, port string) ([]string, error) {
 // certificate check) to each address and ranks them: least loss first, then the
 // lowest median handshake time. It changes nothing.
 func ScanEdges(ctx context.Context, cfg *config.ClientFile, addrs []string, tries int, timeout time.Duration) ([]EdgeResult, error) {
+	return ScanEdgesDial(ctx, cfg, addrs, tries, timeout, nil, nil)
+}
+
+// ScanEdgesDial is ScanEdges with the socket Control hook and resolver of SetDialer
+// (a device keeps the scan's sockets out of its VPN).
+func ScanEdgesDial(ctx context.Context, cfg *config.ClientFile, addrs []string, tries int, timeout time.Duration,
+	control func(network, address string, rc syscall.RawConn) error, resolver *net.Resolver) ([]EdgeResult, error) {
 	c, err := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		return nil, err
 	}
+	c.SetDialer(control, resolver)
 	res := make([]EdgeResult, len(addrs))
 	sem := make(chan struct{}, 16)
 	var wg sync.WaitGroup

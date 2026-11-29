@@ -38,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +47,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.journeyapps.barcodescanner.ScanOptions
 import org.ptunnel.android.R
 import org.ptunnel.android.core.Core
@@ -120,7 +124,7 @@ fun ImportScreen(modifier: Modifier, initial: String, done: (String?) -> Unit) {
                     return@Button
                 }
                 val server = info.optString("server")
-                val p = Profile(name = name.ifBlank { server.substringBeforeLast(':') }, code = code, server = server)
+                val p = Profile(name = name.ifBlank { server.substringBeforeLast(':') }, code = code, server = server, connect = info.optString("connect"))
                 Store.upsert(ctx, p)
                 Store.select(ctx, p.id)
                 done(p.id)
@@ -154,6 +158,10 @@ fun EditScreen(modifier: Modifier, id: String, go: (Screen) -> Unit) {
     val ctx = LocalContext.current
     val original = Store.profiles.collectAsState().value.firstOrNull { it.id == id } ?: return
     var p by remember(id) { mutableStateOf(original) }
+    val scope = rememberCoroutineScope()
+    var scanning by remember { mutableStateOf(false) }
+    var scanText by remember { mutableStateOf<String?>(null) }
+    var suggested by remember { mutableStateOf("") }
     val def = stringResource(R.string.default_value)
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(value = p.name, onValueChange = { p = p.copy(name = it) }, label = { Text(stringResource(R.string.profile_name)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -202,6 +210,41 @@ fun EditScreen(modifier: Modifier, id: String, go: (Screen) -> Unit) {
             else -> R.string.calls_hint_auto
         }
         Text(stringResource(callsHint), style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(
+            value = p.connect, onValueChange = { p = p.copy(connect = it.replace(" ", "")) },
+            label = { Text(stringResource(R.string.edge_ips)) }, placeholder = { Text("104.16.0.1:443,104.21.43.22:443") },
+            modifier = Modifier.fillMaxWidth(), singleLine = true,
+        )
+        Text(stringResource(R.string.edge_ips_hint), style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(enabled = !scanning, onClick = {
+            scanning = true
+            scanText = ctx.getString(R.string.scanning_edges)
+            scope.launch {
+                val r = withContext(Dispatchers.IO) { Core.scanEdges(p.coreJson()) }
+                scanning = false
+                val err = r.optString("error")
+                val results = r.optJSONArray("results")
+                val lines = buildString {
+                    if (results != null) for (i in 0 until minOf(results.length(), 6)) {
+                        val x = results.getJSONObject(i)
+                        val ok = x.optInt("ok")
+                        append(x.optString("addr")).append("  ")
+                        append(if (ok > 0) "${x.optDouble("median_ms").toInt()} ms, ${(x.optDouble("loss") * 100).toInt()}%" else "-")
+                        append('\n')
+                    }
+                }
+                suggested = r.optString("suggest")
+                scanText = when {
+                    err.isNotEmpty() && results == null -> ctx.getString(R.string.scan_failed, err)
+                    suggested.isEmpty() -> lines + ctx.getString(R.string.scan_none)
+                    else -> lines + ctx.getString(R.string.scan_result, suggested)
+                }
+            }
+        }) { Text(stringResource(R.string.scan_edges)) }
+        scanText?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        if (!scanning && suggested.isNotEmpty() && suggested != p.connect) {
+            TextButton(onClick = { p = p.copy(connect = suggested) }) { Text(stringResource(R.string.use_suggested)) }
+        }
         Choice(stringResource(R.string.fingerprint), p.fingerprint, listOf("" to def, "chrome" to "Chrome", "chrome_nopq" to "Chrome (small hello)", "firefox" to "Firefox", "safari" to "Safari", "android" to "Android", "ios" to "iOS")) { p = p.copy(fingerprint = it) }
         Choice(stringResource(R.string.padding), p.padding, listOf("" to def, "off" to "off", "light" to "light", "strong" to "strong")) { p = p.copy(padding = it) }
         OutlinedTextField(value = p.dns, onValueChange = { p = p.copy(dns = it.trim()) }, label = { Text(stringResource(R.string.dns_server)) }, placeholder = { Text("1.1.1.1:53") }, modifier = Modifier.fillMaxWidth(), singleLine = true)

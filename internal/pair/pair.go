@@ -31,6 +31,9 @@ type Code struct {
 	SPKI     string // hex sha256 of the exit's public key, with TLS = spki
 	Secret   string // hex key; empty in a join code
 	User     string // hex user token (hstun-ctl user add); the secret is then that user's key
+	// Connect is a comma list of ip:port to dial instead of resolving Server (clean CDN edge
+	// addresses, see hstun-ctl scan-edges); empty = resolve the name.
+	Connect string
 }
 
 // HasSecret reports whether the code carries the secret (a pair code).
@@ -85,6 +88,8 @@ func Parse(s string) (*Code, error) {
 			c.Secret = v
 		case "user":
 			c.User = v
+		case "connect":
+			c.Connect = v
 		}
 	}
 	if strings.HasPrefix(s, PrefixPair) && c.Secret == "" {
@@ -127,6 +132,14 @@ func (c *Code) Validate() error {
 			return fmt.Errorf("pair: user: %w", err)
 		}
 	}
+	for _, a := range strings.Split(c.Connect, ",") {
+		if a = strings.TrimSpace(a); a == "" {
+			continue
+		}
+		if _, _, err := net.SplitHostPort(a); err != nil {
+			return fmt.Errorf("pair: connect %q is not ip:port", a)
+		}
+	}
 	return nil
 }
 
@@ -141,6 +154,9 @@ func (c *Code) String() string {
 	}
 	if c.User != "" {
 		fmt.Fprintf(&b, "user=%s\n", c.User)
+	}
+	if c.Connect != "" {
+		fmt.Fprintf(&b, "connect=%s\n", c.Connect)
 	}
 	return prefix + base64.StdEncoding.EncodeToString([]byte(b.String()))
 }

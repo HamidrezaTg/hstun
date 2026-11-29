@@ -97,7 +97,7 @@ func ParsePair(code string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	b, _ := json.Marshal(map[string]any{"server": c.Server, "carrier": orStr(c.Carrier, "ws"), "tls": orStr(c.TLS, "system"), "has_secret": c.HasSecret()})
+	b, _ := json.Marshal(map[string]any{"server": c.Server, "carrier": orStr(c.Carrier, "ws"), "tls": orStr(c.TLS, "system"), "has_secret": c.HasSecret(), "connect": c.Connect})
 	return string(b), nil
 }
 
@@ -134,7 +134,7 @@ func buildConfig(profileJSON string) (*config.ClientFile, *profile, error) {
 	}
 	cl.TLSVerify = orStr(c.TLS, "system")
 	cl.SPKISHA256 = c.SPKI
-	cl.Connect, cl.SNI = config.ParseAddrList(p.Connect), p.SNI
+	cl.Connect, cl.SNI = config.ParseAddrList(orStr(p.Connect, c.Connect)), p.SNI // the profile wins over the code
 	cl.Conns = 2
 	if p.Conns > 0 {
 		cl.Conns = p.Conns

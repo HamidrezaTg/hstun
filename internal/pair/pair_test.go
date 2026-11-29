@@ -94,3 +94,15 @@ func TestUserLine(t *testing.T) {
 		t.Fatal("a broken user token was accepted")
 	}
 }
+
+func TestConnectLine(t *testing.T) {
+	c := &Code{Server: "cdn.example:443", Carrier: "chunk", TLS: "system", Secret: testSecret, Connect: "104.16.0.1:443,104.21.43.22:443"}
+	back, err := Parse(c.String())
+	if err != nil || back.Connect != c.Connect {
+		t.Fatalf("connect line: %v %+v", err, back)
+	}
+	c.Connect = "104.16.0.1"
+	if _, err := Parse(c.String()); err == nil {
+		t.Fatal("a connect address without a port was accepted")
+	}
+}

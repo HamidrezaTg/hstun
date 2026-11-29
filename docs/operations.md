@@ -118,7 +118,12 @@ One command on the exit does both:
 hstun-ctl user add ali-phone --expires 90d --mbit 20   # prints the pair code (and a QR code when qrencode is installed)
 hstun-ctl user list                                      # id, name, created, expires, limit, active/expired/revoked
 hstun-ctl user revoke ali-phone                          # takes effect within seconds, also for connected sessions
+hstun-ctl user add ali-phone --connect 104.16.0.1:443,104.21.43.22:443   # exit behind Cloudflare: clean edge IPs go into the code
 ```
+
+For an exit behind Cloudflare, `--connect` puts edge addresses into the code (a `connect=` line); the app and `install.sh entry --join`
+dial them instead of resolving the name, which from Iran often returns addresses that lose or cut traffic. Find good ones from an entry
+in Iran with `hstun-ctl scan-edges`; the app has "Find fast edge IPs" in the profile editor, which tests from the phone itself.
 
 The first `user add` creates `/etc/hstun/user-master` and `users-revoked`, turns on `[socks_exit]` (private addresses and port 25 stay refused) and
 restarts the exit once; entries reconnect by themselves. Each code carries only that user's key, never the exit's own secret, and a user cannot

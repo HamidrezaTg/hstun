@@ -23,6 +23,7 @@ looked up through protected "bootstrap" resolvers, so the tunnel never loops int
 | `Probe(profileJSON, carrier, protector) string` | path test (echo ladder, soak, speed) as JSON, without a running tunnel |
 | `ProbeSummary(probeJSON) string` | the probe result for people, as JSON: `state` (works, slow, unstable, blocked, error), one `hint` (none, try_chunk, try_other_network, check_code), the speeds |
 | `ExitIP() (string, error)` | the public IP of the exit, by one HTTPS request to `api.ipify.org` through the running tunnel (10 s); only when the user asks |
+| `ScanEdges(profileJSON, addrs, protector) string` | ranks CDN edge addresses from the device (TLS handshakes with the profile's name), JSON with `results` and a `suggest` list for `connect` |
 | `ParsePair(code) (string, error)` | check a code, JSON without the secret |
 | `SetLogger(logger)`, `Version()` | log lines to the app / core version |
 

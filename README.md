@@ -16,7 +16,7 @@ recognise and block, and the [stealth plan](docs/stealth-plan.md) lists what is 
 - **Exit**: the host outside the restricted network. It receives the tunnel and passes the traffic to your proxy.
 - **Entry**: the host inside. Your users (or your proxy clients) connect to it.
 
-Version 0.8.0. Pre-release, not independently audited. Details: [docs/security.md](docs/security.md).
+Version 0.8.1. Pre-release, not independently audited. Details: [docs/security.md](docs/security.md).
 
 ## Quick start
 

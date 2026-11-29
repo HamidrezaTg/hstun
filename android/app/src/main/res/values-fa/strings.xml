@@ -101,4 +101,12 @@
     <string name="stat_udp_on">UDP روشن است</string>
     <string name="stat_udp_off">UDP: در این پروفایل خاموش است</string>
     <string name="stat_udp_counts">جریان‌های UDP %1$d · ارسال %2$d · دریافت %3$d · دورریخته %4$d</string>
+    <string name="edge_ips">IPهای لبه (سرورهای پشت Cloudflare)</string>
+    <string name="edge_ips_hint">از ایران نشانی‌هایی که Cloudflare می‌دهد اغلب مسدودند: نشانی‌های لبهٔ تمیز را این‌جا بنویسید؛ برنامه بهترین را به کار می‌برد و اگر از کار افتاد عوض می‌کند. خالی = فهرست درون کد شما، یا نام سرور.</string>
+    <string name="scan_edges">یافتن IPهای لبهٔ سریع</string>
+    <string name="scanning_edges">در حال آزمودن نشانی‌های لبه از این گوشی (حدود ۳۰ ثانیه)…</string>
+    <string name="scan_result">پیشنهاد: %1$s</string>
+    <string name="scan_none">هیچ نشانی پاسخ نداد. شبکهٔ دیگری را امتحان کنید یا فهرست بخواهید.</string>
+    <string name="scan_failed">آزمون ناموفق بود: %1$s</string>
+    <string name="use_suggested">به کار بردن نشانی‌های پیشنهادی</string>
 </resources>

@@ -110,4 +110,8 @@ object Core {
 
     /** The exit's public IP, looked up through the running tunnel (blocking, up to 10 s). Throws with the reason. */
     fun exitIp(): String = Mobile.exitIP()
+
+    /** Ranks CDN edge addresses from this phone (blocking, up to about 45 s): {"results": [...], "suggest": "a:443,b:443"}. */
+    fun scanEdges(profileJson: String): JSONObject =
+        runCatching { JSONObject(Mobile.scanEdges(profileJson, "", protector)) }.getOrElse { JSONObject().put("error", it.message) }
 }

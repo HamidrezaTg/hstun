@@ -1,0 +1,1 @@
+Edge IPs for servers behind Cloudflare: taken from the pair code, editable, with a button that finds the fastest ones from your phone.

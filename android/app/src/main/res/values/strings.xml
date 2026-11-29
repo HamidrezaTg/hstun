@@ -101,4 +101,12 @@
     <string name="stat_udp_on">UDP on</string>
     <string name="stat_udp_off">UDP: off in this profile</string>
     <string name="stat_udp_counts">UDP flows %1$d · out %2$d · in %3$d · dropped %4$d</string>
+    <string name="edge_ips">Edge IPs (servers behind Cloudflare)</string>
+    <string name="edge_ips_hint">From Iran the addresses Cloudflare gives out are often blocked: list clean edge addresses here, the app uses the best one and switches when it fails. Empty = the list in your code, or the server name.</string>
+    <string name="scan_edges">Find fast edge IPs</string>
+    <string name="scanning_edges">Testing edge addresses from this phone (about 30 seconds)…</string>
+    <string name="scan_result">Suggested: %1$s</string>
+    <string name="scan_none">No address answered. Try another network, or ask for a list.</string>
+    <string name="scan_failed">The test failed: %1$s</string>
+    <string name="use_suggested">Use the suggested addresses</string>
 </resources>
