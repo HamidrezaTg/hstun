@@ -135,8 +135,8 @@ func equal(a, b []byte) bool {
 // ordinary HTTPS"). Chrome has frozen the rest of the string, so only the major
 // version changes; bump it at every release to the current stable Chrome major
 // (`google-chrome-stable --version`), because a months-old version is a tell.
-// Last bumped 2026-11-12 (Chrome 157).
-const DefaultUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
+// Last bumped 2026-11-29 (Chrome 158); keep it equal to ChromeMajor (a test checks).
+const DefaultUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
 
 type uaTransport struct {
 	rt http.RoundTripper
@@ -197,12 +197,8 @@ func (o Options) browserHeaders(r *http.Request) {
 		set("Sec-Fetch-Mode", "cors")
 	}
 	set("Sec-Fetch-Site", "same-origin")
-	if fp == FingerprintChrome || fp == FingerprintChromeN {
-		v := "133"
-		if fp == FingerprintChromeN {
-			v = "120"
-		}
-		set("Sec-Ch-Ua", `"Not(A:Brand";v="99", "Google Chrome";v="`+v+`", "Chromium";v="`+v+`"`)
+	if m, ok := chromeMajors[fp]; ok {
+		set("Sec-Ch-Ua", secCHUA(m))
 		set("Sec-Ch-Ua-Mobile", "?0")
 		set("Sec-Ch-Ua-Platform", `"Linux"`)
 	}

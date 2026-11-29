@@ -257,7 +257,24 @@ func serve(args []string) error {
 	done := make(chan struct{})
 	var once sync.Once
 	mux := http.NewServeMux()
+	seen := map[byte]bool{}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// Print the request headers of the first request of each kind (f, w, ...):
+		// the Sec-CH-UA brand list and header values a browser of this version sends.
+		mu.Lock()
+		if k := r.Host[0]; !seen[k] {
+			seen[k] = true
+			keys := make([]string, 0, len(r.Header))
+			for h := range r.Header {
+				keys = append(keys, h)
+			}
+			sort.Strings(keys)
+			fmt.Printf("request %s %s%s\n", r.Method, r.Host, r.URL.Path)
+			for _, h := range keys {
+				fmt.Printf("  %s: %s\n", h, strings.Join(r.Header[h], ", "))
+			}
+		}
+		mu.Unlock()
 		if r.Host == "page.test" && r.URL.Path == "/" {
 			w.Header().Set("Content-Type", "text/html")
 			fmt.Fprintf(w, page, *n)

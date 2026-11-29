@@ -73,4 +73,10 @@ if ! wait "$srv_pid"; then
 fi
 srv_pid=""
 grep -v '^PORT=\|^SPKI=' "$work/serve.log"
+# The chrome profile is built from one WebSocket hello (see internal/carrier/fingerprint.go).
+{
+  echo "# $header"
+  echo "# the ClientHello the chrome profile is built from: the first record of ws.hex"
+  grep -m1 -v '^#' "$out/ws.hex"
+} >"$out/spec.hex"
 echo "Chrome $version: samples in $out"
