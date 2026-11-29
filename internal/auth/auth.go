@@ -101,23 +101,35 @@ func (kr *Keyring) Get(id byte) ([]byte, bool) {
 
 // Lookup finds the key for a hello: a per-user key when the name field is a
 // user token (and users are enabled), else the static key with that id. The
-// returned token is nil for static keys.
+// returned token is nil for static keys. With several candidates (see
+// LookupAll) it returns the first.
 func (kr *Keyring) Lookup(id byte, name []byte) ([]byte, *UserToken, error) {
+	ks, t, err := kr.LookupAll(id, name)
+	if err != nil {
+		return nil, t, err
+	}
+	return ks[0], t, nil
+}
+
+// LookupAll is Lookup returning every candidate key: a per-user token can match
+// more than one master during a rotation (the key id is one byte), and only
+// the proof tells which one the client used.
+func (kr *Keyring) LookupAll(id byte, name []byte) ([][]byte, *UserToken, error) {
 	if IsUserToken(name) {
 		if kr.Users == nil {
 			return nil, nil, errors.New("user keys are not enabled on this exit")
 		}
-		k, t, err := kr.Users.Key(id, name)
+		ks, t, err := kr.Users.Keys(id, name)
 		if err != nil {
 			return nil, nil, err
 		}
-		return k, &t, nil
+		return ks, &t, nil
 	}
 	k, ok := kr.keys[id]
 	if !ok {
 		return nil, nil, errors.New("unknown key id")
 	}
-	return k, nil, nil
+	return [][]byte{k}, nil, nil
 }
 
 // Mac is HMAC-SHA256(key, label || parts...). Labels give domain separation

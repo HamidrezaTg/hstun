@@ -203,19 +203,35 @@ func (u *Users) Allowed(t UserToken) error {
 	return nil
 }
 
-// Key returns the key for a token whose key id matches one of the masters.
+// Key returns the key for a token whose key id matches one of the masters (the
+// first one; see Keys).
 func (u *Users) Key(id byte, tokenBytes []byte) ([]byte, UserToken, error) {
+	ks, t, err := u.Keys(id, tokenBytes)
+	if err != nil {
+		return nil, t, err
+	}
+	return ks[0], t, nil
+}
+
+// Keys returns the key of every master whose derived key id matches. The key
+// id is one byte, so during a rotation (two masters) both may match one token;
+// the handshake proof then decides which key the client holds.
+func (u *Users) Keys(id byte, tokenBytes []byte) ([][]byte, UserToken, error) {
 	t, err := ParseUserToken(tokenBytes)
 	if err != nil {
 		return nil, t, err
 	}
+	var out [][]byte
 	for _, m := range u.masters {
 		if k := UserKey(m, t); KeyID(k) == id {
-			if err := u.Allowed(t); err != nil {
-				return nil, t, err
-			}
-			return k, t, nil
+			out = append(out, k)
 		}
 	}
-	return nil, t, errors.New("no master key matches this user")
+	if len(out) == 0 {
+		return nil, t, errors.New("no master key matches this user")
+	}
+	if err := u.Allowed(t); err != nil {
+		return nil, t, err
+	}
+	return out, t, nil
 }

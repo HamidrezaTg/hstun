@@ -260,7 +260,8 @@ func (r *ServerResult) LimitKey() string {
 
 // ServerState is the server side of a handshake in progress.
 type ServerState struct {
-	key  []byte
+	keys [][]byte        // candidates; the proof picks one (two user masters can share a key id)
+	key  []byte          // the one the proof matched
 	user *auth.UserToken // set for a per-user key
 	h    *Hello
 	hb   []byte
@@ -274,7 +275,7 @@ func ServerBegin(hb []byte, kr *auth.Keyring) (*ServerState, []byte, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("bad_hello: %w", err)
 	}
-	key, user, err := kr.Lookup(h.KeyID, h.Name[:])
+	keys, user, err := kr.LookupAll(h.KeyID, h.Name[:])
 	if err != nil {
 		if user == nil && !auth.IsUserToken(h.Name[:]) {
 			return nil, nil, fmt.Errorf("unknown_key_id %02x: %w", h.KeyID, ErrUnknownKey)
@@ -285,13 +286,18 @@ func ServerBegin(hb []byte, kr *auth.Keyring) (*ServerState, []byte, error) {
 	if _, err := rand.Read(ns); err != nil {
 		return nil, nil, err
 	}
-	return &ServerState{key: key, user: user, h: h, hb: append([]byte(nil), hb...), ns: ns}, ns, nil
+	return &ServerState{keys: keys, user: user, h: h, hb: append([]byte(nil), hb...), ns: ns}, ns, nil
 }
 
 // Finish verifies the proof and returns the accept body.
 func (s *ServerState) Finish(proof []byte) (*ServerResult, []byte, error) {
-	want := auth.Mac(s.key, "hstun1-c", s.hb, s.ns)
-	if !auth.Equal(proof, want) {
+	ok := false
+	for _, k := range s.keys {
+		if auth.Equal(proof, auth.Mac(k, "hstun1-c", s.hb, s.ns)) && !ok {
+			s.key, ok = k, true
+		}
+	}
+	if !ok {
 		return nil, nil, fmt.Errorf("bad_proof: %w", ErrBadProof)
 	}
 	acc := auth.Mac(s.key, "hstun1-s", s.hb, s.ns, proof)
