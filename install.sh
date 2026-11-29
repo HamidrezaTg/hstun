@@ -1837,10 +1837,18 @@ cmd_rotate_secret() {
     return 0
   fi
   cp -p "$cfg" "$cfg.pre-rotate"
-  "$(inst_bin)" keygen -out "$ETC/secret.new" >/dev/null
-  own "$SVC_USER:$SVC_USER" "$ETC/secret.new"; chmod 0600 "$ETC/secret.new"
   rotate_set_secret_files "$cfg" "secret_files = [\"$ETC/secret\", \"$ETC/secret.new\"]"
-  if ! "$(inst_bin)" check -config "$cfg" -mode server >/dev/null 2>&1; then mv -f "$cfg.pre-rotate" "$cfg"; rm -f "$ETC/secret.new"; die "the configuration with two secrets is rejected; nothing changed"; fi
+  # keys are told apart by a one-byte id: about 1 new key in 256 shares the old key's id and the exit refuses the
+  # pair, so draw a new one then (a few tries are plenty)
+  local ok=0 why=""
+  for _ in 1 2 3 4 5 6 7 8; do
+    rm -f "$ETC/secret.new"
+    "$(inst_bin)" keygen -out "$ETC/secret.new" >/dev/null
+    own "$SVC_USER:$SVC_USER" "$ETC/secret.new"; chmod 0600 "$ETC/secret.new"
+    if why=$("$(inst_bin)" check -config "$cfg" -mode server 2>&1); then ok=1; break; fi
+    case "$why" in *"share key id"*) continue ;; *) break ;; esac
+  done
+  if [ "$ok" != 1 ]; then mv -f "$cfg.pre-rotate" "$cfg"; rm -f "$ETC/secret.new"; die "the configuration with two secrets is rejected; nothing changed"; fi
   for u in $(daemon_units); do sysd restart "$u"; done
   if ! health_ok; then
     mv -f "$cfg.pre-rotate" "$cfg"; rm -f "$ETC/secret.new"; for u in $(daemon_units); do sysd restart "$u"; done
