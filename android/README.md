@@ -65,7 +65,7 @@ gradle -p android :androidApp:assembleDebug
 ## Releases and signing
 
 Tag `ptunnel-X.Y.Z` (or `ptunnel-X.Y.Z-test1` for a pre-release) to publish APKs: `.github/workflows/android-release.yml` builds the
-Go library and the app and attaches `PTunnel-X.Y.Z-arm64.apk`, `-armv7`, `-x86_64`, `-universal`, the Windows `PTunnel-X.Y.Z.msi`
+Go library and the app and attaches `PTunnel-X.Y.Z-arm64-v8a.apk`, `-armeabi-v7a`, `-x86_64`, `-universal` (the Android ABI names; releases up to 0.5.1 have `-arm64` and `-armv7`), the Windows `PTunnel-X.Y.Z.msi`
 (job `windows`) and `SHA256SUMS`, with build provenance. `X.Y.Z` must equal `versionName` in `androidApp/build.gradle.kts` (the
 desktop app takes its version from there too); bump `versionCode` there with every release.
 

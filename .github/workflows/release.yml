@@ -57,6 +57,7 @@ jobs:
           t=$(gh release list --limit 50 --exclude-pre-releases --json tagName -q '.[].tagName' | grep '^ptunnel-' | head -1 || true)
           [ -n "$t" ] || { echo "no PTunnel release yet"; exit 0; }
           v=${t#ptunnel-}
+          # PTunnel-X-arm64-v8a.apk, -armeabi-v7a, -x86_64, -universal (older releases: -arm64, -armv7)
           mkdir -p pt && gh release download "$t" -D pt -p 'PTunnel-*.apk' -p 'PTunnel-*.msi' -p SHA256SUMS
           mv pt/SHA256SUMS "pt/PTunnel-$v-SHA256SUMS"
           gh release upload "$GITHUB_REF_NAME" pt/* --clobber
