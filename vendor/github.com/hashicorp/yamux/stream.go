@@ -37,6 +37,11 @@ type Stream struct {
 	recvBuf  *bytes.Buffer
 	recvLock sync.Mutex
 
+	// hstun patch: bytes of recvBuf taken from config.RecvBudget, and whether
+	// the stream gave its budget back for good (guarded by recvLock).
+	budgeted   int
+	budgetDone bool
+
 	controlHdr     header
 	controlErr     chan error
 	controlHdrLock sync.Mutex
@@ -126,6 +131,21 @@ START:
 
 	// Read any bytes
 	n, _ = s.recvBuf.Read(b)
+	if bg := s.session.config.RecvBudget; bg != nil {
+		// hstun patch: give the bytes read back to the budget, and let go of a
+		// drained buffer so a burst does not keep its memory for the stream's life.
+		k := n
+		if k > s.budgeted {
+			k = s.budgeted
+		}
+		if k > 0 {
+			s.budgeted -= k
+			bg.Put(s, k)
+		}
+		if s.recvBuf.Len() == 0 && s.recvBuf.Cap() > 64<<10 {
+			s.recvBuf = nil
+		}
+	}
 	s.recvLock.Unlock()
 
 	// Send a window update potentially
@@ -401,6 +421,7 @@ func (s *Stream) closeTimeout() {
 // is marked reset instead of cleanly closed, so a reader sees ErrConnectionReset
 // and not an EOF that looks like a complete transfer when the session died.
 func (s *Stream) forceClose() {
+	s.releaseBudget(false)
 	s.stateLock.Lock()
 	switch s.state {
 	case streamRemoteClose, streamClosed, streamReset:
@@ -418,6 +439,7 @@ func (s *Stream) forceClose() {
 // is complete". Data not yet read here is dropped. Safe to call more than once
 // and after Close.
 func (s *Stream) Reset() error {
+	s.releaseBudget(true)
 	s.stateLock.Lock()
 	if s.state == streamReset || s.state == streamClosed {
 		s.stateLock.Unlock()
@@ -487,9 +509,36 @@ func (s *Stream) processFlags(flags uint16) error {
 		s.state = streamReset
 		closeStream = true
 		s.notifyWaiting()
+		s.releaseBudget(true) // hstun patch: a reset stream's data is never read
 	}
 	return nil
 }
+
+// releaseBudget (hstun patch) gives back everything the stream holds of
+// config.RecvBudget and stops counting it; drop also frees data not read yet
+// (the stream was reset, nobody will read it).
+func (s *Stream) releaseBudget(drop bool) {
+	bg := s.session.config.RecvBudget
+	if bg == nil {
+		return
+	}
+	s.recvLock.Lock()
+	if !s.budgetDone {
+		s.budgetDone = true
+		s.budgeted = 0
+		bg.Done(s)
+	}
+	if drop {
+		s.recvBuf = nil
+	}
+	s.recvLock.Unlock()
+}
+
+// Discard (hstun patch) tells the stream that the application will not read
+// it any more: buffered data is dropped and its budget given back. Data that
+// still arrives is refused and the stream reset. Nothing is sent by Discard
+// itself; it is for the end of a handler, after Close or a finished copy.
+func (s *Stream) Discard() { s.releaseBudget(true) }
 
 // notifyWaiting notifies all the waiting channels
 func (s *Stream) notifyWaiting() {
@@ -532,6 +581,42 @@ func (s *Stream) readData(hdr header, flags uint16, conn io.Reader) error {
 		s.session.logger.Printf("[ERR] yamux: receive window exceeded (stream: %d, remain: %d, recv: %d)", s.id, s.recvWindow, length)
 		s.recvLock.Unlock()
 		return ErrRecvWindowExceeded
+	}
+
+	// hstun patch: a frame the budget refuses (or that comes after Discard) is
+	// read off the wire and dropped, and the stream reset.
+	if bg := s.session.config.RecvBudget; bg != nil {
+		if s.budgetDone || !bg.Take(s, int(length)) {
+			s.recvWindow -= length
+			s.recvLock.Unlock()
+			if _, err := io.Copy(io.Discard, conn); err != nil {
+				return err
+			}
+			_ = s.Reset()
+			return nil
+		}
+		s.budgeted += int(length)
+		// Grow the buffer by a quarter at most, not by doubling (bytes.Buffer's
+		// ReadFrom), so the memory held stays close to what the budget counts.
+		if s.recvBuf == nil {
+			s.recvBuf = bytes.NewBuffer(make([]byte, 0, length))
+		} else if s.recvBuf.Available() < int(length) {
+			need := s.recvBuf.Len() + int(length)
+			nb := make([]byte, s.recvBuf.Len(), need+need/4)
+			copy(nb, s.recvBuf.Bytes())
+			s.recvBuf = bytes.NewBuffer(nb)
+		}
+		p := s.recvBuf.AvailableBuffer()[:length]
+		if _, err := io.ReadFull(conn, p); err != nil {
+			s.session.logger.Printf("[ERR] yamux: Failed to read stream data: %v", err)
+			s.recvLock.Unlock()
+			return err
+		}
+		_, _ = s.recvBuf.Write(p) // in place: it fits
+		s.recvWindow -= length
+		s.recvLock.Unlock()
+		asyncNotify(s.recvNotifyCh)
+		return nil
 	}
 
 	if s.recvBuf == nil {

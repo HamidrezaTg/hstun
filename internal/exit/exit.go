@@ -38,6 +38,15 @@ type Exit struct {
 	active   atomic.Int64 // streams being served
 	draining atomic.Bool  // refuse new streams (shutdown in progress)
 
+	// Limits across sessions (SetLimits): concurrent streams per key and in
+	// total, and the budget of bytes buffered for targets that do not read.
+	maxPerKey, maxTotal int
+	keyMu               sync.Mutex
+	keyStreams          map[string]int
+	capped              atomic.Int64 // streams refused by maxPerKey or maxTotal
+	budget              *mux.Budget
+	stall               time.Duration // a write to a target that makes no progress for this long ends the stream
+
 	udpMode      int // proto.UDPNone, UDPDNS or UDPAll ([socks_exit] udp)
 	udpMaxAssocs int // per key, 0 = no limit
 	udpPPS       int // per key, 0 = no limit
@@ -56,6 +65,10 @@ func New(forwards []config.Forward, se config.SocksExit, idle time.Duration, max
 		allow:   map[int]bool{},
 		dialer:  net.Dialer{Timeout: 8 * time.Second, KeepAlive: netx.KeepAlive},
 		udpMode: udpModeOf(se), udpIdle: defaultUDPTimeouts, udpKeys: map[string]*udpKey{},
+		keyStreams: map[string]int{},
+		maxPerKey:  DefaultMaxStreamsPerKey, maxTotal: capByFDs(DefaultMaxStreams, true),
+		budget: mux.NewBudget(DefaultBufferTotal, DefaultBufferPerKey),
+		stall:  DefaultWriteStall,
 	}
 	for _, f := range forwards {
 		x.targets[f.Name] = f.Target
@@ -75,6 +88,108 @@ func New(forwards []config.Forward, se config.SocksExit, idle time.Duration, max
 		return out, nil
 	}
 	return x
+}
+
+// Defaults of the limits across sessions. They are sized for the installer's
+// systemd unit (MemoryMax=512M, LimitNOFILE=8192): the total stream cap keeps
+// target sockets at half the file descriptors, a key gets a quarter of the
+// streams (so two keys cannot take them all), and the bytes buffered for
+// targets that do not read stay under a third of the memory. Normal use never
+// comes near them: an entry's session carries at most max_streams_per_session
+// (256) streams, and buffers only fill when a target stops reading.
+const (
+	DefaultMaxStreams       = 4096
+	DefaultMaxStreamsPerKey = 1024
+	DefaultBufferTotal      = 160 << 20
+	DefaultBufferPerKey     = 64 << 20
+	DefaultWriteStall       = 2 * time.Minute
+)
+
+// Limits are the caps across the sessions of an exit (0 = default, <0 = off).
+type Limits struct {
+	MaxStreams       int           // concurrent streams, all keys
+	MaxStreamsPerKey int           // concurrent streams of one key or user, all its sessions
+	BufferTotal      int64         // bytes buffered for targets that do not read, all keys
+	BufferPerKey     int64         // the same for one key or user
+	WriteStall       time.Duration // a target write without progress for this long ends the stream
+}
+
+// SetLimits replaces the defaults. Call it before serving.
+func (x *Exit) SetLimits(l Limits) {
+	pick := func(v, def int) int {
+		switch {
+		case v < 0:
+			return 0
+		case v == 0:
+			return def
+		}
+		return v
+	}
+	pick64 := func(v, def int64) int64 {
+		switch {
+		case v < 0:
+			return 0
+		case v == 0:
+			return def
+		}
+		return v
+	}
+	x.maxTotal = capByFDs(pick(l.MaxStreams, DefaultMaxStreams), l.MaxStreams == 0)
+	x.maxPerKey = pick(l.MaxStreamsPerKey, DefaultMaxStreamsPerKey)
+	x.budget = mux.NewBudget(pick64(l.BufferTotal, DefaultBufferTotal), pick64(l.BufferPerKey, DefaultBufferPerKey))
+	switch {
+	case l.WriteStall < 0:
+		x.stall = 0
+	case l.WriteStall > 0:
+		x.stall = l.WriteStall
+	}
+}
+
+// capByFDs lowers the default total stream cap to half the file descriptor
+// limit when that is smaller (a hand-made unit with a low LimitNOFILE); an
+// explicit value is kept.
+func capByFDs(n int, isDefault bool) int {
+	if c := fdStreamCap(); isDefault && c > 0 && c < n {
+		return max(c, 64)
+	}
+	return n
+}
+
+// Budget is the buffered-bytes budget (for stats and the refusal log).
+func (x *Exit) Budget() *mux.Budget { return x.budget }
+
+// MuxOptions are the session options an exit session of key needs (its share
+// of the buffer budget), and the function to call when the session ended.
+func (x *Exit) MuxOptions(key string) ([]mux.Option, func()) {
+	rb, done := x.budget.Account(key)
+	return []mux.Option{mux.WithRecvBudget(rb)}, done
+}
+
+// Capped counts the streams refused by the per-key or total stream cap.
+func (x *Exit) Capped() int64 { return x.capped.Load() }
+
+// takeStream reserves a stream slot for key across all its sessions.
+func (x *Exit) takeStream(key string) bool {
+	x.keyMu.Lock()
+	defer x.keyMu.Unlock()
+	if x.maxTotal > 0 && int(x.active.Load()) >= x.maxTotal {
+		return false
+	}
+	if x.maxPerKey > 0 && x.keyStreams[key] >= x.maxPerKey {
+		return false
+	}
+	x.keyStreams[key]++
+	x.active.Add(1)
+	return true
+}
+
+func (x *Exit) dropStream(key string) {
+	x.keyMu.Lock()
+	if x.keyStreams[key]--; x.keyStreams[key] <= 0 {
+		delete(x.keyStreams, key)
+	}
+	x.active.Add(-1)
+	x.keyMu.Unlock()
 }
 
 // Handle serves one stream the entry opened and closes it when done.
@@ -133,7 +248,7 @@ func (x *Exit) handle(ctx context.Context, st net.Conn, sess Session) {
 		_ = st.Close()
 		return
 	}
-	netx.Pipe(st, target, x.idle)
+	netx.PipeStall(st, target, x.idle, x.stall)
 }
 
 func (x *Exit) dial(ctx context.Context, addr string) (net.Conn, byte) {
@@ -390,12 +505,21 @@ func (x *Exit) ServeSession(ctx context.Context, ms *yamux.Session, sess Session
 				continue
 			}
 		}
-		x.active.Add(1)
+		if !x.takeStream(sess.Key) {
+			if sem != nil {
+				<-sem
+			}
+			x.capped.Add(1)
+			_ = st.Reset()
+			continue
+		}
 		go func() {
-			defer x.active.Add(-1)
+			defer x.dropStream(sess.Key)
 			if sem != nil {
 				defer func() { <-sem }()
 			}
+			// Nothing reads the stream after its handler: its buffer goes and its budget is given back.
+			defer st.Discard()
 			x.handle(ctx, mux.Stream{Stream: st}, sess)
 		}()
 	}

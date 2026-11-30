@@ -64,3 +64,39 @@ func TestPipeTrulyIdleEnds(t *testing.T) {
 		t.Fatal("idle pipe did not end")
 	}
 }
+
+// A target that accepts and never reads ends the pipe after the write stall
+// time, not after the (long) idle timeout, while the other direction is busy
+// (audit F2-01).
+func TestPipeStallEndsStuckWrite(t *testing.T) {
+	user, userEnd := tcpPair(t)
+	targetEnd, target := tcpPair(t)
+	defer user.Close()
+	defer target.Close()
+	_ = target.(*net.TCPConn).SetReadBuffer(4096)
+	_ = targetEnd.(*net.TCPConn).SetWriteBuffer(4096)
+	done := make(chan struct{})
+	go func() { PipeStall(userEnd, targetEnd, time.Minute, 500*time.Millisecond); close(done) }()
+	go func() {
+		b := make([]byte, 64<<10)
+		for {
+			if _, err := user.Write(b); err != nil {
+				return
+			}
+		}
+	}()
+	go func() { // keep the other direction busy so the pipe is never idle
+		for {
+			if _, err := target.Write([]byte("x")); err != nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
+	go io.Copy(io.Discard, user)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("pipe to a target that never reads did not end")
+	}
+}

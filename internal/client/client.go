@@ -569,6 +569,12 @@ func (c *Client) session(ctx context.Context, slot int, name string) (res sessRe
 	if carrierID(name) == proto.CarrierHTTP {
 		mopts = append(mopts, mux.SlowCarrier())
 	}
+	if c.exit != nil {
+		// bound what the entry can make this exit buffer for targets that do not read
+		bo, done := c.exit.MuxOptions("entry")
+		defer done()
+		mopts = append(mopts, bo...)
+	}
 	ms, err := mux.Dialer(conn, c.ping, mopts...)
 	if err != nil {
 		_ = conn.Close()

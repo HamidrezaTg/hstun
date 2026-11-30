@@ -35,12 +35,16 @@ limits (`max_conns`, `max_conns_per_ip`, `auth_fail_per_min_per_ip`,
 `allow_from` source CIDRs), `admin_listen` (`/stats`, loopback), `[[forward]]`, `[socks]`
 or `[socks_exit]` depending on the role.
 
-Per-key limits and stopping (server; `0` = off):
+Per-key limits and stopping (server; `0` = off unless the table says otherwise):
 
 | key | default | meaning |
 |---|---|---|
 | `max_mbit_per_key` | off | megabits per second, **each direction**, shared by every session of one secret key. A key that moves more than this is slowed down by ordinary TCP back-pressure; nothing is dropped |
 | `max_new_streams_per_sec_per_key` | off | exit role: how many new streams the key may open per second (a burst of twice that, at least 10, is allowed). Over the rate the exit resets the stream, the entry fails that one connection; `/stats` counts `streams_throttled` |
+| `max_streams_per_key` | `1024` | exit role: concurrent streams of one key or user, **across all its sessions**. Over it the exit resets the new stream; `/stats` counts `streams_capped`. `0` = default, `-1` = off |
+| `max_streams` | `4096` | exit role: concurrent streams of all keys (lowered to half the process's file descriptor limit when that is smaller). `0` = default, `-1` = off |
+| `max_buffered_mb_per_key` | `64` | exit role: MiB held in memory for one key's streams whose target does not read yet. A frame over it is dropped and its stream reset; `/stats` shows `buffered_bytes` and counts `streams_buffer_reset`. `0` = default, `-1` = off |
+| `max_buffered_mb` | `160` | exit role: the same for all keys; over it the stream holding the most is reset. Sized for the installer's `MemoryMax=512M`; raise both with `MemoryMax`. `0` = default, `-1` = off |
 | `drain_timeout` | `10s` | how long a stopping process lets the streams in flight finish. See "Stopping" in [operations](operations.md). `0s` stops at once; also a key of `[client]` |
 
 Traffic shaping (see [security](security.md) and [stealth plan](stealth-plan.md)); the first three apply to the client, `padding` to both ends:

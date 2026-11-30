@@ -69,6 +69,7 @@ type Server struct {
 	hsOK, hsFail atomic.Int64
 	throttled    atomic.Int64 // streams refused by max_new_streams_per_sec_per_key
 	lastThrottle atomic.Int64 // unix nanos of the last throttle log line
+	lastBudget   atomic.Int64 // unix nanos of the last buffer-limit log line
 }
 
 // keyLimit is the shared budget of one secret key.
@@ -121,6 +122,27 @@ func New(cfg *config.ServerFile, logger *slog.Logger) (*Server, error) {
 		s.exit = exit.New(cfg.Forward, cfg.SocksExit, idle, cfg.Server.MaxStreamsPerSession)
 		s.exit.SetProbe(!cfg.Server.DisableProbe)
 		s.exit.SetUDPLimits(cfg.Server.MaxUDPAssocsPerKey, cfg.Server.MaxUDPPPSPerKey)
+		sec := &cfg.Server
+		mb := func(v int) int64 {
+			if v <= 0 {
+				return int64(v) // 0 default, -1 off
+			}
+			return int64(v) << 20
+		}
+		s.exit.SetLimits(exit.Limits{
+			MaxStreams: sec.MaxStreams, MaxStreamsPerKey: sec.MaxStreamsPerKey,
+			BufferTotal: mb(sec.MaxBufferedMB), BufferPerKey: mb(sec.MaxBufferedMBPerKey),
+		})
+		s.exit.Budget().OnRefuse = func(key string, total bool) {
+			now := time.Now().UnixNano()
+			if last := s.lastBudget.Load(); now-last > int64(30*time.Second) && s.lastBudget.CompareAndSwap(last, now) {
+				what := "max_buffered_mb_per_key"
+				if total {
+					what = "max_buffered_mb"
+				}
+				logger.Warn("buffer limit reached: resetting streams whose target does not read", "limit", what)
+			}
+		}
 	} else {
 		s.entry = entry.New(s.hub, logger, idle, cfg.Forward, cfg.Socks, cfg.Server.ForwardMaxConnsPerIP)
 	}
@@ -387,6 +409,10 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.exit != nil {
 		out["udp"] = s.exit.UDPStats()
+		out["streams_active"] = s.exit.Active()
+		out["streams_capped"] = s.exit.Capped()
+		out["buffered_bytes"] = s.exit.Budget().Used()
+		out["streams_buffer_reset"] = s.exit.Budget().Refused()
 	}
 	_ = json.NewEncoder(w).Encode(out)
 }
@@ -477,6 +503,12 @@ func (s *Server) runSession(c net.Conn, res *proto.ServerResult, ip string) {
 	var mopts []mux.Option
 	if res.Carrier == proto.CarrierHTTP {
 		mopts = append(mopts, mux.SlowCarrier())
+	}
+	if s.exit != nil {
+		// the key's share of the bytes buffered for targets that do not read
+		bo, done := s.exit.MuxOptions(res.LimitKey())
+		defer done()
+		mopts = append(mopts, bo...)
 	}
 	ms, err := mux.Listener(co, 25*time.Second, mopts...)
 	if err != nil {

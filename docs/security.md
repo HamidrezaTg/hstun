@@ -137,6 +137,16 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
   (including IPv4 hidden in `::ffff:`, NAT64 and 6to4), resolves once and dials
   the IP, and can be limited to `allow_ports`. Streams per session are capped on
   both ends.
+- **Exit memory and sockets (0.9.1):** yamux lets the peer push a whole window (up to 2 MiB) per stream, which sits in
+  the exit's memory while the target does not read. The bytes held for unread streams are counted per key or user, across
+  all its sessions (`max_buffered_mb_per_key`, default 64), and in total (`max_buffered_mb`, default 160): a frame over the
+  key's share is dropped and its stream reset (the key only hurts itself); over the total, the stream holding the most,
+  whoever it belongs to, is reset. Concurrent streams are capped per key across its sessions (`max_streams_per_key`, default
+  1024) and in total (`max_streams`, default 4096, lowered to half the file descriptor limit when that is smaller), so one
+  key cannot get the exit killed by the unit's `MemoryMax=512M` or take its `LimitNOFILE=8192`. A write to a target that
+  makes no progress for 2 minutes ends the stream (before: the 10 minute idle timeout). Test:
+  `internal/exit/budget_test.go` (the auditor's heap-per-stream measurement: 64 streams to a target that never reads grew
+  the heap by 131 MiB before, about 72 MiB now with the 64 MiB per-key budget).
 - **UDP through the exit (0.7.0):** only through the SOCKS exit and only when the exit announced it (`[socks_exit] udp`,
   default `dns`: port 53 only; `on`: any port allowed by `allow_ports`). The same address policy as TCP (`deny_private`)
   applies to every datagram's destination, after resolving a name, and multicast, broadcast (255.255.255.255 and the
@@ -172,8 +182,10 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
 - Wedge test: 500 half-dead connections held; a legitimate client keeps p99 < 1 s
   and goroutines return to baseline.
 - Idle tunnels stay idle.
-- Per-key limits on bandwidth and on the rate of new streams (`max_mbit_per_key`, `max_new_streams_per_sec_per_key`)
-  bound what one key can take from an exit, and a stopping process drains instead of cutting every stream.
+- Per-key limits on bandwidth and on the rate of new streams (`max_mbit_per_key`, `max_new_streams_per_sec_per_key`),
+  on concurrent streams and on the bytes buffered for targets that do not read (`max_streams_per_key`,
+  `max_buffered_mb_per_key`, both on by default) bound what one key can take from an exit, and a stopping process drains
+  instead of cutting every stream.
 
 
 ## Known limits
@@ -182,6 +194,9 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
   side gets a connection reset and not a clean end. This needs a two-hunk patch to yamux that adds `Stream.Reset`
   (see `third_party/yamux/PATCHES.md`). One case is still not signalled: an idle timeout ends the stream with a normal close.
 - Cloudflare peers are exempt from `max_conns_per_ip`; the global `max_conns` still applies.
+- The buffer budget counts the exit's own memory. The kernel's socket buffers of target connections (up to `tcp_wmem`'s
+  maximum per socket, charged to the unit's memory cgroup) are bounded by the stream caps, `TCP_USER_TIMEOUT` (30 s for
+  unacknowledged data) and the 2 minute write stall, not by the budget.
 - See "Looking like ordinary HTTPS" for what traffic analysis can still tell.
 - UDP inside the tunnel: an observer of the carrier sees only TLS records, as for TCP; the datagrams (and their
   addresses) are inside the sealed stream. What changes is the rhythm: DNS adds small, short request/response bursts, and a
