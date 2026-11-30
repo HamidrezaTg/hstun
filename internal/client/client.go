@@ -508,6 +508,15 @@ func (c *Client) dialCarrier(ctx context.Context, name string) (seal.Conn, error
 }
 
 func (c *Client) dialCarrierRaw(ctx context.Context, name string) (seal.Conn, net.Conn, error) {
+	s, raw, err := c.dialCarrierOnce(ctx, name)
+	if err != nil {
+		// the errors carry the dialed URL, whose path is a secret (see redact.go)
+		return nil, nil, redactErr(err, c.opts.WSPath, c.opts.HTTPPath)
+	}
+	return s, raw, nil
+}
+
+func (c *Client) dialCarrierOnce(ctx context.Context, name string) (seal.Conn, net.Conn, error) {
 	dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	var conn net.Conn
