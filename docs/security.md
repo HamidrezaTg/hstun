@@ -37,9 +37,19 @@ What is done (each has a test):
   - Headers as nginx serving static files: nginx's content types (with `charset=utf-8` where nginx adds it), an ETag of
     modification time and size, `Last-Modified` (both stable across restarts), conditional and range requests, `HEAD`,
     gzip for text types of 256 bytes or more (weak ETag, `Vary: Accept-Encoding`), no `Server` header, no listings, dot files hidden.
-  - Any missing path, any method other than GET/HEAD, the websocket path without an upgrade, wrong methods on the http
-    carrier endpoints, malformed session ids and rejected handshakes: the site's own `404.html`, byte for byte the same,
-    so the status code and body never confirm that a path is the tunnel (a `decoy_dir` without a `404.html` gives a plain HTML 404).
+  - Any missing path, any method other than GET/HEAD, the websocket path without a complete upgrade (a missing or wrong
+    `Connection`, `Sec-WebSocket-Version` or `Sec-WebSocket-Key` included), wrong methods on the http carrier endpoints,
+    malformed or unknown session and handshake ids, oversize or missing bodies and fields, wrong request tags, a
+    rate-limited hello and rejected handshakes: the site's own `404.html`, byte for byte the same with the same headers,
+    so the status code and body never confirm that a path is the tunnel (a `decoy_dir` without a `404.html` gives a plain
+    HTML 404). Before 0.9.1 several of these got 410, 400, 413, 429, 403 or the websocket library's plain-text 426/400
+    (audit F1-04, F2-05; `TestAuditPathAnswersLikeMissing`, `TestAuditMalformedUpgradeIs404`).
+  - Two answers still differ, both only for a request that carries something secret: a session id the exit handed out
+    and closed in the last 10 minutes gets 410 (clients before 0.9.1 need it to reconnect at once; only whoever saw the real
+    id can ask), and a hello with the right 1-byte key id (or a valid user token) gets its challenge. The second is an
+    oracle: someone who knows `http_path` can confirm the tunnel, and learn the key id, with at most 256 hellos (each wrong
+    one counts against the failed-handshake limit, 10 per minute per IPv4 address or IPv6 /64). Closing it needs a hello
+    authenticated with the key, a protocol change (T22 in [stealth-plan.md](stealth-plan.md)). Keep `http_path` secret.
   - Behind the nginx front (nginx mode), nginx itself serves the same files and the same 404 page, including for refused
     tunnel requests (`error_page 404 /404.html`). With `--clean`, a client that does not send the exit's name gets the same
     decoy with a self-made certificate, and port 80 serves it too ([clean-exit.md](clean-exit.md)).
@@ -118,20 +128,34 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
 - **Per-user keys:** a user's key is HMAC-SHA256(master, label | token); the 16-byte token (marker, version, random user id, expiry, speed
   limit) travels in the hello's name field, which the proof covers, so a changed token derives another key and fails. The exit stores no
   user table; it checks expiry and a revocation list it re-reads on change, and closes sessions of revoked or expired users within about
-  five seconds. The master key never leaves the exit; a leaked user code exposes only that user (revoke it).
+  five seconds. The master key never leaves the exit; a leaked user code exposes only that user (revoke it), but that includes every
+  session of that user a TLS terminator recorded before (see [Forward secrecy](#forward-secrecy)).
 - **Sealed stream (protocol v2):** after the handshake all traffic is wrapped in
   AES-256-GCM frames. Keys are HKDF-derived from the handshake session key, one
   per direction; the nonce is a strict per-direction counter. A middlebox cannot
   read, modify, replay, reorder or reflect frames; truncation only kills the
   session. `TestMiddleboxCannotReadPayload` runs all four mode/carrier pairs
   through a TLS-terminating tap and checks the payload never appears in it.
+- **http carrier, below the seal (0.9.1):** the request metadata is tagged with the session key. A 0.9.1 client and exit
+  agree on `capReq2` on `/a` (the exit's answer carries the granted capabilities under a MAC); then every request carries a
+  counter, the tag covers it together with seq, ack and the `mx` budget, and the exit refuses a counter it has seen (409), so
+  a terminator can no longer replay a `/d` poll to take the next downstream chunks or rewrite `mx` (audit F1-05,
+  `TestAuditDownPollReplay`). With a peer before 0.9.1, or when a terminator strips the request on `/a`, the session uses the
+  old tags (replayable polls, `mx` not covered): a downgrade to the 0.9.0 behaviour, which costs at most a stall. The answers
+  (`/u` acks, `/d` frames) are still not authenticated at this layer: the seal above rejects any change to the data, but a
+  terminator can answer requests itself and stall the session, which it can always do by dropping them. The client keeps
+  at most 4096 chunks or 4.5 MB out of order and ends a session that keeps getting frames outside that (audit F1-01,
+  `TestAuditClientRecvBufBounded`); the HTTP/2 client refuses DATA past the windows it advertised (6 MB per stream, 15 MB per
+  connection; `TestReceiveWindowsEnforced`).
 - **TLS:** verification is never off (`system`, `ca_file`, or an SPKI pin);
   TLS 1.2+. Add `allow_from` (and ufw) so only the expected peers can connect.
 - **Pre-auth resource limits:** per-IP connection cap (Cloudflare peers exempt,
   `CF-Connecting-IP` trusted only from the Cloudflare ranges), global cap that
   closes instead of queueing, 10 s handshake deadline, 256-byte handshake
   messages, 8 KB headers, request-body caps, per-IP failed-handshake limit
-  (IPv6 counted per /64, an attacker cannot reset his own counter).
+  (IPv6 counted per /64, an attacker cannot reset his own counter). Pending http-carrier handshakes (a hello waiting for
+  its `/a`): 8 per IPv4 address or IPv6 /64, 32 per IPv6 /48, 256 in all, and a full table drops the oldest entry of the
+  source holding the most, so many sources together cannot lock a new one out (audit F1-02, F2-02; `TestAuditPendingCapIPv6`).
 - **Exit:** forwards are matched by name to fixed local targets; the SOCKS exit is
   off by default, refuses loopback/private/CGNAT/link-local/own addresses
   (including IPv4 hidden in `::ffff:`, NAT64 and 6to4), resolves once and dials
@@ -161,6 +185,24 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
   container uids first.
 - The systemd units drop all capabilities and sandbox the service; a listener
   on a port below 1024 needs `AmbientCapabilities=CAP_NET_BIND_SERVICE`.
+
+
+## Forward secrecy
+
+There is none in the inner protocol (audit F1-03). The session key is `HKDF(key, nonce_c | nonce_s)`, and both nonces cross
+the wire inside TLS, so whoever terminates TLS (a CDN, the nginx front, a reverse proxy) sees them. The seal keys come only
+from that session key.
+
+- **What a later leak exposes:** anyone who recorded the inner stream (only a TLS terminator can; a passive observer of the
+  outer TLS cannot, since TLS itself uses ephemeral ECDHE) and later gets the key decrypts every recorded session made with
+  it: a static key (`secret_files`) exposes all its sessions, a user code exposes that user's sessions, and the user master
+  exposes every user's sessions. Devices and pair codes that get seized are the realistic way a key leaks.
+- **Mitigation now:** a key per exit host and per device or person (user codes from `hstun-ctl user add` instead of one shared
+  key), short user expiry, revoke a user whose device is lost (`hstun-ctl user revoke`), rotate static keys and the user master
+  when a host or device may be compromised, and do not put a CDN or front you do not trust in front of the exit. Rotation
+  limits what a future leak exposes; it does not protect traffic already recorded under the old key.
+- **Planned:** an ephemeral X25519 exchange inside the handshake, mixed into the session key and covered by the PSK proofs
+  (T15 in [stealth-plan.md](stealth-plan.md)). Not built yet.
 
 
 ## Robustness properties (each has a test)
