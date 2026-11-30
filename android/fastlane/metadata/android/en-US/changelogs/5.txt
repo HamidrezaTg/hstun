@@ -1,0 +1,1 @@
+Looks more like Chrome: HTTP/2 for the http and chunk carriers, Chrome WebSocket headers, fewer new connections on chunk, padding of the first records. Windows version available.

@@ -18,7 +18,7 @@ ORIG_PWD="${PWD:-}" # where the user's shell is, to warn when we delete that dir
 # run from a directory that was just deleted (uninstall --purge from inside /etc/hstun): move out of it, quietly
 pwd >/dev/null 2>&1 || cd / 2>/dev/null || true
 
-INSTALLER_VERSION="0.8.1"
+INSTALLER_VERSION="0.9.0"
 REPO="${HSTUN_REPO:-HamidrezaTg/hstun}"
 WANT_VERSION="${HSTUN_VERSION:-}"
 TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
