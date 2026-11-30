@@ -153,6 +153,59 @@ func CDNProxyKillable(t testing.TB, origin string) (addr, certPath string, kill 
 	return l.Addr().String(), certPath, tl.kill
 }
 
+// H2Front is a TLS-terminating reverse proxy that speaks HTTP/2 (and HTTP/1.1)
+// to its clients and plain HTTP/1.1 over TLS to the origin, the way nginx with
+// `http2 on` or Cloudflare sits in front of the tunnel server. H2 and H1 count
+// the requests it got over each protocol.
+type H2Front struct {
+	Addr, Cert string
+	H2, H1     atomic.Int64
+	tl         *tracking
+}
+
+// Kill resets every client connection open through the front (a network blip).
+func (f *H2Front) Kill() { f.tl.kill() }
+
+// NewH2Front starts an H2Front in front of origin (an https host:port, not verified).
+func NewH2Front(t testing.TB, origin string) *H2Front {
+	t.Helper()
+	f := &H2Front{}
+	var keyPath string
+	f.Cert, keyPath = Cert(t)
+	u, _ := url.Parse("https://" + origin)
+	rp := httputil.NewSingleHostReverseProxy(u)
+	rp.Transport = &http.Transport{
+		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}},
+		ForceAttemptHTTP2: false,
+		TLSNextProto:      map[string]func(string, *tls.Conn) http.RoundTripper{},
+	}
+	rp.FlushInterval = -1
+	rp.ErrorLog = log.New(io.Discard, "", 0)
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor == 2 {
+			f.H2.Add(1)
+		} else {
+			f.H1.Add(1)
+		}
+		rp.ServeHTTP(w, r)
+	})
+	cert, err := tls.LoadX509KeyPair(f.Cert, keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.tl = &tracking{Listener: raw}
+	l := tls.NewListener(f.tl, &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2", "http/1.1"}})
+	srv := &http.Server{Handler: h, ErrorLog: log.New(io.Discard, "", 0)}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+	f.Addr = l.Addr().String()
+	return f
+}
+
 // Counters count bytes through a Forwarder, in each direction.
 type Counters struct {
 	ToServer   atomic.Int64

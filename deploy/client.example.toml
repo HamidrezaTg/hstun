@@ -23,6 +23,7 @@ idle_timeout = "10m"
 # drain_timeout = "10s"                    # how long a stopping client lets streams in flight finish (0s = at once)
 # padding = "light"                       # off | light | strong
 # tls_fragment = "off"                   # off | tcp: split the first TLS packet (defeats first-packet SNI filters); record/both broke a real path
+# http2 = "auto"                        # http/chunk carriers: auto (Chrome fetch hello, HTTP/2 when the server picks it) | off (HTTP/1.1 only)
 # session_age = "auto"                   # auto (10-40 min) | off | 30m: replace sessions on a timer (needs conns >= 2)
 
 [[forward]]

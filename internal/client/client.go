@@ -109,7 +109,7 @@ func New(cfg *config.ClientFile, logger *slog.Logger) (*Client, error) {
 		opts: carrier.Options{
 			Server: cfg.Client.Server, Edges: carrier.NewEdges(cfg.Client.Connect), SNI: sni,
 			WSPath: cfg.Client.WSPath, HTTPPath: cfg.Client.HTTPPath, TLS: tc, UserAgent: cfg.Client.UserAgent,
-			Fingerprint: cfg.Client.TLSFingerprint, Fragment: cfg.Client.TLSFragment,
+			Fingerprint: cfg.Client.TLSFingerprint, Fragment: cfg.Client.TLSFragment, HTTP2: cfg.Client.HTTP2,
 			ChunkUp:   cfg.Client.ChunkUpBytes,
 			ChunkDown: cfg.Client.ChunkDownBytes, ChunkPar: cfg.Client.ChunkParallel,
 		},

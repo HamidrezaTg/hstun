@@ -380,12 +380,12 @@ func TestStealthKeysConfig(t *testing.T) {
 	if err != nil || f.Client.Padding != "light" || f.Client.SessionAge != "auto" || f.Client.TLSFragment != "" {
 		t.Fatalf("defaults: %v %+v", err, f.Client)
 	}
-	for _, body := range []string{"padding=\"strong\"\n", "padding=\"off\"\n", "tls_fragment=\"both\"\n", "tls_fragment=\"tcp\"\n", "session_age=\"off\"\n", "session_age=\"45m\"\n", "disable_probe=true\n"} {
+	for _, body := range []string{"padding=\"strong\"\n", "padding=\"off\"\n", "tls_fragment=\"both\"\n", "tls_fragment=\"tcp\"\n", "session_age=\"off\"\n", "session_age=\"45m\"\n", "disable_probe=true\n", "http2=\"off\"\n", "http2=\"auto\"\n"} {
 		if _, err := LoadClient(write(t, cli+body)); err != nil {
 			t.Errorf("%q rejected: %v", body, err)
 		}
 	}
-	for _, body := range []string{"padding=\"loud\"\n", "tls_fragment=\"sideways\"\n", "session_age=\"5s\"\n", "session_age=\"often\"\n"} {
+	for _, body := range []string{"padding=\"loud\"\n", "tls_fragment=\"sideways\"\n", "session_age=\"5s\"\n", "session_age=\"often\"\n", "http2=\"on\"\n"} {
 		if _, err := LoadClient(write(t, cli+body)); err == nil {
 			t.Errorf("%q accepted", body)
 		}

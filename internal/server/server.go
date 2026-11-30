@@ -162,7 +162,9 @@ func (s *Server) Listen() error {
 		tc = &tls.Config{
 			GetCertificate: certs.get, // a renewed certificate is picked up without a restart
 			MinVersion:     tls.VersionTLS12,
-			NextProtos:     []string{"http/1.1"},
+			// h2 for the http carrier and the decoy (net/http serves both); a client that
+			// offers only http/1.1 (the ws carrier, older clients) gets http/1.1 as before.
+			NextProtos: []string{"h2", "http/1.1"},
 		}
 	}
 	raw, err := net.Listen("tcp", s.cfg.Server.Listen)

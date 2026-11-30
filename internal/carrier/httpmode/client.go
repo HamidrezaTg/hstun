@@ -114,7 +114,15 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 		MaxConnsPerHost:     nUp + nDown + 2,
 		IdleConnTimeout:     90 * time.Second,
 	}
-	hc := &http.Client{Transport: carrier.WithBrowserHeaders(tr, o)}
+	var rt http.RoundTripper = tr
+	closeIdle := tr.CloseIdleConnections
+	var ht *h2Transport
+	if o.UseHTTP2() {
+		// Chrome's fetch hello, HTTP/2 if the server chooses it, else HTTP/1.1 on tr (transport.go).
+		ht = newH2Transport(o, d, tlsTimeout, tr, o.Chunk, upSize, max(downMax, minDownChunk))
+		rt, closeIdle = ht, ht.CloseIdleConnections
+	}
+	hc := &http.Client{Transport: carrier.WithBrowserHeaders(rt, o)}
 	base := "https://" + o.Server + o.HTTPPath
 
 	st, hello, err := proto.ClientBegin(key, proto.CarrierHTTP, name)
@@ -128,7 +136,7 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 	}
 	cid, chal, err := post(ctx, hc, base+pathHello, hello, helloHdr)
 	if err != nil {
-		tr.CloseIdleConnections()
+		closeIdle()
 		return nil, nil, fmt.Errorf("hello: %w", err)
 	}
 	cidVal, useCookie := names.responseID(cid)
@@ -142,7 +150,7 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 	}
 	_, resp, err := post(ctx, hc, base+pathAuth, proof, authHdr)
 	if err != nil {
-		tr.CloseIdleConnections()
+		closeIdle()
 		return nil, nil, fmt.Errorf("auth: %w", err)
 	}
 	if len(resp) != 32+16 {
@@ -164,6 +172,9 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 	if o.Chunk {
 		c.tuning = o.Tuning
 	}
+	if ht != nil {
+		ht.setBudget(func() (int, int) { return c.curUp(), c.curDown() })
+	}
 	c.sconn = newSconn("hstun-http-client", o.Server, func() {
 		cancel()
 		go func() {
@@ -171,7 +182,7 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 			// a tiny request passes now, the path is up and the size was the problem.
 			probeOK := c.sendClose()
 			c.finish(probeOK)
-			tr.CloseIdleConnections()
+			closeIdle()
 		}()
 	})
 	if o.Chunk {

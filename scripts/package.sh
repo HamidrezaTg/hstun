@@ -32,6 +32,7 @@ for arch in amd64 arm64; do
   cp vendor/github.com/klauspost/compress/LICENSE "$stage/share/licenses/klauspost-compress.LICENSE"
   cp vendor/golang.org/x/crypto/LICENSE "$stage/share/licenses/golang-x-crypto.LICENSE"
   cp vendor/golang.org/x/sys/LICENSE "$stage/share/licenses/golang-x-sys.LICENSE"
+  cp vendor/golang.org/x/net/LICENSE "$stage/share/licenses/golang-x-net.LICENSE"
   echo "$VERSION" > "$stage/VERSION"
   tar -C "$stage" --owner=0 --group=0 -czf "dist/hstun_${VERSION}_linux_${arch}.tar.gz" hstun share VERSION
   rm -rf "$stage"

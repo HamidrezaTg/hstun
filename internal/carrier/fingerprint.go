@@ -27,10 +27,10 @@ import (
 // The default profile, chrome, is built from a ClientHello captured from a real
 // Chrome (scripts/capture-chrome-hello.sh; the samples are in profiles/). It is
 // the hello Chrome sends for a WebSocket connection: ALPN http/1.1 only and no
-// ALPS. hstun speaks HTTP/1.1 on every carrier (a WebSocket upgrade or plain
-// POSTs), so offering h2 as a browser fetch does would let nginx or a CDN pick
-// h2, which the carriers cannot speak. The other profiles are the library's
-// presets with the same ALPN.
+// ALPS. The http and chunk carriers send Chrome's fetch hello instead when they
+// may speak HTTP/2 (http2 = auto, see FetchHello and HandshakeFetch): ALPN h2,
+// http/1.1 and ALPS, from a captured fetch. The other profiles are the library's
+// presets with ALPN http/1.1.
 const (
 	FingerprintGo        = "go"          // crypto/tls as it is (recognisable as Go)
 	FingerprintChrome    = "chrome"      // Chrome 158 as captured, WebSocket connection (the default)
