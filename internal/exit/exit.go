@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -364,6 +365,14 @@ func forbidden(ip net.IP, own []net.IP) bool {
 			return true
 		}
 	}
+	if a, ok := netip.AddrFromSlice(ip); ok {
+		a = a.Unmap()
+		for _, p := range specialPurpose {
+			if p.Contains(a) {
+				return true
+			}
+		}
+	}
 	for _, o := range own {
 		if o.Equal(ip) {
 			return true
@@ -371,6 +380,23 @@ func forbidden(ip net.IP, own []net.IP) bool {
 	}
 	return false
 }
+
+// specialPurpose are IANA special-purpose ranges not covered above that are
+// never a public destination (audit F2 hardening): local-use NAT64, the IPv4
+// forms that embed an address in ::/96 and ::ffff:0:0:0/96, Teredo (an IPv4
+// address hidden inside), benchmarking, documentation, discard, ORCHID,
+// site-local, IETF protocol assignments and the 6to4 relay anycast.
+var specialPurpose = func() []netip.Prefix {
+	var out []netip.Prefix
+	for _, s := range []string{
+		"192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
+		"::/96", "::ffff:0:0:0/96", "64:ff9b:1::/48", "100::/64", "2001::/32", "2001:2::/48", "2001:10::/28",
+		"2001:20::/28", "2001:db8::/32", "3fff::/20", "fec0::/10",
+	} {
+		out = append(out, netip.MustParsePrefix(s))
+	}
+	return out
+}()
 
 func allZero(b []byte) bool {
 	for _, v := range b {

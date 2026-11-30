@@ -12,6 +12,10 @@ func TestForbidden(t *testing.T) {
 		"100.64.0.1", "100.118.30.55", "0.0.0.0", "224.0.0.1", "255.255.255.255",
 		"fe80::1", "fc00::1", "203.0.113.9",
 		"::ffff:127.0.0.1", "::ffff:10.0.0.1", "64:ff9b::7f00:1", "64:ff9b::a00:1", "2002:7f00:1::1", "2002:c0a8:101::1",
+		// the auditor's gaps (TestAuditForbiddenGaps): local-use NAT64, IPv4-compatible and -translated forms,
+		// benchmarking, IETF protocol assignments, site-local, discard, Teredo; and documentation ranges
+		"64:ff9b:1::a00:1", "::127.0.0.1", "::ffff:0:a00:1", "198.18.0.1", "192.0.0.1", "fec0::1", "100::1",
+		"2001:0:4136:e378:8000:63bf:3fff:fdd2", "169.254.169.254", "fd00:ec2::254", "192.0.2.1", "2001:db8::1",
 	}
 	for _, s := range deny {
 		if !forbidden(net.ParseIP(s), own) {

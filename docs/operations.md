@@ -29,6 +29,13 @@ paired entries keep working), or reinstall from scratch (new certificate and sec
 
 Several instances can live on one host (`--name NAME` on every command, or pick from the menu).
 
+Restoring a backup is equivalent to giving the archive root: it is unpacked as root, its unit files are installed and enabled,
+and its `install.conf` is read by the installer's shell. Restore only archives you made yourself and kept private.
+
+On a host shared with other local users: in nginx and cloudflared mode the backend listens on plain HTTP on 127.0.0.1 and believes
+`X-Real-IP` / `CF-Connecting-IP` from any loopback peer, so a local user can spoof source addresses (logs, the failed-handshake
+limit), and `/stats` on loopback (no password) lists session addresses, names and user ids. That is fine on a host only you use.
+
 ## Measuring the path: `test --matrix` and `hstun probe`
 
 On the entry host (direct mode, where the entry dials the exit):

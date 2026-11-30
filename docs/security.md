@@ -145,7 +145,8 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
   bounded by the per-source caps.
 - **Exit:** forwards are matched by name to fixed local targets; the SOCKS exit is
   off by default, refuses loopback/private/CGNAT/link-local/own addresses
-  (including IPv4 hidden in `::ffff:`, NAT64 and 6to4), resolves once and dials
+  (including IPv4 hidden in `::ffff:`, NAT64 and 6to4; since 0.9.1 also the other IANA special-purpose ranges: local-use
+  NAT64, `::/96`, IPv4-translated, Teredo, benchmarking, documentation, discard, site-local), resolves once and dials
   the IP, and can be limited to `allow_ports`. Streams per session are capped on
   both ends.
 - **Exit memory and sockets (0.9.1):** yamux lets the peer push a whole window (up to 2 MiB) per stream, which sits in
