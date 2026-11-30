@@ -192,11 +192,37 @@ func TestChunkReuseFallsBackToHTTP1(t *testing.T) {
 	r := newH2Rig(t, "http/1.1")
 	o := r.opts
 	o.Chunk = true
-	r.echo(t, o, 128<<10)
+	r.echo(t, o, 128<<10) // bulk: mostly full chunks, about one per connection
 	if r.h2.Load() != 0 || r.h1.Load() == 0 {
 		t.Fatalf("%d HTTP/1.1 and %d HTTP/2 requests", r.h1.Load(), r.h2.Load())
+	}
+	// Interactive traffic (small chunks, small answers) is where connections are
+	// shared; a single bulk burst reuses only by chance of timing.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c, _, err := Dial(ctx, o, r.key, "h2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	r.h1.Store(0)
+	r.conns.Store(0)
+	buf := make([]byte, 200)
+	for i := 0; i < 60; i++ {
+		msg := []byte(strings.Repeat(string(rune('a'+i%26)), 200))
+		if _, err := c.Write(msg); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+		if _, err := io.ReadFull(c, buf); err != nil || string(buf) != string(msg) {
+			t.Fatalf("ping %d: %v", i, err)
+		}
+	}
+	if r.h2.Load() != 0 {
+		t.Fatalf("%d HTTP/2 requests", r.h2.Load())
 	}
 	if c, q := r.conns.Load(), r.h1.Load(); c >= q {
 		t.Fatalf("%d connections for %d requests: no reuse", c, q)
 	}
+	t.Logf("chunk over http/1.1: %d requests on %d connections", r.h1.Load(), r.conns.Load())
 }
