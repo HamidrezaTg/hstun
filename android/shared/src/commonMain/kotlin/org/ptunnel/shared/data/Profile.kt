@@ -1,0 +1,97 @@
+package org.ptunnel.shared.data
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+
+enum class Mode { VPN, PROXY }
+
+/** Which apps use the tunnel in VPN mode (Android only). */
+enum class Split { ALL, ONLY_SELECTED, ALL_EXCEPT_SELECTED }
+
+@OptIn(ExperimentalUuidApi::class)
+private fun newId(): String = Uuid.random().toString()
+
+/**
+ * One exit the user can connect to. [code] is the hstun-pair: code from the exit's operator; it holds the
+ * user's key, so profiles are stored encrypted (see [Store]). Empty strings mean "the code's / the core's default".
+ */
+data class Profile(
+    val id: String = newId(),
+    val name: String,
+    val code: String,
+    val server: String = "",
+    val carrier: String = "",
+    val fingerprint: String = "",
+    val padding: String = "",
+    val dns: String = "",
+    /** CDN edge addresses to dial instead of resolving the server name ("ip:443,ip:443"); empty = the code's list or the name. */
+    val connect: String = "",
+    val mode: Mode = Mode.VPN,
+    val proxyPort: Int = 10808,
+    val split: Split = Split.ALL,
+    val apps: Set<String> = emptySet(),
+    /** "auto": UDP (and DNS as UDP) when the exit carries it; "off": never. */
+    val udp: String = UDP_AUTO,
+    /** "block": refuse UDP 443 so browsers use TCP; "allow": carry QUIC. */
+    val quic: String = QUIC_BLOCK,
+    /** Desktop, proxy mode: point the Windows system proxy at this profile's proxies while connected. */
+    val systemProxy: Boolean = false,
+) {
+    /** The profile JSON the Go core reads (mobile/mobile.go). */
+    fun coreJson(): String = buildJsonObject {
+        put("code", code)
+        if (carrier.isNotEmpty()) put("carrier", carrier)
+        if (fingerprint.isNotEmpty()) put("fingerprint", fingerprint)
+        if (padding.isNotEmpty()) put("padding", padding)
+        if (dns.isNotEmpty()) put("dns", dns)
+        if (connect.isNotEmpty()) put("connect", connect)
+        if (mode == Mode.PROXY) put("proxy_listen", "127.0.0.1:$proxyPort")
+        if (udp != UDP_AUTO) put("udp", udp)
+        if (quic != QUIC_BLOCK) put("quic", quic)
+    }.toString()
+
+    fun toJson(): JsonObject = buildJsonObject {
+        put("id", id); put("name", name); put("code", code); put("server", server)
+        put("carrier", carrier); put("fingerprint", fingerprint); put("padding", padding); put("dns", dns); put("connect", connect)
+        put("mode", mode.name); put("proxyPort", proxyPort); put("split", split.name)
+        put("apps", JsonArray(apps.toList().map { JsonPrimitive(it) }))
+        put("udp", udp); put("quic", quic)
+        // only when set, so profiles saved by the Android app stay exactly as they were
+        if (systemProxy) put("systemProxy", true)
+    }
+
+    companion object {
+        const val UDP_AUTO = "auto"
+        const val UDP_OFF = "off"
+        const val QUIC_BLOCK = "block"
+        const val QUIC_ALLOW = "allow"
+
+        fun fromJson(o: JsonObject): Profile {
+            val apps = o.array("apps")
+            return Profile(
+                id = o.need("id"),
+                name = o.need("name"),
+                code = o.need("code"),
+                server = o.str("server"),
+                carrier = o.str("carrier"),
+                fingerprint = o.str("fingerprint"),
+                padding = o.str("padding"),
+                dns = o.str("dns"),
+                connect = o.str("connect"),
+                mode = runCatching { Mode.valueOf(o.str("mode")) }.getOrDefault(Mode.VPN),
+                proxyPort = if (o.containsKey("proxyPort")) o.int("proxyPort") else 10808,
+                split = runCatching { Split.valueOf(o.str("split")) }.getOrDefault(Split.ALL),
+                apps = buildSet { if (apps != null) for (i in 0 until apps.size) add(apps.strAt(i)) },
+                // profiles saved before 0.3.0 have neither key: the defaults
+                udp = if (o.str("udp") == UDP_OFF) UDP_OFF else UDP_AUTO,
+                quic = if (o.str("quic") == QUIC_ALLOW) QUIC_ALLOW else QUIC_BLOCK,
+                systemProxy = o.bool("systemProxy"),
+            )
+        }
+    }
+}

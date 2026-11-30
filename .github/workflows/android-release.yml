@@ -1,5 +1,5 @@
 name: android-release
-# Tag ptunnel-X.Y.Z (or ptunnel-X.Y.Z-test1, -rc1: a pre-release) to publish PTunnel APKs.
+# Tag ptunnel-X.Y.Z (or ptunnel-X.Y.Z-test1, -rc1: a pre-release) to publish PTunnel APKs and the Windows MSI.
 # Signed with the release key when the repository secrets are set (see android/README.md, "Signing");
 # without them the release carries debug-signed test APKs.
 on:
@@ -27,8 +27,8 @@ jobs:
         run: |
           v="${GITHUB_REF_NAME#ptunnel-}"
           [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9]+)?$ ]] || { echo "tag must look like ptunnel-1.2.3 or ptunnel-1.2.3-test1"; exit 1; }
-          want=$(sed -n 's/.*?: "\([0-9.]*\)".*/\1/p' android/app/build.gradle.kts | head -1)
-          [ "${v%%-*}" = "$want" ] || { echo "tag $v does not match versionName $want in android/app/build.gradle.kts"; exit 1; }
+          want=$(sed -n 's/.*?: "\([0-9.]*\)".*/\1/p' android/androidApp/build.gradle.kts | head -1)
+          [ "${v%%-*}" = "$want" ] || { echo "tag $v does not match versionName $want in android/androidApp/build.gradle.kts"; exit 1; }
           echo "name=$v" >>"$GITHUB_OUTPUT"
           case "$v" in *-*) echo "pre=--prerelease" >>"$GITHUB_OUTPUT" ;; *) echo "pre=" >>"$GITHUB_OUTPUT" ;; esac
       - name: Build hstun-core.aar
@@ -38,9 +38,9 @@ jobs:
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
           gomobile init
-          mkdir -p android/app/libs
+          mkdir -p android/androidApp/libs
           gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 24 -javapkg org.hstun \
-            -ldflags "-s -w -X hstun/mobile.version=$(sed -n 's/^var version = "\(.*\)"$/\1/p' cmd/hstun/main.go)" -o android/app/libs/hstun-core.aar ./mobile
+            -ldflags "-s -w -X hstun/mobile.version=$(sed -n 's/^var version = "\(.*\)"$/\1/p' cmd/hstun/main.go)" -o android/androidApp/libs/hstun-core.aar ./mobile
       - name: Release key from the secrets
         id: key
         env:
@@ -68,13 +68,13 @@ jobs:
           mkdir -p out
           if [ "${{ steps.key.outputs.signed }}" = yes ]; then
             gradle -p android --no-daemon assembleRelease
-            src=android/app/build/outputs/apk/release; kind=release
+            src=android/androidApp/build/outputs/apk/release; kind=release
           else
             gradle -p android --no-daemon assembleDebug
-            src=android/app/build/outputs/apk/debug; kind=debug
+            src=android/androidApp/build/outputs/apk/debug; kind=debug
           fi
           for abi in arm64-v8a armeabi-v7a x86_64 universal; do
-            f=$(ls "$src"/app-$abi-*.apk)
+            f=$(ls "$src"/androidApp-$abi-*.apk)
             case "$abi" in arm64-v8a) n=arm64 ;; armeabi-v7a) n=armv7 ;; *) n=$abi ;; esac
             cp "$f" "out/PTunnel-$v-$n.apk"
           done
@@ -88,12 +88,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v=${{ steps.v.outputs.name }}
-          note="PTunnel $v, the Android app for hstun ($kind build). Download PTunnel-$v-arm64.apk for almost every phone; universal works on all of them. Connect with a pair code from hstun-ctl user add on your exit. TCP only: calls and games do not pass through the tunnel."
+          note="PTunnel $v, the Android and Windows app for hstun ($kind build). Phones: PTunnel-$v-arm64.apk for almost every phone; universal works on all of them. Windows: PTunnel-$v.msi (unsigned: SmartScreen warns, choose More info, Run anyway). Connect with a pair code from hstun-ctl user add on your exit."
           [ "$kind" = debug ] && note="$note Debug-signed: a later signed release will not install over it; uninstall first."
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" out/* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" out/* ${{ steps.v.outputs.pre }} --latest=false --title "PTunnel $v (Android)" --notes "$note"
+            gh release create "$GITHUB_REF_NAME" out/* ${{ steps.v.outputs.pre }} --latest=false --title "PTunnel $v (Android, Windows)" --notes "$note"
           fi
       - name: Also attach a full release to the latest hstun release (the GitHub app shows only that one)
         if: steps.v.outputs.pre == ''
@@ -105,7 +105,77 @@ jobs:
           case "$latest" in v*) ;; *) echo "latest release $latest is not an hstun release; skipped"; exit 0 ;; esac
           # older PTunnel files go; hstun's own SHA256SUMS is never touched (ours has its own name)
           for a in $(gh release view "$latest" --json assets -q '.assets[].name' | grep '^PTunnel-' || true); do
-            case "$a" in PTunnel-$v-*) ;; *) gh release delete-asset "$latest" "$a" -y ;; esac
+            case "$a" in PTunnel-$v-* | PTunnel-$v.msi) ;; *) gh release delete-asset "$latest" "$a" -y ;; esac
           done
           cp out/SHA256SUMS "out/PTunnel-$v-SHA256SUMS"
           gh release upload "$latest" out/PTunnel-*.apk "out/PTunnel-$v-SHA256SUMS" --clobber
+  windows:
+    # The Windows MSI, attached to the same release (and to the latest hstun release) once the APK job made it.
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Version from the tag
+        id: v
+        shell: bash
+        run: |
+          v="${GITHUB_REF_NAME#ptunnel-}"
+          echo "name=$v" >>"$GITHUB_OUTPUT"
+          case "$v" in *-*) echo "pre=yes" >>"$GITHUB_OUTPUT" ;; *) echo "pre=" >>"$GITHUB_OUTPUT" ;; esac
+      - name: ptunnel-core.dll, smoke test, wintun.dll
+        shell: bash
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          go build -buildmode=c-shared -ldflags "-s -w -X hstun/mobile.version=$(sed -n 's/^var version = "\(.*\)"$/\1/p' cmd/hstun/main.go)" -o ptunnel-core.dll ./desktop/cdll
+          go build -o smokeexit.exe ./desktop/smokeexit
+          python scripts/desktop-smoke.py ptunnel-core.dll smokeexit.exe
+          mkdir -p android/desktopApp/native/windows-x64
+          cp ptunnel-core.dll android/desktopApp/native/windows-x64/
+          scripts/fetch-wintun.sh android/desktopApp/native/windows-x64
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build the MSI
+        shell: bash
+        env:
+          PTUNNEL_VERSION_NAME: ${{ steps.v.outputs.name }}
+        run: |
+          gradle -p android --no-daemon -Pptunnel.desktopOnly=true :desktopApp:packageMsi
+          mkdir -p out
+          cp android/desktopApp/build/compose/binaries/main/msi/*.msi "out/PTunnel-${{ steps.v.outputs.name }}.msi"
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'out/*.msi'
+      - name: Attach to the PTunnel release (and its SHA256SUMS)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=${{ steps.v.outputs.name }}
+          cd out
+          gh release download "$GITHUB_REF_NAME" -p SHA256SUMS -R "$GITHUB_REPOSITORY"
+          grep -v '\.msi$' SHA256SUMS >sums || true
+          sha256sum "PTunnel-$v.msi" >>sums
+          mv sums SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" "PTunnel-$v.msi" SHA256SUMS --clobber -R "$GITHUB_REPOSITORY"
+      - name: Also attach it to the latest hstun release
+        if: steps.v.outputs.pre == ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=${{ steps.v.outputs.name }}
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name)
+          case "$latest" in v*) ;; *) echo "latest release $latest is not an hstun release; skipped"; exit 0 ;; esac
+          # the APK job already removed older PTunnel files and uploaded PTunnel-$v-SHA256SUMS
+          cp out/SHA256SUMS "out/PTunnel-$v-SHA256SUMS"
+          gh release upload "$latest" "out/PTunnel-$v.msi" "out/PTunnel-$v-SHA256SUMS" --clobber -R "$GITHUB_REPOSITORY"

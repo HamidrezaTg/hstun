@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"hstun/internal/client"
@@ -25,12 +26,26 @@ type closer interface{ Close() }
 // the local proxy of the profile runs (proxy mode). A running tunnel is
 // stopped first. prot may be nil only in proxy mode on a host without a VPN.
 func Start(profileJSON string, tunFd int, prot Protector) error {
+	var open tunOpener
+	if tunFd >= 0 {
+		open = func(p *profile, c *client.Client, log *slog.Logger) (closer, func() map[string]int64, error) {
+			return startTUN(tunFd, p, c, log)
+		}
+	}
+	return start(profileJSON, open, prot)
+}
+
+// tunOpener starts the packet side of the VPN mode on a client that is listening.
+type tunOpener func(p *profile, c *client.Client, log *slog.Logger) (closer, func() map[string]int64, error)
+
+// start runs the tunnel; open is nil in proxy mode.
+func start(profileJSON string, open tunOpener, prot Protector) error {
 	Stop()
 	cfg, p, err := buildConfig(profileJSON)
 	if err != nil {
 		return err
 	}
-	if tunFd < 0 && p.ProxyListen == "" {
+	if open == nil && p.ProxyListen == "" {
 		return errors.New("profile: neither a TUN device nor proxy_listen: nothing to serve")
 	}
 	log := logger()
@@ -45,8 +60,8 @@ func Start(profileJSON string, tunFd int, prot Protector) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	in := &instance{c: c, cancel: cancel, done: make(chan struct{}), start: time.Now()}
-	if tunFd >= 0 {
-		st, stats, err := startTUN(tunFd, p, c, log)
+	if open != nil {
+		st, stats, err := open(p, c, log)
 		if err != nil {
 			cancel()
 			return err
@@ -57,7 +72,7 @@ func Start(profileJSON string, tunFd int, prot Protector) error {
 	mu.Lock()
 	cur = in
 	mu.Unlock()
-	log.Info("hstun started", "server", cfg.Client.Server, "carrier", cfg.Client.Carrier, "vpn", tunFd >= 0, "proxy", p.ProxyListen)
+	log.Info("hstun started", "server", cfg.Client.Server, "carrier", cfg.Client.Carrier, "vpn", open != nil, "proxy", p.ProxyListen)
 	return nil
 }
 

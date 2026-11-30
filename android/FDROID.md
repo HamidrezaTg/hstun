@@ -19,18 +19,20 @@ Builds:
   - versionName: 0.4.0
     versionCode: 4
     commit: ptunnel-0.4.0
-    subdir: android/app
+    subdir: android/androidApp
     sudo:
       - apt-get update
       - apt-get install -y -t stable golang-1.26-go
     gradle:
       - yes
-    output: build/outputs/apk/release/app-universal-release-unsigned.apk
+    gradleprops:
+      - ptunnel.androidOnly=true
+    output: build/outputs/apk/release/androidApp-universal-release-unsigned.apk
     prebuild:
       - export PATH=/usr/lib/go-1.26/bin:$PATH
       - cd ../.. && GOFLAGS=-mod=vendor go build -o /tmp/gomobile golang.org/x/mobile/cmd/gomobile
       - cd ../.. && GOFLAGS=-mod=vendor go build -o /tmp/gobind golang.org/x/mobile/cmd/gobind
-      - cd ../.. && PATH=/tmp:$PATH gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 24 -javapkg org.hstun -ldflags "-s -w" -o android/app/libs/hstun-core.aar ./mobile
+      - cd ../.. && PATH=/tmp:$PATH gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 24 -javapkg org.hstun -ldflags "-s -w" -o android/androidApp/libs/hstun-core.aar ./mobile
     ndk: r27c
 
 AutoUpdateMode: Version ptunnel-%v
@@ -41,6 +43,8 @@ CurrentVersionCode: 4
 
 Open points before submitting:
 
+- The Gradle project has three modules (`shared`, `androidApp`, `desktopApp`); `subdir` is the Android one and
+  `gradleprops: ptunnel.androidOnly=true` keeps the desktop module (Compose for Desktop, JNA) out of F-Droid's build.
 - The Debian Go package must be 1.26.11 or later (the build refuses older Go); otherwise fetch Go as a srclib.
 - `golang.org/x/mobile` is vendored in this repository, so `-mod=vendor` builds gomobile without network access, which F-Droid requires.
 - F-Droid's anti-features: none expected (no trackers, no non-free dependencies; ZXing and AndroidX are Apache-2.0). VPN apps are accepted.
