@@ -42,6 +42,30 @@ type Server struct {
 	mu       sync.Mutex
 	pending  map[string]*pendingHS
 	sessions map[string]*srvSession
+	gone     map[string]time.Time // ids of sessions that ended, until when they are remembered
+	goneQ    []string             // the same ids, oldest first
+}
+
+// addGone remembers an ended session id for goneTTL (at most maxGone of them).
+// Called with mu held.
+func (s *Server) addGone(id string, now time.Time) {
+	if _, ok := s.gone[id]; ok {
+		return
+	}
+	for len(s.goneQ) >= maxGone {
+		delete(s.gone, s.goneQ[0])
+		s.goneQ = s.goneQ[1:]
+	}
+	s.gone[id] = now.Add(goneTTL)
+	s.goneQ = append(s.goneQ, id)
+}
+
+// pruneGone forgets ended session ids older than goneTTL. Called with mu held.
+func (s *Server) pruneGone(now time.Time) {
+	for len(s.goneQ) > 0 && now.After(s.gone[s.goneQ[0]]) {
+		delete(s.gone, s.goneQ[0])
+		s.goneQ = s.goneQ[1:]
+	}
 }
 
 type pendingHS struct {
@@ -67,7 +91,7 @@ func sourceKeys(ip string) (src, wide string) {
 }
 
 func NewServer(kr *auth.Keyring, h Hooks, log *slog.Logger) *Server {
-	s := &Server{kr: kr, h: h, log: log, names: namesFor(h.Path), pending: map[string]*pendingHS{}, sessions: map[string]*srvSession{}}
+	s := &Server{kr: kr, h: h, log: log, names: namesFor(h.Path), pending: map[string]*pendingHS{}, sessions: map[string]*srvSession{}, gone: map[string]time.Time{}}
 	go s.reaper()
 	return s
 }
@@ -85,21 +109,22 @@ func (s *Server) Handler() http.Handler {
 }
 
 // readBody reads a request body with a hard cap, refusing oversize requests
-// by Content-Length before reading anything.
+// by Content-Length before reading anything. A refused body gets the decoy's 404
+// like everything else that is not a valid tunnel request.
 func readBody(w http.ResponseWriter, r *http.Request, max int64) ([]byte, bool) {
 	if r.Method != http.MethodPost {
 		decoy.NotFound(w, r)
 		return nil, false
 	}
 	if r.ContentLength < 0 || r.ContentLength > max {
-		decoy.Error(w, http.StatusRequestEntityTooLarge)
+		decoy.NotFound(w, r)
 		return nil, false
 	}
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(15 * time.Second))
 	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
 	if err != nil {
-		decoy.Error(w, http.StatusBadRequest)
+		decoy.NotFound(w, r)
 		return nil, false
 	}
 	return b, true
@@ -108,7 +133,7 @@ func readBody(w http.ResponseWriter, r *http.Request, max int64) ([]byte, bool) 
 func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	ip := s.h.IP(r)
 	if !s.h.Allow(ip) {
-		decoy.Error(w, http.StatusTooManyRequests)
+		decoy.NotFound(w, r)
 		return
 	}
 	body, ok := readBody(w, r, proto.MaxHandshakeMsg)
@@ -195,7 +220,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) {
 	delete(s.pending, cid)
 	s.mu.Unlock()
 	if p == nil || time.Now().After(p.exp) {
-		decoy.Error(w, http.StatusGone)
+		decoy.NotFound(w, r)
 		return
 	}
 	res, acc, err := p.st.Finish(body)
@@ -211,6 +236,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) {
 	sess := newSrvSession(sid, res.SessionKey, p.ip, func(id string) {
 		s.mu.Lock()
 		delete(s.sessions, id)
+		s.addGone(id, time.Now())
 		s.mu.Unlock()
 	})
 	s.mu.Lock()
@@ -233,9 +259,20 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) (*srvSession, []
 	}
 	s.mu.Lock()
 	sess := s.sessions[sidHex]
+	_, ended := s.gone[sidHex]
 	s.mu.Unlock()
 	if sess == nil {
-		decoy.Error(w, http.StatusGone)
+		// A session id this server handed out and has since closed tells the
+		// client at once (clients before 0.9.1 only end a session on 410); only
+		// someone who saw the real id can get this answer. Any other id is a
+		// guess and gets the same page as a missing path. A 0.9.1 client also
+		// takes that 404 as the end of its session (after a restart there is no
+		// record of the id).
+		if ended {
+			decoy.Error(w, http.StatusGone)
+		} else {
+			decoy.NotFound(w, r)
+		}
 		return nil, nil
 	}
 	return sess, sid
@@ -249,7 +286,7 @@ func (s *Server) up(w http.ResponseWriter, r *http.Request) {
 	m := s.names.readMeta(r)
 	seq, ok := m.seq, m.seqOK
 	if !ok || seq == 0 {
-		decoy.Error(w, http.StatusBadRequest)
+		decoy.NotFound(w, r)
 		return
 	}
 	body, ok := readBody(w, r, upChunk)
@@ -258,7 +295,7 @@ func (s *Server) up(w http.ResponseWriter, r *http.Request) {
 	}
 	tag := m.tag
 	if !auth.Equal(tag, reqTag(sess.key, pathUp, sid, seq, 0, body)) {
-		decoy.Error(w, http.StatusForbidden)
+		decoy.NotFound(w, r) // a wrong tag is not a tunnel request either
 		return
 	}
 	sess.touch()
@@ -279,18 +316,18 @@ func (s *Server) down(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.ContentLength != 0 {
-		decoy.Error(w, http.StatusRequestEntityTooLarge)
+		decoy.NotFound(w, r)
 		return
 	}
 	m := s.names.readMeta(r)
 	ack, ok := m.ack, m.ackOK
 	if !ok {
-		decoy.Error(w, http.StatusBadRequest)
+		decoy.NotFound(w, r)
 		return
 	}
 	tag := m.tag
 	if !auth.Equal(tag, reqTag(sess.key, pathDown, sid, 0, ack, nil)) {
-		decoy.Error(w, http.StatusForbidden)
+		decoy.NotFound(w, r) // a wrong tag is not a tunnel request either
 		return
 	}
 	sess.touch()
@@ -358,7 +395,7 @@ func (s *Server) close(w http.ResponseWriter, r *http.Request) {
 	}
 	tag := s.names.readMeta(r).tag
 	if !auth.Equal(tag, reqTag(sess.key, pathClose, sid, 0, 0, nil)) {
-		decoy.Error(w, http.StatusForbidden)
+		decoy.NotFound(w, r) // a wrong tag is not a tunnel request either
 		return
 	}
 	sess.conn.Close()
@@ -377,6 +414,7 @@ func (s *Server) reaper() {
 				delete(s.pending, k)
 			}
 		}
+		s.pruneGone(now)
 		for _, sess := range s.sessions {
 			if sess.idleFor() > sessIdle {
 				dead = append(dead, sess)

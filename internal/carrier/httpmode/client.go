@@ -393,7 +393,7 @@ func (c *clientConn) sendUp(seq uint64, data []byte) int {
 						return upDone
 					}
 					continue
-				case http.StatusGone, http.StatusForbidden, http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+				case http.StatusGone, http.StatusNotFound, http.StatusForbidden, http.StatusBadRequest, http.StatusRequestEntityTooLarge:
 					return upFatal
 				}
 			}
@@ -468,7 +468,7 @@ func (c *clientConn) sendUpHedged(seq uint64, data []byte) int {
 			results <- ok
 		case http.StatusTooManyRequests:
 			results <- busy
-		case http.StatusGone, http.StatusForbidden, http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+		case http.StatusGone, http.StatusNotFound, http.StatusForbidden, http.StatusBadRequest, http.StatusRequestEntityTooLarge:
 			results <- fatal
 		default:
 			if resp.StatusCode >= 500 {
@@ -569,7 +569,9 @@ func (c *clientConn) poller(i int) {
 			if (status == http.StatusOK && reuse != reuseCapped) || !c.chunk {
 				failing, nfail = time.Time{}, 0
 			}
-		case err == nil && (status == http.StatusGone || status == http.StatusForbidden || status == http.StatusBadRequest):
+		case err == nil && (status == http.StatusGone || status == http.StatusNotFound || status == http.StatusForbidden || status == http.StatusBadRequest):
+			// 0.9.1 servers answer an unknown session id with the decoy's 404 (and only
+			// an id they closed themselves with 410), so 404 on a tagged request is gone too.
 			c.endWith(carrier.EndClosedByPeer)
 			return
 		case c.ctx.Err() != nil:

@@ -61,6 +61,8 @@ const (
 	maxPendingPerIP   = 8   // pending handshakes one source (IPv4 address, IPv6 /64) may hold
 	maxPendingPerWide = 32  // pending handshakes one IPv6 /48 may hold
 	pendingTTL        = 10 * time.Second
+	goneTTL           = 10 * time.Minute // how long an ended session id still gets 410
+	maxGone           = 16384            // ended session ids remembered at most
 	tagLen            = 16
 )
 

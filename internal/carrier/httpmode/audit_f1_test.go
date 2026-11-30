@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,7 @@ import (
 
 	"hstun/internal/auth"
 	"hstun/internal/carrier"
+	"hstun/internal/decoy"
 	"hstun/internal/proto"
 	"hstun/internal/testutil"
 )
@@ -200,4 +202,118 @@ func TestAuditPendingCapIPv6(t *testing.T) {
 			t.Fatalf("legitimate hello with a full table: %d", c)
 		}
 	})
+}
+
+// F1-04 / F2-05: whoever knew http_path could confirm the tunnel with one request
+// (410 for an unknown handshake or session id, 400 without a seq, 413 for a big
+// hello, 429 when rate limited). Every request that is not a valid tunnel request
+// must get exactly the answer of a missing path: status, headers and body.
+func TestAuditPathAnswersLikeMissing(t *testing.T) {
+	key, _ := auth.Generate()
+	kr, _ := auth.NewKeyring(key)
+	site, err := decoy.New("", "audit-seed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limited := false
+	srv := NewServer(kr, Hooks{
+		OnSession: func(c net.Conn, _ *proto.ServerResult, _ string) { c.Close() },
+		IP:        func(*http.Request) string { return "192.0.2.1" },
+		Allow:     func(string) bool { return !limited },
+		Fail:      func(string) {},
+		Path:      "/p",
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h := site.Wrap(srv.Handler())
+	names := namesFor("/p")
+	do := func(method, p string, body []byte, hdr map[string]string) *httptest.ResponseRecorder {
+		var rd io.Reader
+		if body != nil {
+			rd = bytes.NewReader(body)
+		}
+		r := httptest.NewRequest(method, p, rd)
+		for k, v := range hdr {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	missing := do(http.MethodPost, "/nope", []byte("x"), nil)
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("missing path: %d", missing.Code)
+	}
+	sid := strings.Repeat("ab", 16)
+	cookieSid := names.id + "=" + sid + "; " + names.tag + "=" + strings.Repeat("00", tagLen) + "; " + names.st + "=1.0.0"
+	_, good, _ := proto.ClientBegin(key, proto.CarrierHTTP, "x")
+	for _, c := range []struct {
+		name   string
+		method string
+		path   string
+		body   []byte
+		hdr    map[string]string
+		limit  bool
+	}{
+		{"big hello", http.MethodPost, pathHello, make([]byte, 1000), nil, false},
+		{"bad hello", http.MethodPost, pathHello, []byte("x"), nil, false},
+		{"rate-limited hello", http.MethodPost, pathHello, good, nil, true},
+		{"GET hello", http.MethodGet, pathHello, nil, nil, false},
+		{"auth without id", http.MethodPost, pathAuth, make([]byte, 32), nil, false},
+		{"auth unknown id", http.MethodPost, pathAuth, make([]byte, 32), map[string]string{hdrCid: sid}, false},
+		{"auth big body", http.MethodPost, pathAuth, make([]byte, 1000), map[string]string{hdrCid: sid}, false},
+		{"up unknown sid", http.MethodPost, pathUp, []byte("x"), map[string]string{hdrSid: sid, hdrSeq: "1"}, false},
+		{"up unknown sid, cookie", http.MethodPost, pathUp, []byte("x"), map[string]string{"Cookie": cookieSid}, false},
+		{"up without seq", http.MethodPost, pathUp, []byte("x"), map[string]string{hdrSid: sid}, false},
+		{"down unknown sid", http.MethodPost, pathDown, nil, map[string]string{hdrSid: sid, hdrAck: "0"}, false},
+		{"down unknown sid, cookie", http.MethodPost, pathDown, nil, map[string]string{"Cookie": cookieSid}, false},
+		{"close unknown sid", http.MethodPost, pathClose, nil, map[string]string{hdrSid: sid}, false},
+		{"bad sid", http.MethodPost, pathDown, nil, map[string]string{hdrSid: "zz"}, false},
+	} {
+		limited = c.limit
+		w := do(c.method, c.path, c.body, c.hdr)
+		if w.Code != missing.Code || w.Body.String() != missing.Body.String() || !reflect.DeepEqual(w.Header(), missing.Header()) {
+			t.Errorf("%s: %d %v, a missing path: %d %v", c.name, w.Code, w.Header(), missing.Code, missing.Header())
+		}
+	}
+	limited = false
+	// A session the server handed out and closed still gets 410 (what clients before
+	// 0.9.1 need to reconnect at once); only someone who saw the real id can ask.
+	srv.mu.Lock()
+	srv.addGone(sid, time.Now())
+	srv.mu.Unlock()
+	if w := do(http.MethodPost, pathDown, nil, map[string]string{hdrSid: sid, hdrAck: "0"}); w.Code != http.StatusGone {
+		t.Fatalf("ended session: %d, want 410", w.Code)
+	}
+}
+
+// F1-04: with unknown session ids answered by the decoy's 404, the client must
+// still notice a lost session (the exit restarted) at once, not after failAfter.
+func TestAuditClientSeesLostSession(t *testing.T) {
+	key, _ := auth.Generate()
+	kr, _ := auth.NewKeyring(key)
+	path := "/p"
+	var mu sync.Mutex
+	cur := http.StripPrefix(path, auditServer(t, kr, path).Handler())
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hh := cur
+		mu.Unlock()
+		hh.ServeHTTP(w, r)
+	})
+	o := auditTLS(t, h, path)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, _, err := Dial(ctx, o, key, "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	mu.Lock()
+	cur = http.StripPrefix(path, auditServer(t, kr, path).Handler()) // a restarted exit: no record of the session
+	mu.Unlock()
+	t0 := time.Now()
+	_, _ = c.Write([]byte("hello")) // an upstream chunk and the next poll both meet the new server
+	end := c.(*clientConn).EndInfo(8 * time.Second)
+	if end.Reason != carrier.EndClosedByPeer || time.Since(t0) > 6*time.Second {
+		t.Fatalf("lost session: %+v after %v", end, time.Since(t0))
+	}
 }
