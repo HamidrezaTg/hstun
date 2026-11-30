@@ -233,18 +233,30 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) {
 	res.Carrier = proto.CarrierHTTP
 	sid := make([]byte, 16)
 	_, _ = rand.Read(sid)
+	// A 0.9.1 client asks for capabilities on /a; an older one does not and gets the
+	// answer it expects (accept and session id, 48 bytes).
+	m := s.names.readMeta(r)
+	caps := byte(0)
+	if m.nOK {
+		caps = byte(m.n) & capReq2
+	}
 	sess := newSrvSession(sid, res.SessionKey, p.ip, func(id string) {
 		s.mu.Lock()
 		delete(s.sessions, id)
 		s.addGone(id, time.Now())
 		s.mu.Unlock()
 	})
+	sess.req2 = caps&capReq2 != 0
 	s.mu.Lock()
 	s.sessions[sess.id] = sess
 	s.mu.Unlock()
 	go s.h.OnSession(sess.conn, res, p.ip)
+	out := append(acc, sid...)
+	if m.nOK {
+		out = append(append(out, caps), capsTag(res.SessionKey, sid, caps)...)
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	_, _ = w.Write(append(acc, sid...))
+	_, _ = w.Write(out)
 }
 
 func (s *Server) lookup(w http.ResponseWriter, r *http.Request) (*srvSession, []byte) {
@@ -278,6 +290,37 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) (*srvSession, []
 	return sess, sid
 }
 
+// authorized checks a request's tag and, in a capReq2 session, that its counter
+// is new; it answers the request when not. A wrong tag is not a tunnel request
+// and gets the decoy's 404; a replayed request (a valid tag seen before: only
+// something that saw the real request after TLS can send one) gets 409, which a
+// client takes as a failed request and retries with a new counter.
+func (s *Server) authorized(w http.ResponseWriter, r *http.Request, sess *srvSession, m reqMeta, path string, sid []byte, seq, ack uint64, body []byte) bool {
+	if !sess.req2 {
+		if !auth.Equal(m.tag, reqTag(sess.key, path, sid, seq, ack, body)) {
+			decoy.NotFound(w, r)
+			return false
+		}
+		return true
+	}
+	mx := uint64(0)
+	if m.mxO {
+		mx = m.mx
+	}
+	if !m.nOK || !auth.Equal(m.tag, reqTag2(sess.key, path, sid, seq, ack, mx, m.n, body)) {
+		decoy.NotFound(w, r)
+		return false
+	}
+	sess.mu.Lock()
+	fresh := sess.replay.check(m.n)
+	sess.mu.Unlock()
+	if !fresh {
+		decoy.Error(w, http.StatusConflict)
+		return false
+	}
+	return true
+}
+
 func (s *Server) up(w http.ResponseWriter, r *http.Request) {
 	sess, sid := s.lookup(w, r)
 	if sess == nil {
@@ -293,9 +336,7 @@ func (s *Server) up(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tag := m.tag
-	if !auth.Equal(tag, reqTag(sess.key, pathUp, sid, seq, 0, body)) {
-		decoy.NotFound(w, r) // a wrong tag is not a tunnel request either
+	if !s.authorized(w, r, sess, m, pathUp, sid, seq, 0, body) {
 		return
 	}
 	sess.touch()
@@ -325,9 +366,7 @@ func (s *Server) down(w http.ResponseWriter, r *http.Request) {
 		decoy.NotFound(w, r)
 		return
 	}
-	tag := m.tag
-	if !auth.Equal(tag, reqTag(sess.key, pathDown, sid, 0, ack, nil)) {
-		decoy.NotFound(w, r) // a wrong tag is not a tunnel request either
+	if !s.authorized(w, r, sess, m, pathDown, sid, 0, ack, nil) {
 		return
 	}
 	sess.touch()
@@ -393,9 +432,7 @@ func (s *Server) close(w http.ResponseWriter, r *http.Request) {
 	if _, ok := readBody(w, r, 64); !ok {
 		return
 	}
-	tag := s.names.readMeta(r).tag
-	if !auth.Equal(tag, reqTag(sess.key, pathClose, sid, 0, 0, nil)) {
-		decoy.NotFound(w, r) // a wrong tag is not a tunnel request either
+	if !s.authorized(w, r, sess, s.names.readMeta(r), pathClose, sid, 0, 0, nil) {
 		return
 	}
 	sess.conn.Close()
@@ -436,7 +473,10 @@ type srvSession struct {
 	ip   string
 	conn *sconn
 
+	req2 bool // capReq2: counter-bound tags, replays refused (set before the session is published)
+
 	mu       sync.Mutex
+	replay   replayWin
 	upNext   uint64
 	upBuf    map[uint64][]byte
 	downSeq  uint64

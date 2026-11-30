@@ -14,10 +14,12 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"hstun/internal/auth"
 	"hstun/internal/carrier"
 	"hstun/internal/netx"
 	"hstun/internal/proto"
@@ -64,6 +66,8 @@ type clientConn struct {
 	cancel context.CancelFunc
 
 	upSeq uint64
+	req2  bool          // capReq2 granted by the server: counter-bound tags
+	reqN  atomic.Uint64 // the counter of the last request (capReq2)
 
 	chunk   bool // short-connection mode
 	upSize  int  // largest upstream body (the ceiling in chunk mode, see curUp)
@@ -188,16 +192,17 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 	if err != nil {
 		return nil, nil, err
 	}
-	authHdr := http.Header{hdrCid: {cidVal}}
+	// Ask for capReq2 (an exit before 0.9.1 ignores it and answers as before).
+	authHdr := http.Header{hdrCid: {cidVal}, hdrN: {strconv.Itoa(capReq2)}}
 	if useCookie {
-		authHdr = http.Header{"Cookie": {names.id + "=" + cidVal}}
+		authHdr = http.Header{"Cookie": {names.id + "=" + cidVal + "; " + names.st + "=0.0.0." + strconv.Itoa(capReq2)}}
 	}
 	_, resp, err := post(ctx, hc, base+pathAuth, proof, authHdr)
 	if err != nil {
 		closeIdle()
 		return nil, nil, fmt.Errorf("auth: %w", err)
 	}
-	if len(resp) != 32+16 {
+	if len(resp) != 32+16 && len(resp) != 32+16+1+capsTagLen {
 		closeIdle()
 		return nil, nil, errors.New("bad accept response")
 	}
@@ -206,14 +211,23 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 		closeIdle()
 		return nil, nil, err
 	}
-	sid := append([]byte(nil), resp[32:]...)
+	sid := append([]byte(nil), resp[32:48]...)
+	req2 := false
+	if len(resp) > 48 {
+		caps := resp[48]
+		if !auth.Equal(resp[49:], capsTag(res.SessionKey, sid, caps)) {
+			closeIdle()
+			return nil, nil, errors.New("bad accept response (capabilities)")
+		}
+		req2 = caps&capReq2 != 0
+	}
 
 	cctx, cancel := context.WithCancel(context.Background())
 	c := &clientConn{
 		hc: hc, base: base, names: names, cookie: useCookie, sid: sid, sidHex: hex.EncodeToString(sid), sk: res.SessionKey,
 		ctx: cctx, cancel: cancel, recvNext: 1, recvBuf: map[uint64][]byte{}, lastData: time.Now(),
 		chunk: o.Chunk, upSize: upSize, downMax: downMax, attempt: attempt, born: time.Now(), failAfter: fail,
-		endDone: make(chan struct{}), pool: pool,
+		endDone: make(chan struct{}), pool: pool, req2: req2,
 	}
 	if o.Chunk {
 		c.tuning = o.Tuning
@@ -297,7 +311,13 @@ func (c *clientConn) newReqMx(ctx context.Context, path string, body []byte, seq
 	if err != nil {
 		return nil, err
 	}
-	c.names.writeReq(req.Header, c.cookie, c.sidHex, seq, ack, mx, reqTag(c.sk, path, c.sid, seq, ack, body), seq != 0, path == pathDown, path)
+	var ctr uint64
+	tag := reqTag(c.sk, path, c.sid, seq, ack, body)
+	if c.req2 {
+		ctr = c.reqN.Add(1)
+		tag = reqTag2(c.sk, path, c.sid, seq, ack, uint64(max(mx, 0)), ctr, body)
+	}
+	c.names.writeReq(req.Header, c.cookie, c.sidHex, seq, ack, mx, ctr, tag, seq != 0, path == pathDown, path)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	return req, nil
 }

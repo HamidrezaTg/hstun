@@ -36,6 +36,7 @@ const (
 	hdrAck = "X-Hs-Ack"
 	hdrTag = "X-Hs-Tag"
 	hdrMax = "X-Hs-Mx" // chunk mode: payload budget the client wants per downstream response
+	hdrN   = "X-Hs-N"  // request counter (capReq2); on /a the capabilities asked for
 
 	upChunk      = 64 << 10  // largest upstream body
 	downChunk    = 128 << 10 // largest downstream response payload
@@ -66,13 +67,65 @@ const (
 	tagLen            = 16
 )
 
-// reqTag authenticates one request with the session key.
+// reqTag authenticates one request with the session key (the tag of sessions
+// without capReq2: a /d poll's tag depends only on its ack, so it can be replayed,
+// and the mx budget is not covered).
 func reqTag(sk []byte, path string, sid []byte, seq, ack uint64, body []byte) []byte {
 	var n [16]byte
 	binary.BigEndian.PutUint64(n[:8], seq)
 	binary.BigEndian.PutUint64(n[8:], ack)
 	h := sha256.Sum256(body)
 	return auth.Mac(sk, "hstun1-req", []byte(path), sid, n[:], h[:])[:tagLen]
+}
+
+// Capabilities a client asks for on /a and the server grants in its answer.
+const (
+	// capReq2: every request carries a counter n, the tag (reqTag2) covers it and
+	// the mx budget, and the server refuses a counter it has seen (replayWin).
+	capReq2 = 1
+	// capsTagLen is the MAC after the caps byte in the /a answer.
+	capsTagLen = 16
+)
+
+// reqTag2 is the tag of a capReq2 session. Every field has a fixed length except
+// the path, which is length-prefixed.
+func reqTag2(sk []byte, path string, sid []byte, seq, ack, mx, n uint64, body []byte) []byte {
+	var f [33]byte
+	f[0] = byte(len(path))
+	binary.BigEndian.PutUint64(f[1:], seq)
+	binary.BigEndian.PutUint64(f[9:], ack)
+	binary.BigEndian.PutUint64(f[17:], mx)
+	binary.BigEndian.PutUint64(f[25:], n)
+	h := sha256.Sum256(body)
+	return auth.Mac(sk, "hstun2-req", f[:1], []byte(path), sid, f[1:], h[:])[:tagLen]
+}
+
+// capsTag authenticates the capabilities the server granted on /a.
+func capsTag(sk, sid []byte, caps byte) []byte {
+	return auth.Mac(sk, "hstun2-http-caps", sid, []byte{caps})[:capsTagLen]
+}
+
+// replayWindow is how many request counters back the server still accepts one it
+// has not seen (requests run in parallel and arrive out of order).
+const replayWindow = 1024
+
+// replayWin refuses a request counter seen before or older than the window.
+type replayWin struct {
+	top  uint64
+	seen [replayWindow]uint64 // seen[n % replayWindow] == n: n was accepted
+}
+
+func (w *replayWin) check(n uint64) bool {
+	if n == 0 || n+replayWindow <= w.top {
+		return false
+	}
+	i := n % replayWindow
+	if w.seen[i] == n {
+		return false
+	}
+	w.seen[i] = n
+	w.top = max(w.top, n)
+	return true
 }
 
 // bcast wakes every waiter at once. Read C() while holding the state lock,

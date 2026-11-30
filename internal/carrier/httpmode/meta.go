@@ -15,7 +15,11 @@ import (
 // whose names come from the secret http_path, so there is no constant name to
 // look for:
 //
-//	Cookie: <a>=<session id hex>; <b>=<tag hex>; <c>=<seq>.<ack>.<max>
+//	Cookie: <a>=<session id hex>; <b>=<tag hex>; <c>=<seq>.<ack>.<max>[.<n>]
+//
+// n is the request counter of a capReq2 session (0.9.1); on /a it carries the
+// capabilities the client asks for. Servers before 0.9.1 ignore <c> on /a and are
+// never sent a fourth field afterwards.
 //
 // The server answers a hello in the same style (Set-Cookie) when the hello carried
 // a cookie, and in the old style when it did not, and understands both on every
@@ -32,8 +36,9 @@ func namesFor(httpPath string) metaNames {
 // reqMeta is what a request says about itself.
 type reqMeta struct {
 	id                string // session id or handshake id (hex)
-	seq, ack, mx      uint64
+	seq, ack, mx, n   uint64
 	seqOK, ackOK, mxO bool
+	nOK               bool
 	tag               []byte
 	cookie            bool // the request used the cookie style
 }
@@ -56,12 +61,17 @@ func (n metaNames) readMeta(r *http.Request) reqMeta {
 		}
 		if st, ok := cookieVal(r, n.st); ok {
 			f := strings.Split(st, ".")
-			if len(f) == 3 {
+			if len(f) == 3 || len(f) == 4 {
 				var e1, e2, e3 error
 				m.seq, e1 = strconv.ParseUint(f[0], 10, 64)
 				m.ack, e2 = strconv.ParseUint(f[1], 10, 64)
 				m.mx, e3 = strconv.ParseUint(f[2], 10, 64)
 				m.seqOK, m.ackOK, m.mxO = e1 == nil, e2 == nil, e3 == nil
+				if len(f) == 4 {
+					var e4 error
+					m.n, e4 = strconv.ParseUint(f[3], 10, 64)
+					m.nOK = e4 == nil
+				}
 			}
 		}
 		return m
@@ -74,6 +84,7 @@ func (n metaNames) readMeta(r *http.Request) reqMeta {
 	m.seq, m.seqOK = hdrU64(r, hdrSeq)
 	m.ack, m.ackOK = hdrU64(r, hdrAck)
 	m.mx, m.mxO = hdrU64(r, hdrMax)
+	m.n, m.nOK = hdrU64(r, hdrN)
 	return m
 }
 
@@ -82,8 +93,9 @@ func hdrU64(r *http.Request, name string) (uint64, bool) {
 	return v, err == nil
 }
 
-// writeReq sets the metadata on an outgoing request in the chosen style.
-func (n metaNames) writeReq(h http.Header, cookie bool, id string, seq, ack uint64, mx int, tag []byte, hasSeq, hasAck bool, path string) {
+// writeReq sets the metadata on an outgoing request in the chosen style; ctr is
+// the request counter of a capReq2 session (0: none, the old format).
+func (n metaNames) writeReq(h http.Header, cookie bool, id string, seq, ack uint64, mx int, ctr uint64, tag []byte, hasSeq, hasAck bool, path string) {
 	if !cookie {
 		h.Set(hdrSid, id)
 		if hasSeq {
@@ -95,11 +107,17 @@ func (n metaNames) writeReq(h http.Header, cookie bool, id string, seq, ack uint
 		if mx > 0 {
 			h.Set(hdrMax, strconv.Itoa(mx))
 		}
+		if ctr > 0 {
+			h.Set(hdrN, strconv.FormatUint(ctr, 10))
+		}
 		h.Set(hdrTag, hex.EncodeToString(tag))
 		return
 	}
 	v := n.id + "=" + id + "; " + n.tag + "=" + hex.EncodeToString(tag) + "; " +
 		n.st + "=" + strconv.FormatUint(seq, 10) + "." + strconv.FormatUint(ack, 10) + "." + strconv.Itoa(mx)
+	if ctr > 0 {
+		v += "." + strconv.FormatUint(ctr, 10)
+	}
 	h.Set("Cookie", v)
 }
 

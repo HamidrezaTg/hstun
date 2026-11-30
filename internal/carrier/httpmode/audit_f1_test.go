@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"log/slog"
@@ -315,5 +316,166 @@ func TestAuditClientSeesLostSession(t *testing.T) {
 	end := c.(*clientConn).EndInfo(8 * time.Second)
 	if end.Reason != carrier.EndClosedByPeer || time.Since(t0) > 6*time.Second {
 		t.Fatalf("lost session: %+v after %v", end, time.Since(t0))
+	}
+}
+
+// handHandshake runs /o and /a by hand (what a TLS terminator sees), asking for
+// caps on /a when caps >= 0. It returns the session key, the session id and the
+// granted caps (-1: the answer had none).
+func handHandshake(t *testing.T, url string, key []byte, names metaNames, caps int) ([]byte, []byte, int) {
+	t.Helper()
+	st, hello, _ := proto.ClientBegin(key, proto.CarrierHTTP, "v")
+	req, _ := http.NewRequest("POST", url+pathHello, bytes.NewReader(hello))
+	req.Header.Set("Cookie", names.helloCookie())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chal, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	cid, _ := names.responseID(resp.Header)
+	proof, _ := st.Challenge(chal)
+	req, _ = http.NewRequest("POST", url+pathAuth, bytes.NewReader(proof))
+	ck := names.id + "=" + cid
+	if caps >= 0 {
+		ck += fmt.Sprintf("; %s=0.0.0.%d", names.st, caps)
+	}
+	req.Header.Set("Cookie", ck)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	res, err := st.Accept(acc[:32])
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := acc[32:48]
+	got := -1
+	if len(acc) > 48 {
+		if !auth.Equal(acc[49:], capsTag(res.SessionKey, sid, acc[48])) {
+			t.Fatal("caps tag")
+		}
+		got = int(acc[48])
+	}
+	return res.SessionKey, sid, got
+}
+
+// F1-05: a /d poll's tag depended only on its ack, so a terminator could replay a
+// captured poll any number of times (and steal the next downstream chunks), and
+// the mx budget was not covered. A capReq2 session binds every request to a fresh
+// counter and covers mx; a session without it (a client before 0.9.1) works as before.
+func TestAuditDownPollReplay(t *testing.T) {
+	key, _ := auth.Generate()
+	kr, _ := auth.NewKeyring(key)
+	path := "/p"
+	ts := httptest.NewServer(http.StripPrefix(path, auditServer(t, kr, path).Handler()))
+	defer ts.Close()
+	names := namesFor(path)
+	poll := func(sk, sid []byte, mx, tagMx, n uint64, req2 bool) int {
+		r, _ := http.NewRequest("POST", ts.URL+path+pathDown, http.NoBody)
+		tag := reqTag(sk, pathDown, sid, 0, 0, nil)
+		ctr := uint64(0)
+		if req2 {
+			tag, ctr = reqTag2(sk, pathDown, sid, 0, 0, tagMx, n, nil), n
+		}
+		names.writeReq(r.Header, true, hex.EncodeToString(sid), 0, 0, int(mx), ctr, tag, false, true, pathDown)
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		rp, err := http.DefaultClient.Do(r.WithContext(ctx))
+		if err != nil {
+			return -1 // held (long-poll): accepted
+		}
+		rp.Body.Close()
+		return rp.StatusCode
+	}
+	t.Run("capReq2", func(t *testing.T) {
+		sk, sid, caps := handHandshake(t, ts.URL+path, key, names, capReq2)
+		if caps != capReq2 {
+			t.Fatalf("caps %d", caps)
+		}
+		if c := poll(sk, sid, 0, 0, 5, true); c != -1 {
+			t.Fatalf("first poll: %d", c)
+		}
+		if c := poll(sk, sid, 0, 0, 5, true); c != http.StatusConflict {
+			t.Fatalf("replayed poll: %d, want 409", c)
+		}
+		if c := poll(sk, sid, 4096, 0, 6, true); c != http.StatusNotFound {
+			t.Fatalf("poll with mx changed: %d, want 404", c)
+		}
+		if c := poll(sk, sid, 0, 0, 3, true); c != -1 { // older but unseen: requests arrive out of order
+			t.Fatalf("out-of-order poll: %d", c)
+		}
+		if c := poll(sk, sid, 0, 0, 0, false); c != http.StatusNotFound { // the old tag in a capReq2 session
+			t.Fatalf("poll with the old tag: %d, want 404", c)
+		}
+	})
+	t.Run("old client", func(t *testing.T) {
+		sk, sid, caps := handHandshake(t, ts.URL+path, key, names, -1)
+		if caps != -1 {
+			t.Fatalf("an old client got caps %d (it expects 48 bytes)", caps)
+		}
+		for i := 0; i < 2; i++ {
+			if c := poll(sk, sid, 0, 0, 0, false); c != -1 {
+				t.Fatalf("old-style poll %d: %d", i, c)
+			}
+		}
+	})
+}
+
+func TestReplayWin(t *testing.T) {
+	var w replayWin
+	for _, c := range []struct {
+		n  uint64
+		ok bool
+	}{{0, false}, {1, true}, {1, false}, {3, true}, {2, true}, {2, false}, {5000, true}, {5000 - replayWindow, false},
+		{5000 - replayWindow + 1, true}, {5000 - replayWindow + 1, false}, {4999, true}, {5000 + replayWindow, true}, {5000, false}} {
+		if got := w.check(c.n); got != c.ok {
+			t.Fatalf("check(%d) = %v, want %v", c.n, got, c.ok)
+		}
+	}
+}
+
+// A 0.9.1 client negotiates capReq2 with a 0.9.1 exit and moves data; against an
+// exit that answers /a the old way (48 bytes) it keeps the old tags and works too.
+func TestClientNegotiatesReq2(t *testing.T) {
+	for _, old := range []bool{false, true} {
+		key, _ := auth.Generate()
+		kr, _ := auth.NewKeyring(key)
+		path := "/p"
+		srv := auditServer(t, kr, path)
+		inner := http.StripPrefix(path, srv.Handler())
+		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if old && strings.HasSuffix(r.URL.Path, pathAuth) {
+				// an exit before 0.9.1 never sees the request for caps
+				r.Header.Del(hdrN)
+				if ck := r.Header.Get("Cookie"); ck != "" {
+					r.Header.Set("Cookie", strings.Split(ck, ";")[0])
+				}
+			}
+			inner.ServeHTTP(w, r)
+		})
+		o := auditTLS(t, h, path)
+		for _, noCookies := range []bool{false, true} {
+			o.NoCookies = noCookies
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			c, _, err := Dial(ctx, o, key, "v")
+			cancel()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.(*clientConn).req2; got == old {
+				t.Fatalf("old exit %v, cookies %v: req2 = %v", old, !noCookies, got)
+			}
+			msg := bytes.Repeat([]byte("x"), 300<<10)
+			go func() { _, _ = c.Write(msg) }()
+			got := make([]byte, len(msg))
+			_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+			if _, err := io.ReadFull(c, got); err != nil || !bytes.Equal(got, msg) {
+				t.Fatalf("old exit %v, cookies %v: echo: %v", old, !noCookies, err)
+			}
+			c.Close()
+		}
 	}
 }
