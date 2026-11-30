@@ -45,7 +45,19 @@ object AppState {
     /** Set in the services' onCreate / onDestroy: the truth about "is a tunnel service there". */
     val vpnAlive = MutableStateFlow(false)
     val proxyAlive = MutableStateFlow(false)
+
+    /** Where the running proxy mode listens, and its credentials for this session; null when none runs. */
+    val proxy = MutableStateFlow<ProxySession?>(null)
 }
+
+/**
+ * The proxy mode of this session: the real ports (random ones when the profile has port 0) and the SOCKS5's username and
+ * password (empty when the profile has authentication off). [httpPort] is the desktop's HTTP proxy (0 on Android).
+ */
+data class ProxySession(val socksPort: Int, val httpPort: Int = 0, val user: String = "", val pass: String = "")
+
+/** The port of "127.0.0.1:port" (what the core reports), or 0. */
+fun portOf(addr: String): Int = addr.substringAfterLast(':', "").toIntOrNull() ?: 0
 
 /** The tunnel's state as the UI sees it: phase and counters, and the log. Each app feeds it from its own core binding. */
 object CoreState {

@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -180,10 +181,23 @@ fun EditScreen(
             p = p.copy(mode = Mode.valueOf(it))
         }
         if (p.mode == Mode.PROXY) {
+            // empty (or not a port from 1024 to 65535) = 0: a random port at every connect
+            var portText by remember(id) { mutableStateOf(if (original.proxyPort == 0) "" else original.proxyPort.toString()) }
             OutlinedTextField(
-                value = p.proxyPort.toString(), onValueChange = { v -> v.toIntOrNull()?.takeIf { it in 1024..65535 }?.let { p = p.copy(proxyPort = it) } },
-                label = { Text(str("proxy_port")) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true,
+                value = portText,
+                onValueChange = { v ->
+                    portText = v.filter { it.isDigit() }.take(5)
+                    p = p.copy(proxyPort = portText.toIntOrNull()?.takeIf { it in 1024..65535 } ?: 0)
+                },
+                label = { Text(str("proxy_port")) }, placeholder = { Text(str("proxy_port_random")) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true,
             )
+            Text(str("proxy_port_hint"), style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = p.proxyAuth, onCheckedChange = { p = p.copy(proxyAuth = it) })
+                Text(str("proxy_auth"))
+            }
+            Text(str("proxy_auth_hint"), style = MaterialTheme.typography.bodySmall)
         }
         modeExtras(p) { p = it }
         // in proxy mode the core does not read "udp" (SOCKS5 UDP ASSOCIATE follows the server), so the choice is VPN only

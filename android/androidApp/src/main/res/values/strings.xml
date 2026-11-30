@@ -65,6 +65,12 @@
     <string name="server_is">Server: %1$s</string>
     <string name="mode">Mode</string>
     <string name="proxy_port">Local proxy port</string>
+    <string name="stat_proxy_auth">Username %1$s · password %2$s (new at every connect)</string>
+    <string name="copy_proxy">Copy the proxy settings</string>
+    <string name="proxy_port_random">random port</string>
+    <string name="proxy_port_hint">Empty: a new random port at every connect, so other apps cannot find the proxy at a known port. A fixed port is easier to set up in other apps, but any app can find it.</string>
+    <string name="proxy_auth">Require a username and password</string>
+    <string name="proxy_auth_hint">New ones at every connect, shown on the home screen. Without them any app on this device can use the tunnel and learn your server\'s address.</string>
     <string name="split">Apps that use the tunnel</string>
     <string name="split_all">All apps</string>
     <string name="split_only">Only the chosen apps</string>

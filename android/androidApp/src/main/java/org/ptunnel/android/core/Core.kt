@@ -47,6 +47,9 @@ object Core : CoreApi {
 
     fun stop() = Mobile.stop()
 
+    /** The running proxy mode's SOCKS5 address ("127.0.0.1:port", the real port when the profile has port 0), or "". */
+    fun proxyAddr(): String = Mobile.proxyAddr()
+
     fun reconnect() = Mobile.reconnect()
 
     /** Reads the core's counters into [status]. */

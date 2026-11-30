@@ -14,9 +14,11 @@ import kotlinx.coroutines.sync.withLock
 import org.ptunnel.shared.core.AppState
 import org.ptunnel.shared.core.CoreState
 import org.ptunnel.shared.core.Phase
+import org.ptunnel.shared.core.ProxySession
 import org.ptunnel.shared.core.S
 import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.data.ProxyCredentials
 
 /**
  * Connect and disconnect on the desktop: what the Android services do, in the app's own process. The tunnel lives as
@@ -30,8 +32,12 @@ object Tunnel {
     /** The system proxy port PTunnel set (HTTP), or null. */
     val sysProxyPort = MutableStateFlow<Int?>(null)
 
-    /** The HTTP proxy sits next to the SOCKS5 port. */
-    fun httpPort(p: Profile) = if (p.proxyPort < 65535) p.proxyPort + 1 else p.proxyPort - 1
+    /** The HTTP proxy sits next to a fixed SOCKS5 port; with port 0 (the default) both are random at every connect. */
+    fun httpPort(p: Profile) = when {
+        p.proxyPort == 0 -> 0
+        p.proxyPort < 65535 -> p.proxyPort + 1
+        else -> p.proxyPort - 1
+    }
 
     /** At start: a system proxy left behind by a crash goes back to what it was; the log starts flowing. */
     fun init() {
@@ -55,10 +61,14 @@ object Tunnel {
                         DesktopCore.startVpn(p.coreJson())
                         CoreState.addLog("vpn up: ${p.name}")
                     } else {
-                        DesktopCore.startProxy(p.coreJson(), httpPort(p))
-                        CoreState.addLog("proxy up: SOCKS5 on 127.0.0.1:${p.proxyPort}, HTTP on 127.0.0.1:${httpPort(p)}")
+                        // new credentials for every session: other programs cannot use the SOCKS5 (audit F3-02)
+                        val creds = if (p.proxyAuth) ProxyCredentials.random() else null
+                        val (socks, http) = DesktopCore.startProxy(p.coreJson(creds), httpPort(p))
+                        AppState.proxy.value = ProxySession(socks, http, creds?.user ?: "", creds?.pass ?: "")
+                        CoreState.addLog("proxy up: SOCKS5 on 127.0.0.1:$socks" + (if (creds != null) " (username and password on the home screen)" else "") + ", HTTP on 127.0.0.1:$http")
                         if (p.systemProxy && NativeCore.isWindows) {
-                            runCatching { DesktopCore.sysProxySet(httpPort(p), p.proxyPort); sysProxyPort.value = httpPort(p) }
+                            // the system proxy's socks= is SOCKS4 for WinINET and Chromium, without credentials: HTTP only then
+                            runCatching { DesktopCore.sysProxySet(http, if (creds != null) 0 else socks); sysProxyPort.value = http }
                                 .onFailure { CoreState.addLog(S.get("desktop_sysproxy_failed", it.message ?: "")) }
                         }
                     }
@@ -99,5 +109,6 @@ object Tunnel {
         }
         AppState.vpnAlive.value = false
         AppState.proxyAlive.value = false
+        AppState.proxy.value = null
     }
 }

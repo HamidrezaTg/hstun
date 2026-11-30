@@ -222,3 +222,53 @@ func TestConnectionBlobAutoDetect(t *testing.T) {
 		t.Fatal("a short blob was changed")
 	}
 }
+
+// Audit F3-02: the app's proxy mode on random ports with SOCKS5 credentials; the
+// HTTP proxy authenticates to the SOCKS5 itself.
+func TestProxyModeRandomPortsAndSocksAuth(t *testing.T) {
+	code, stop, err := localexit.Start(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	org := origin(t)
+	prof, _ := json.Marshal(map[string]any{"code": code, "proxy_listen": "127.0.0.1:0", "http_listen": "127.0.0.1:0",
+		"proxy_user": "ptunnel", "proxy_pass": "per-session-secret"})
+	if e := Start(string(prof)); e != "" {
+		t.Fatal(e)
+	}
+	defer Stop()
+	waitSessions(t)
+	var info map[string]string
+	if err := json.Unmarshal([]byte(ProxyInfo()), &info); err != nil || strings.HasSuffix(info["socks"], ":0") || strings.HasSuffix(info["http"], ":0") || info["socks"] == "" || info["http"] == "" {
+		t.Fatalf("proxy info: %v %v", info, err)
+	}
+	if c, err := dialSOCKS(info["socks"], org); err == nil {
+		c.Close()
+		t.Fatal("the SOCKS5 let a client without credentials in")
+	}
+	if c, err := dialSOCKSAuth(info["socks"], org, "ptunnel", "wrong"); err == nil {
+		c.Close()
+		t.Fatal("the SOCKS5 let a wrong password in")
+	}
+	c, err := dialSOCKSAuth(info["socks"], org, "ptunnel", "per-session-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	pu, _ := url.Parse("http://" + info["http"])
+	hc := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}, Timeout: 10 * time.Second}
+	r, err := hc.Get("http://" + org + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	if string(b) != "origin-ok" {
+		t.Fatalf("http proxy: %q", b)
+	}
+	Stop()
+	if ProxyInfo() != "{}" {
+		t.Fatalf("proxy info after Stop: %s", ProxyInfo())
+	}
+}

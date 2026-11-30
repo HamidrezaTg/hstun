@@ -1,10 +1,11 @@
-// Package socks5 is a minimal no-auth SOCKS5 server side: CONNECT, and UDP
-// ASSOCIATE (RFC 1928 section 7, no fragmentation). It listens on loopback by
-// default; it only parses the requests and writes the replies, the tunnel does
-// the connecting.
+// Package socks5 is a minimal SOCKS5 server side: CONNECT, and UDP ASSOCIATE
+// (RFC 1928 section 7, no fragmentation), without authentication or with
+// username/password (RFC 1929). It listens on loopback by default; it only
+// parses the requests and writes the replies, the tunnel does the connecting.
 package socks5
 
 import (
+	"crypto/subtle"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -49,11 +50,62 @@ func ReadRequest(c io.ReadWriter) (string, error) {
 // says it will send from, often 0.0.0.0:0). Other commands get "command not
 // supported". The caller sets a deadline on c first.
 func ReadCommand(c io.ReadWriter) (byte, string, error) {
-	addr, cmd, err := readCommand(c)
+	addr, cmd, err := readCommand(c, nil)
 	return cmd, addr, err
 }
 
-func readCommand(c io.ReadWriter) (string, byte, error) {
+// Auth is the username and password a client must give (RFC 1929).
+type Auth struct{ User, Pass string }
+
+// ErrAuth is returned when the client offers no username/password or gives wrong ones.
+var ErrAuth = errors.New("socks5: authentication failed")
+
+// ReadCommandAuth is ReadCommand that requires username/password
+// authentication when a is not nil; a client that offers only "no
+// authentication" gets "no acceptable methods".
+func ReadCommandAuth(c io.ReadWriter, a *Auth) (byte, string, error) {
+	addr, cmd, err := readCommand(c, a)
+	return cmd, addr, err
+}
+
+const (
+	methodNone     = 0
+	methodPassword = 2
+)
+
+// userPass runs the RFC 1929 sub-negotiation after the server chose method 2.
+func userPass(c io.ReadWriter, a *Auth) error {
+	var h [2]byte
+	if _, err := io.ReadFull(c, h[:]); err != nil {
+		return err
+	}
+	if h[0] != 1 {
+		return ErrUnsupported
+	}
+	user := make([]byte, h[1])
+	if _, err := io.ReadFull(c, user); err != nil {
+		return err
+	}
+	var pl [1]byte
+	if _, err := io.ReadFull(c, pl[:]); err != nil {
+		return err
+	}
+	pass := make([]byte, pl[0])
+	if _, err := io.ReadFull(c, pass); err != nil {
+		return err
+	}
+	// both compared in full, so the time does not say which one was wrong
+	okU := subtle.ConstantTimeCompare(user, []byte(a.User))
+	okP := subtle.ConstantTimeCompare(pass, []byte(a.Pass))
+	if okU&okP != 1 {
+		_, _ = c.Write([]byte{1, 1})
+		return ErrAuth
+	}
+	_, err := c.Write([]byte{1, 0})
+	return err
+}
+
+func readCommand(c io.ReadWriter, a *Auth) (string, byte, error) {
 	var h [2]byte
 	if _, err := io.ReadFull(c, h[:]); err != nil {
 		return "", 0, err
@@ -65,18 +117,30 @@ func readCommand(c io.ReadWriter) (string, byte, error) {
 	if _, err := io.ReadFull(c, methods); err != nil {
 		return "", 0, err
 	}
-	noAuth := false
+	want := byte(methodNone)
+	if a != nil {
+		want = methodPassword
+	}
+	offered := false
 	for _, m := range methods {
-		if m == 0 {
-			noAuth = true
+		if m == want {
+			offered = true
 		}
 	}
-	if !noAuth {
+	if !offered {
 		_, _ = c.Write([]byte{5, 0xFF})
+		if a != nil {
+			return "", 0, ErrAuth
+		}
 		return "", 0, ErrUnsupported
 	}
-	if _, err := c.Write([]byte{5, 0}); err != nil {
+	if _, err := c.Write([]byte{5, want}); err != nil {
 		return "", 0, err
+	}
+	if a != nil {
+		if err := userPass(c, a); err != nil {
+			return "", 0, err
+		}
 	}
 	var r [4]byte
 	if _, err := io.ReadFull(c, r[:]); err != nil {

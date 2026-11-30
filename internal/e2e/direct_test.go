@@ -100,7 +100,13 @@ func (d *direct) clientCfg(carrierName string, conns int, serverAddr, caPath str
 
 func (d *direct) startClient(t *testing.T, carrierName string, conns int, serverAddr, caPath string) {
 	t.Helper()
-	c, err := client.New(d.clientCfg(carrierName, conns, serverAddr, caPath), d.log)
+	d.startClientCfg(t, d.clientCfg(carrierName, conns, serverAddr, caPath))
+}
+
+func (d *direct) startClientCfg(t *testing.T, cfg *config.ClientFile) {
+	t.Helper()
+	conns := cfg.Client.Conns
+	c, err := client.New(cfg, d.log)
 	if err != nil {
 		t.Fatal(err)
 	}

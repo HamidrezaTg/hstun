@@ -3,11 +3,12 @@
     <string name="desktop_mode_vpn">VPN (همهٔ برنامه‌ها، نیاز به «Run as administrator»)</string>
     <string name="desktop_vpn_hint">حالت VPN یک کارت شبکهٔ Wintun می‌سازد و ترافیک همهٔ برنامه‌ها را از تونل می‌فرستد. برای آن PTunnel را با «Run as administrator» باز کنید. این کم‌آزموده‌ترین بخش نسخهٔ رایانه است؛ حالت پروکسی دسترسی خاصی نمی‌خواهد.</string>
     <string name="desktop_sysproxy">پروکسی سیستمی ویندوز شود</string>
-    <string name="desktop_sysproxy_hint">تا وقتی وصل است، مرورگرهایی که از پروکسی سیستم پیروی می‌کنند (Edge، Chrome) از تونل می‌روند: پروکسی HTTP روی 127.0.0.1:%1$d و SOCKS5 روی 127.0.0.1:%2$d. تنظیم قبلی شما با قطع اتصال برمی‌گردد، و اگر برنامه از کار بیفتد در اجرای بعدی.</string>
+    <string name="desktop_sysproxy_hint">در زمان اتصال، مرورگرهایی که از پروکسی سیستم پیروی می‌کنند (Edge، Chrome) از تونل می‌گذرند. پروکسی HTTP گذرواژه ندارد (تنظیم پروکسی سیستم نمی‌تواند گذرواژه بدهد)، پس فقط روی 127.0.0.1 و در هر اتصال روی یک درگاه تصادفی تازه گوش می‌دهد. پیدا کردن خودکار پروکسی (WPAD) در زمان اتصال خاموش است. تنظیم پیشین شما هنگام قطع اتصال، و پس از یک خرابی در اجرای بعدی، برمی‌گردد.</string>
     <string name="desktop_sysproxy_on">پروکسی سیستم روشن است: 127.0.0.1:%1$d</string>
     <string name="desktop_sysproxy_failed">پروکسی سیستم تنظیم نشد: %1$s</string>
     <string name="desktop_http_proxy">پروکسی HTTP: 127.0.0.1:%1$d</string>
     <string name="desktop_open_image">باز کردن تصویر QR</string>
     <string name="desktop_no_qr">در این تصویر کد QR پیدا نشد.</string>
     <string name="desktop_import_help">کد اتصالی را که گرفته‌اید بچسبانید، یا تصویر کد QR آن را باز کنید. این کد کلید شخصی شماست.</string>
+    <string name="desktop_http_proxy_random">پروکسی HTTP: 127.0.0.1، در هر اتصال یک درگاه تصادفی</string>
 </resources>

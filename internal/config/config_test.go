@@ -469,3 +469,15 @@ func TestUDPKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestSocksCredentialsGoTogether(t *testing.T) {
+	for _, c := range []struct {
+		user, pass string
+		ok         bool
+	}{{"", "", true}, {"u", "p", true}, {"u", "", false}, {"", "p", false}, {strings.Repeat("u", 256), "p", false}} {
+		err := validateRole(RoleEntry, nil, SocksSection{Enabled: true, Listen: "127.0.0.1:1", Username: c.user, Password: c.pass}, SocksExit{})
+		if (err == nil) != c.ok {
+			t.Errorf("%q/%q: %v", c.user, c.pass, err)
+		}
+	}
+}

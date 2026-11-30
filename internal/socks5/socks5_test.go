@@ -93,3 +93,37 @@ func TestUDPHeader(t *testing.T) {
 		}
 	}
 }
+
+// Audit F3-02: with credentials set, "no authentication" is refused and wrong credentials fail.
+func TestUsernamePassword(t *testing.T) {
+	a := &Auth{User: "u1", Pass: "secret"}
+	connect := []byte{5, 1, 0, 1, 1, 2, 3, 4, 0, 80}
+	good := append([]byte{5, 1, 2, 1, 2, 'u', '1', 6, 's', 'e', 'c', 'r', 'e', 't'}, connect...)
+	c := req(good...)
+	cmd, addr, err := ReadCommandAuth(c, a)
+	if err != nil || cmd != CmdConnect || addr != "1.2.3.4:80" {
+		t.Fatalf("good: %d %q %v", cmd, addr, err)
+	}
+	if !bytes.Equal(c.out.Bytes(), []byte{5, 2, 1, 0}) {
+		t.Fatalf("good replies % x", c.out.Bytes())
+	}
+	c = req(append([]byte{5, 1, 0}, connect...)...)
+	if _, _, err := ReadCommandAuth(c, a); err != ErrAuth || !bytes.Equal(c.out.Bytes(), []byte{5, 0xFF}) {
+		t.Fatalf("no-auth client: %v % x", err, c.out.Bytes())
+	}
+	for name, b := range map[string][]byte{
+		"wrong pass":  {5, 1, 2, 1, 2, 'u', '1', 6, 's', 'e', 'c', 'r', 'e', 'x'},
+		"wrong user":  {5, 1, 2, 1, 2, 'u', '2', 6, 's', 'e', 'c', 'r', 'e', 't'},
+		"prefix pass": {5, 1, 2, 1, 2, 'u', '1', 3, 's', 'e', 'c'},
+		"empty":       {5, 1, 2, 1, 0, 0},
+	} {
+		c := req(append(b, connect...)...)
+		if _, _, err := ReadCommandAuth(c, a); err != ErrAuth || !bytes.HasSuffix(c.out.Bytes(), []byte{1, 1}) {
+			t.Errorf("%s: %v % x", name, err, c.out.Bytes())
+		}
+	}
+	// without credentials the server stays no-auth, as before
+	if _, _, err := ReadCommandAuth(req(append([]byte{5, 1, 0}, connect...)...), nil); err != nil {
+		t.Fatal(err)
+	}
+}

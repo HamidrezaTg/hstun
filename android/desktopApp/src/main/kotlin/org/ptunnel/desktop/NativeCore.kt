@@ -15,6 +15,7 @@ interface CoreLib : Library {
     fun ptn_version(): Pointer
     fun ptn_start(profile: String): Pointer
     fun ptn_start_vpn(profile: String, options: String): Pointer
+    fun ptn_proxy_info(): Pointer
     fun ptn_stop()
     fun ptn_running(): Int
     fun ptn_reconnect()

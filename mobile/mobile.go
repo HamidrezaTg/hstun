@@ -9,7 +9,8 @@
 //	 "connect": "", "sni": "", "conns": 0,  // empty or 0 = the code's / default value
 //	 "dns": "1.1.1.1:53",                  // resolver for the apps, reached through the tunnel
 //	 "bootstrap_dns": ["8.8.8.8:53"],      // resolvers used outside the tunnel to find the exit
-//	 "proxy_listen": "127.0.0.1:10808",    // optional local SOCKS5 for the proxy mode
+//	 "proxy_listen": "127.0.0.1:0",        // optional local SOCKS5 for the proxy mode (port 0: a random one, see ProxyAddr)
+//	 "proxy_user": "", "proxy_pass": "",   // when set, the SOCKS5 requires them (RFC 1929)
 //	 "mtu": 1500,
 //	 "udp": "auto",                        // auto: UDP (and DNS as UDP) when the exit carries it; off: never
 //	 "quic": "block"}                      // block: refuse UDP 443 so apps use TCP; allow: carry it
@@ -63,6 +64,8 @@ type profile struct {
 	DNS          string   `json:"dns"`
 	BootstrapDNS []string `json:"bootstrap_dns"`
 	ProxyListen  string   `json:"proxy_listen"`
+	ProxyUser    string   `json:"proxy_user"`
+	ProxyPass    string   `json:"proxy_pass"`
 	MTU          int      `json:"mtu"`
 	UDP          string   `json:"udp"`
 	QUIC         string   `json:"quic"`
@@ -164,7 +167,7 @@ func buildConfig(profileJSON string) (*config.ClientFile, *profile, error) {
 		return nil, nil, fmt.Errorf("profile: quic must be block or allow, got %q", p.QUIC)
 	}
 	if p.ProxyListen != "" {
-		f.Socks = config.SocksSection{Enabled: true, Listen: p.ProxyListen, QUIC: p.QUIC}
+		f.Socks = config.SocksSection{Enabled: true, Listen: p.ProxyListen, QUIC: p.QUIC, Username: p.ProxyUser, Password: p.ProxyPass}
 	}
 	if err := f.Validate(); err != nil {
 		return nil, nil, err

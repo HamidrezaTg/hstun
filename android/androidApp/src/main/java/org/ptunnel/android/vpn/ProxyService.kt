@@ -13,11 +13,17 @@ import kotlinx.coroutines.launch
 import org.ptunnel.shared.core.AppState
 import org.ptunnel.android.core.Core
 import org.ptunnel.shared.core.Phase
+import org.ptunnel.shared.core.ProxySession
+import org.ptunnel.shared.core.portOf
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.data.ProxyCredentials
 import org.ptunnel.android.data.load
 import org.ptunnel.shared.data.Store
 
-/** The proxy mode: a local SOCKS5 port on 127.0.0.1 for apps that support a proxy. No VPN permission needed. */
+/**
+ * The proxy mode: a local SOCKS5 port on 127.0.0.1 for apps that support a proxy. No VPN permission needed. By default
+ * the port is random and the SOCKS5 wants a username and password, both new at every connect and shown in the app.
+ */
 class ProxyService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var ticker: Job? = null
@@ -35,6 +41,7 @@ class ProxyService : Service() {
             scope.launch {
                 ticker?.cancel()
                 runCatching { Core.stop() }
+                AppState.proxy.value = null
                 Core.setPhase(Phase.STOPPED, null)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -56,8 +63,12 @@ class ProxyService : Service() {
 
     private fun run(p: Profile) {
         try {
-            Core.start(p.coreJson(), -1, null)
-            Core.addLog("proxy up: SOCKS5 on 127.0.0.1:${p.proxyPort}")
+            // new credentials for every session; other apps on the device cannot guess them (audit F3-02)
+            val creds = if (p.proxyAuth) ProxyCredentials.random() else null
+            Core.start(p.coreJson(creds), -1, null)
+            val port = portOf(Core.proxyAddr())
+            AppState.proxy.value = ProxySession(port, user = creds?.user ?: "", pass = creds?.pass ?: "")
+            Core.addLog("proxy up: SOCKS5 on 127.0.0.1:$port" + if (creds != null) " (username and password on the home screen)" else " (no authentication)")
         } catch (e: Exception) {
             Core.addLog("start failed: ${e.message}")
             Core.setPhase(Phase.FAILED, p.id, e.message)
@@ -75,6 +86,7 @@ class ProxyService : Service() {
     override fun onDestroy() {
         ticker?.cancel()
         runCatching { Core.stop() }
+        AppState.proxy.value = null
         if (Core.status.value.phase != Phase.FAILED) Core.setPhase(Phase.STOPPED, null)
         scope.cancel()
         AppState.proxyAlive.value = false

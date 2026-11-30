@@ -31,4 +31,6 @@ listen = "0.0.0.0:20151"                 # client-facing port; open in ufw only 
 
 [socks]
 enabled = true
-listen  = "127.0.0.1:34567"              # loopback only (no authentication)
+listen  = "127.0.0.1:34567"              # loopback only
+# username = "me"                        # with password: require SOCKS5 username/password (RFC 1929)
+# password = "..."                       #   otherwise every local program can use this port

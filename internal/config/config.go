@@ -101,8 +101,13 @@ type Forward struct {
 type SocksSection struct {
 	Enabled bool   `toml:"enabled"`
 	Listen  string `toml:"listen"`
-	// SOCKS5 here has no authentication, so a non-loopback listen address is
-	// refused unless this is set on purpose.
+	// Username and Password, when set, make the listener require SOCKS5
+	// username/password authentication (RFC 1929); without them any local
+	// program can use it.
+	Username string `toml:"username"`
+	Password string `toml:"password"`
+	// A non-loopback listen address is refused unless this is set on purpose
+	// (the credentials, if any, cross the network in clear).
 	AllowPublic bool `toml:"allow_public"`
 	// QUIC: "block" (default) drops UDP ASSOCIATE datagrams to port 443, so apps use
 	// TCP, which is usually faster through a TCP tunnel; "allow" carries them.
@@ -386,7 +391,10 @@ func validateRole(role string, fws []Forward, socks SocksSection, se SocksExit) 
 		return errors.New("socks: listen is required when enabled")
 	}
 	if socks.Enabled && !socks.AllowPublic && !isLoopback(socks.Listen) {
-		return errors.New("socks: listen must be a loopback address (no authentication); set allow_public = true to override")
+		return errors.New("socks: listen must be a loopback address; set allow_public = true to override")
+	}
+	if (socks.Username == "") != (socks.Password == "") || len(socks.Username) > 255 || len(socks.Password) > 255 {
+		return errors.New("socks: username and password go together, 1 to 255 bytes each")
 	}
 	if se.Enabled && role != RoleExit {
 		return errors.New("socks_exit only applies to the exit role")

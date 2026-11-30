@@ -9,6 +9,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.Json
 import org.ptunnel.shared.core.CoreApi
 import org.ptunnel.shared.core.CoreState
+import org.ptunnel.shared.core.portOf
 import org.ptunnel.shared.data.errorObject
 import org.ptunnel.shared.data.requireObject
 import org.ptunnel.shared.data.str
@@ -43,10 +44,15 @@ object DesktopCore : CoreApi {
     override fun scanEdges(profileJson: String): JsonObject =
         runCatching { requireObject(s(lib.ptn_scan_edges(profileJson, ""))) }.getOrElse { errorObject(it.message) }
 
-    /** Proxy mode: SOCKS5 on the profile's port and the HTTP proxy on [httpPort]. Throws with the core's message. */
-    fun startProxy(profileJson: String, httpPort: Int) {
+    /**
+     * Proxy mode: SOCKS5 on the profile's port and the HTTP proxy on [httpPort] (0 = random ports). Returns the ports
+     * the core really listens on. Throws with the core's message.
+     */
+    fun startProxy(profileJson: String, httpPort: Int): Pair<Int, Int> {
         val withHttp = requireObject(profileJson).with("http_listen", JsonPrimitive("127.0.0.1:$httpPort")).toString()
         check(s(lib.ptn_start(withHttp)))
+        val info = requireObject(s(lib.ptn_proxy_info()))
+        return portOf(info.str("socks")) to portOf(info.str("http"))
     }
 
     /** VPN mode (Windows, administrator). Throws with the core's message. */
@@ -68,7 +74,9 @@ object DesktopCore : CoreApi {
         arr.forEach { CoreState.addLog(it.jsonPrimitive.content) }
     }
 
-    fun sysProxySet(httpPort: Int, socksPort: Int) = check(s(lib.ptn_sysproxy_set("127.0.0.1:$httpPort", "127.0.0.1:$socksPort")))
+    /** [socksPort] 0 leaves SOCKS out of the system proxy (it cannot carry a username and password). */
+    fun sysProxySet(httpPort: Int, socksPort: Int) =
+        check(s(lib.ptn_sysproxy_set("127.0.0.1:$httpPort", if (socksPort > 0) "127.0.0.1:$socksPort" else "")))
 
     fun sysProxyRestore() = check(s(lib.ptn_sysproxy_restore()))
 
