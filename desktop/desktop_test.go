@@ -147,8 +147,14 @@ type fakeStore struct {
 }
 
 func (f *fakeStore) read() (proxyValues, error) { return f.v, nil }
-func (f *fakeStore) write(v proxyValues) error  { f.v = v; return nil }
-func (f *fakeStore) refresh()                   { f.refreshed++ }
+func (f *fakeStore) write(v proxyValues) error {
+	if v.AutoDetect == nil { // as the registry store: no value = the blob is left alone
+		v.AutoDetect = f.v.AutoDetect
+	}
+	f.v = v
+	return nil
+}
+func (f *fakeStore) refresh() { f.refreshed++ }
 
 func TestSysProxySetAndRestore(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "PTunnel", "sysproxy-backup.json")
@@ -156,13 +162,16 @@ func TestSysProxySetAndRestore(t *testing.T) {
 	backupPath = func() (string, error) { return p, nil }
 	defer func() { backupPath = old }()
 
-	zero, srv, pac := uint32(0), "corp:8080", "http://corp/pac"
-	st := &fakeStore{v: proxyValues{ProxyEnable: &zero, ProxyServer: &srv, AutoConfigURL: &pac}}
+	zero, srv, pac, on := uint32(0), "corp:8080", "http://corp/pac", true
+	st := &fakeStore{v: proxyValues{ProxyEnable: &zero, ProxyServer: &srv, AutoConfigURL: &pac, AutoDetect: &on}}
 	if err := setSysProxy(st, "127.0.0.1:10809", "127.0.0.1:10808"); err != nil {
 		t.Fatal(err)
 	}
 	if *st.v.ProxyEnable != 1 || *st.v.ProxyServer != "http=127.0.0.1:10809;https=127.0.0.1:10809;socks=127.0.0.1:10808" || st.v.AutoConfigURL != nil {
 		t.Fatalf("set: %+v", st.v)
+	}
+	if st.v.AutoDetect == nil || *st.v.AutoDetect {
+		t.Fatal("WPAD auto-detect left on while the system proxy is set (audit F3-06)")
 	}
 	if !sysProxyActive() {
 		t.Fatal("not active after set")
@@ -174,7 +183,7 @@ func TestSysProxySetAndRestore(t *testing.T) {
 	if err := restoreSysProxy(st); err != nil {
 		t.Fatal(err)
 	}
-	if *st.v.ProxyEnable != 0 || *st.v.ProxyServer != srv || *st.v.AutoConfigURL != pac || st.v.ProxyOverride != nil {
+	if *st.v.ProxyEnable != 0 || *st.v.ProxyServer != srv || *st.v.AutoConfigURL != pac || st.v.ProxyOverride != nil || !*st.v.AutoDetect {
 		t.Fatalf("restore: %+v", st.v)
 	}
 	if sysProxyActive() {
@@ -190,5 +199,26 @@ func TestSysProxySetAndRestore(t *testing.T) {
 	}
 	if !strings.Contains(proxyOverride, "<local>") {
 		t.Fatal("override lost <local>")
+	}
+}
+
+func TestConnectionBlobAutoDetect(t *testing.T) {
+	// version 0x46, counter 7, flags DIRECT|AUTO_DETECT, then empty strings
+	b := []byte{0x46, 0, 0, 0, 7, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	if on, ok := blobAutoDetect(b); !ok || !on {
+		t.Fatal("auto-detect not read")
+	}
+	off := setBlobAutoDetect(b, false)
+	if on, _ := blobAutoDetect(off); on || off[8] != 1 || off[4] != 8 {
+		t.Fatalf("clear: % x", off)
+	}
+	if b[8] != 9 {
+		t.Fatal("the input was changed")
+	}
+	if back := setBlobAutoDetect(off, true); back[8] != 9 || back[4] != 9 {
+		t.Fatalf("set: % x", back)
+	}
+	if setBlobAutoDetect(b[:10], false) != nil {
+		t.Fatal("a short blob was changed")
 	}
 }
