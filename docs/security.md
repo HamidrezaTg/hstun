@@ -128,8 +128,10 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
 - **Per-user keys:** a user's key is HMAC-SHA256(master, label | token); the 16-byte token (marker, version, random user id, expiry, speed
   limit) travels in the hello's name field, which the proof covers, so a changed token derives another key and fails. The exit stores no
   user table; it checks expiry and a revocation list it re-reads on change, and closes sessions of revoked or expired users within about
-  five seconds. The master key never leaves the exit; a leaked user code exposes only that user (revoke it), but that includes every
-  session of that user a TLS terminator recorded before (see [Forward secrecy](#forward-secrecy)).
+  five seconds. The list fails closed: while a configured `users_revoked_file` is missing or unreadable every user key is refused
+  (at start too), and a list that does not parse keeps the last good one (test `TestRevocationListFailsClosed`). The master
+  key never leaves the exit; a leaked user code exposes only that user (revoke it), but that includes every session of that
+  user a TLS terminator recorded before (see [Forward secrecy](#forward-secrecy)).
 - **Sealed stream (protocol v2):** after the handshake all traffic is wrapped in
   AES-256-GCM frames. Keys are HKDF-derived from the handshake session key, one
   per direction; the nonce is a strict per-direction counter. A middlebox cannot
@@ -148,7 +150,9 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
   `TestAuditClientRecvBufBounded`); the HTTP/2 client refuses DATA past the windows it advertised (6 MB per stream, 15 MB per
   connection; `TestReceiveWindowsEnforced`).
 - **TLS:** verification is never off (`system`, `ca_file`, or an SPKI pin);
-  TLS 1.2+. Add `allow_from` (and ufw) so only the expected peers can connect.
+  TLS 1.2+. Add `allow_from` (and ufw) so only the expected peers can connect: in direct mode the installer's
+  `--allow-from` also opens the port in ufw only to those sources (`ufw allow from CIDR to any port P proto tcp`,
+  since 0.9.1; before, ufw opened it to everyone and only hstun's own check refused the rest).
 - **Pre-auth resource limits:** per-IP connection cap (Cloudflare peers exempt,
   `CF-Connecting-IP` trusted only from the Cloudflare ranges), global cap that
   closes instead of queueing, 10 s handshake deadline, 256-byte handshake
@@ -156,11 +160,31 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
   (IPv6 counted per /64, an attacker cannot reset his own counter). Pending http-carrier handshakes (a hello waiting for
   its `/a`): 8 per IPv4 address or IPv6 /64, 32 per IPv6 /48, 256 in all, and a full table drops the oldest entry of the
   source holding the most, so many sources together cannot lock a new one out (audit F1-02, F2-02; `TestAuditPendingCapIPv6`).
+  Since 0.9.1 the TLS handshake and the first
+  request's headers share one 10 s window (before: 10 s each), one source (IPv4 address or IPv6 /64, trusted proxies
+  exempt) may have at most 32 connections in that state, and when `max_conns` is full the oldest of them that is at
+  least 1 s old is closed to make room, so slow TLS or slow headers from a few sources no longer hold every slot
+  (`/stats`: `preauth_conns`, `preauth_refused`, `preauth_evicted`; test `internal/server/preauth_test.go`). The
+  installer's nginx front keys `limit_conn` by IPv6 /64 (an IPv4 address as before) and has 4096 worker connections;
+  its ufw rule caps 64 connections per IPv4 address and, when ufw manages IPv6, per IPv6 /64 (`before6.rules`), and
+  warns when it does not. Connections that finished a request and sit idle (keep-alive, up to 120 s) are still only
+  bounded by the per-source caps.
 - **Exit:** forwards are matched by name to fixed local targets; the SOCKS exit is
   off by default, refuses loopback/private/CGNAT/link-local/own addresses
-  (including IPv4 hidden in `::ffff:`, NAT64 and 6to4), resolves once and dials
+  (including IPv4 hidden in `::ffff:`, NAT64 and 6to4; since 0.9.1 also the other IANA special-purpose ranges: local-use
+  NAT64, `::/96`, IPv4-translated, Teredo, benchmarking, documentation, discard, site-local), resolves once and dials
   the IP, and can be limited to `allow_ports`. Streams per session are capped on
   both ends.
+- **Exit memory and sockets (0.9.1):** yamux lets the peer push a whole window (up to 2 MiB) per stream, which sits in
+  the exit's memory while the target does not read. The bytes held for unread streams are counted per key or user, across
+  all its sessions (`max_buffered_mb_per_key`, default 64), and in total (`max_buffered_mb`, default 160): a frame over the
+  key's share is dropped and its stream reset (the key only hurts itself); over the total, the stream holding the most,
+  whoever it belongs to, is reset. Concurrent streams are capped per key across its sessions (`max_streams_per_key`, default
+  1024) and in total (`max_streams`, default 4096, lowered to half the file descriptor limit when that is smaller), so one
+  key cannot get the exit killed by the unit's `MemoryMax=512M` or take its `LimitNOFILE=8192`. A write to a target that
+  makes no progress for 2 minutes ends the stream (before: the 10 minute idle timeout). Test:
+  `internal/exit/budget_test.go` (the auditor's heap-per-stream measurement: 64 streams to a target that never reads grew
+  the heap by 131 MiB before, about 72 MiB now with the 64 MiB per-key budget).
 - **UDP through the exit (0.7.0):** only through the SOCKS exit and only when the exit announced it (`[socks_exit] udp`,
   default `dns`: port 53 only; `on`: any port allowed by `allow_ports`). The same address policy as TCP (`deny_private`)
   applies to every datagram's destination, after resolving a name, and multicast, broadcast (255.255.255.255 and the
@@ -173,6 +197,16 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
   On the entry, the SOCKS5 UDP relay accepts datagrams only from the control connection's IP and the port the client named;
   a client that named port 0 gets the first sender, and a second sender of that IP ends the association (on loopback every
   local program has the IP). It drops fragments and closes with the control connection.
+- **Decoy regenerate (0.9.1):** `hstun-ctl decoy regenerate` and `hstun decoy -replace` only move or delete
+  directories hstun generated (marker file `.hstun-decoy`, under `/var/www/hstun-*` for hstun-ctl); others need `--force`
+  with a confirm, a `.prev` without the marker is moved aside instead of deleted, system directories are always refused.
+  The nginx front no longer serves dot files (`location ~ /\.`), like the Go decoy (test `TestReplaceRefusesForeignDirs`,
+  `scripts/test-adopt.sh` 3b).
+- **Updates (0.9.1):** downloads are checked against `SHA256SUMS`, against the build provenance with `gh attestation verify`
+  when `gh` is available, and against an ssh signature of `SHA256SUMS` once a release key is pinned in `install.sh`
+  ([operations](operations.md#how-a-download-is-verified)); the Go toolchain of `HSTUN_BUILD=1` against its pinned and published
+  sha256. Source builds are not verified, and a build of `main` says so. Until the signing key exists, a host without `gh`
+  trusts whoever can publish a release on the GitHub repository.
 - **Local services:** SOCKS5 and `/stats` only bind loopback unless explicitly overridden. `[socks]` `username`/`password`
   make the SOCKS5 require RFC 1929 authentication. Key files must be 0600; keys are never printed or logged, and carrier
   dial errors have the URL's path (the secret `ws_path`/`http_path`) replaced by `/…` before they reach a log.
@@ -234,16 +268,21 @@ from that session key.
 - Wedge test: 500 half-dead connections held; a legitimate client keeps p99 < 1 s
   and goroutines return to baseline.
 - Idle tunnels stay idle.
-- Per-key limits on bandwidth and on the rate of new streams (`max_mbit_per_key`, `max_new_streams_per_sec_per_key`)
-  bound what one key can take from an exit, and a stopping process drains instead of cutting every stream.
+- Per-key limits on bandwidth and on the rate of new streams (`max_mbit_per_key`, `max_new_streams_per_sec_per_key`),
+  on concurrent streams and on the bytes buffered for targets that do not read (`max_streams_per_key`,
+  `max_buffered_mb_per_key`, both on by default) bound what one key can take from an exit, and a stopping process drains
+  instead of cutting every stream.
 
 
 ## Known limits
 
 - A cut transfer is passed on as a cut: if one side resets (RST), vanishes or the tunnel session dies, the other
-  side gets a connection reset and not a clean end. This needs a two-hunk patch to yamux that adds `Stream.Reset`
+  side gets a connection reset and not a clean end. This needs a patch to yamux that adds `Stream.Reset`
   (see `third_party/yamux/PATCHES.md`). One case is still not signalled: an idle timeout ends the stream with a normal close.
 - Cloudflare peers are exempt from `max_conns_per_ip`; the global `max_conns` still applies.
+- The buffer budget counts the exit's own memory. The kernel's socket buffers of target connections (up to `tcp_wmem`'s
+  maximum per socket, charged to the unit's memory cgroup) are bounded by the stream caps, `TCP_USER_TIMEOUT` (30 s for
+  unacknowledged data) and the 2 minute write stall, not by the budget.
 - See "Looking like ordinary HTTPS" for what traffic analysis can still tell.
 - UDP inside the tunnel: an observer of the carrier sees only TLS records, as for TCP; the datagrams (and their
   addresses) are inside the sealed stream. What changes is the rhythm: DNS adds small, short request/response bursts, and a

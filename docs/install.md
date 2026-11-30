@@ -79,6 +79,13 @@ adopted exit it only writes into an existing `decoy_dir` and never edits the con
 serves a site that hstun generates in memory from the host's name (hstun 0.9 and later), so `hstun-ctl update` is all it needs.
 `--decoy-dir DIR` at install time uses your own site instead (add a `404.html` to it to get the same 404 behaviour).
 
+Since 0.9.1 regenerate replaces only sites hstun-ctl made: under `/var/www/hstun-*` and carrying the hidden marker file
+`.hstun-decoy` that `hstun decoy` writes (dot files are never served, by hstun or the nginx front). The instance's own
+site from 0.9.0 (no marker yet) is marked once and regenerated. Anything else (a hand-made `decoy_dir`, an adopted exit's
+site, `/var/www/html` and other web roots) is refused unless you pass `--force` and confirm; its content then goes to
+`DIR.prev`. An older `DIR.prev` without the marker is moved aside to `DIR.prev-YYYYmmdd-HHMMSS`, never deleted. System
+directories (`/`, `/etc`, `/usr`, `/var`, `/var/lib/...`, `/root`, `/home`, ...) are refused even with `--force`.
+
 
 ## The entry (the restricted host)
 

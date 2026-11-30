@@ -152,20 +152,39 @@ gh_curl() {
   [ -n "$TOKEN" ] && a=(-H "Authorization: Bearer $TOKEN")
   curl -fsSL ${a[@]+"${a[@]}"} "$@"
 }
+# The Go toolchain for HSTUN_BUILD=1 is checked against the sha256 pinned here for the pinned version and against the one
+# go.dev publishes (https://go.dev/dl/?mode=json&include=all) before it is unpacked.
+GO_NEED=1.26.11
+go_pinned_sha() { case "$1" in amd64) echo 9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec ;; arm64) echo 6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e ;; esac; }
 ensure_go() {
-  local need=1.26.11 have_v
+  local need=$GO_NEED have_v
   have_v=$(go env GOVERSION 2>/dev/null | sed 's/^go//' || true)
   if [ -n "$have_v" ] && [ "$(printf '%s\n%s\n' "$have_v" "$need" | sort -V | head -1)" = "$need" ]; then return 0; fi
   info "Go >= $need is needed to build from source; fetching the official toolchain from go.dev"
-  local arch dir; arch=$(detect_arch); dir="$SHARE_DIR/go-toolchain"
-  mkdir -p "$dir"
-  curl -fsSL "https://go.dev/dl/go${need}.linux-${arch}.tar.gz" | tar -xz -C "$dir" --strip-components=1
+  ensure_cmds jq sha256sum
+  local arch dir file want pub got; arch=$(detect_arch); dir="$SHARE_DIR/go-toolchain"; file="go${need}.linux-${arch}.tar.gz"
+  curl -fsSL -o "$STAGE/$file" "https://go.dev/dl/$file" || die "cannot download $file from go.dev"
+  pub=$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' | jq -r --arg f "$file" '[.[].files[] | select(.filename == $f) | .sha256][0] // empty') || pub=""
+  want=$(go_pinned_sha "$arch")
+  got=$(sha256sum "$STAGE/$file" | cut -d' ' -f1)
+  [ -n "$pub" ] || die "go.dev publishes no sha256 for $file (could not read https://go.dev/dl/?mode=json&include=all); not using it"
+  [ "$got" = "$pub" ] || die "$file does not match the sha256 go.dev publishes ($got, want $pub); not using it"
+  [ -z "$want" ] || [ "$got" = "$want" ] || die "$file does not match the sha256 pinned in this installer ($got, want $want); not using it"
+  info "Go toolchain $file verified (sha256 $got)"
+  rm -rf "$dir"; mkdir -p "$dir"
+  tar -xzf "$STAGE/$file" -C "$dir" --strip-components=1
+  rm -f "$STAGE/$file"
   export PATH="$dir/bin:$PATH"
 }
 build_from_source() {
   ensure_cmds curl tar
   local ref=${WANT_VERSION:+v${WANT_VERSION#v}}; ref=${ref:-main}
   info "building from source ($REPO@$ref)"
+  if [ "$ref" = main ]; then
+    warn "UNVERIFIED: a build of the main branch is whatever was pushed last; no checksum, signature or attestation covers it. Prefer a release (unset HSTUN_BUILD), or HSTUN_VERSION=X.Y.Z for a tagged version"
+  else
+    warn "unverified: GitHub's source tarball of $ref carries no signature; only release assets are checked"
+  fi
   gh_curl -o "$STAGE/src.tgz" "https://api.github.com/repos/$REPO/tarball/$ref" || die "cannot download the source (private repository? set GITHUB_TOKEN)"
   mkdir "$STAGE/src"; tar -xzf "$STAGE/src.tgz" -C "$STAGE/src" --strip-components=1
   ensure_go
@@ -176,16 +195,53 @@ build_from_source() {
   cp -r "$STAGE/src/deploy" "$STAGE/share/deploy"
   cp -r "$STAGE/src/deploy/decoy-example" "$STAGE/share/decoy-example"
 }
+# Release signature (ssh-keygen -Y, namespace hstun-release): the release workflow signs SHA256SUMS into SHA256SUMS.sig when
+# the repository secret HSTUN_RELEASE_SIGNING_KEY exists (docs/operations.md). RELEASE_PUBKEY is its public half; once it is
+# set, every release from RELEASE_SIGNED_SINCE on must carry a valid signature. Empty: not set up yet.
+RELEASE_PUBKEY=""
+RELEASE_SIGNED_SINCE=""
+verify_release() { # DIR NAME VERSION: SHA256SUMS (and SHA256SUMS.sig) in DIR; dies when something does not match
+  local d=$1 name=$2 ver=$3 key=$RELEASE_PUBKEY since=$RELEASE_SIGNED_SINCE
+  if [ "$TEST" = 1 ] && [ -n "${HSTUN_TEST_RELEASE_PUBKEY:-}" ]; then key=$HSTUN_TEST_RELEASE_PUBKEY; since=${HSTUN_TEST_SIGNED_SINCE:-0}; fi
+  (cd "$d" && grep " ${name}\$" SHA256SUMS | sha256sum -c - >/dev/null 2>&1) || die "checksum mismatch for $name"
+  if [ -n "$key" ]; then
+    if [ -s "$d/SHA256SUMS.sig" ]; then
+      have ssh-keygen || die "ssh-keygen is needed to check the release signature (install openssh-client)"
+      printf 'hstun-release %s\n' "$key" >"$d/allowed_signers"
+      ssh-keygen -Y verify -f "$d/allowed_signers" -I hstun-release -n hstun-release -s "$d/SHA256SUMS.sig" <"$d/SHA256SUMS" >/dev/null 2>&1 ||
+        die "the release signature of $ver does not verify with the key pinned in this installer: not installing it"
+      VERIFIED="${VERIFIED:+$VERIFIED, }signature"
+    elif [ -n "$since" ] && [ "$(printf '%s\n%s\n' "$ver" "$since" | sort -V | head -1)" = "$since" ]; then
+      die "release $ver has no SHA256SUMS.sig, but releases from $since on are signed: not installing it"
+    fi
+  fi
+}
+attest_release() { # FILE: verify the build provenance with gh when it can; dies on a mismatch
+  [ "${HSTUN_NO_ATTESTATION:-0}" = 1 ] && { warn "HSTUN_NO_ATTESTATION=1: build provenance not checked"; return 0; }
+  have gh && gh attestation verify --help >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 || return 0
+  local out
+  if out=$(gh attestation verify "$1" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/release.yml" 2>&1); then
+    VERIFIED="${VERIFIED:+$VERIFIED, }build provenance"
+  else
+    die "the build provenance of $(basename "$1") does not verify (gh attestation verify: $(printf '%s' "$out" | tail -n1)). Not installing it. If gh cannot reach GitHub's attestation API from here, run again with HSTUN_NO_ATTESTATION=1"
+  fi
+}
 fetch_release() {
   STAGE=$(mktemp -d)
   if [ -n "${HSTUN_TARBALL:-}" ]; then
     info "using local release file $HSTUN_TARBALL"
+    local tdir; tdir=$(dirname "$HSTUN_TARBALL")
+    if [ -f "$tdir/SHA256SUMS" ]; then
+      VERIFIED=""
+      verify_release "$tdir" "$(basename "$HSTUN_TARBALL")" "$(basename "$HSTUN_TARBALL" | sed -n 's/^hstun_\([0-9][0-9.]*\)_linux_.*/\1/p')"
+      info "local release file checked against $tdir/SHA256SUMS${VERIFIED:+ ($VERIFIED)}"
+    fi
     tar -xzf "$HSTUN_TARBALL" -C "$STAGE"; return 0
   fi
   if [ "${HSTUN_BUILD:-0}" = 1 ]; then build_from_source; return 0; fi
   ensure_cmds curl tar jq openssl:openssl
   if [ -z "$TOKEN" ] && have gh && gh auth status >/dev/null 2>&1; then TOKEN=$(gh auth token 2>/dev/null || true); fi
-  local arch api json tag ver name url surl
+  local arch api json tag ver name url surl sigurl
   arch=$(detect_arch)
   if [ -n "$WANT_VERSION" ]; then api="https://api.github.com/repos/$REPO/releases/tags/v${WANT_VERSION#v}"; else api="https://api.github.com/repos/$REPO/releases/latest"; fi
   json=$(gh_curl -H "Accept: application/vnd.github+json" "$api") || die "cannot read the release at $api. For a private repository export GITHUB_TOKEN (Contents: read)."
@@ -198,11 +254,17 @@ fetch_release() {
   name="hstun_${ver}_linux_${arch}.tar.gz"
   url=$(jq -r --arg n "$name" '.assets[] | select(.name==$n) | .url' <<<"$json")
   surl=$(jq -r '.assets[] | select(.name=="SHA256SUMS") | .url' <<<"$json")
+  sigurl=$(jq -r '.assets[] | select(.name=="SHA256SUMS.sig") | .url' <<<"$json")
   [ -n "$url" ] && [ -n "$surl" ] || die "release $tag has no $name or no SHA256SUMS; try HSTUN_BUILD=1"
   info "downloading hstun $ver ($arch)"
   gh_curl -H "Accept: application/octet-stream" -o "$STAGE/$name" "$url"
   gh_curl -H "Accept: application/octet-stream" -o "$STAGE/SHA256SUMS" "$surl"
-  (cd "$STAGE" && grep " ${name}\$" SHA256SUMS | sha256sum -c - >/dev/null) || die "checksum mismatch for $name"
+  if [ -n "$sigurl" ]; then gh_curl -H "Accept: application/octet-stream" -o "$STAGE/SHA256SUMS.sig" "$sigurl"; fi
+  VERIFIED=""
+  verify_release "$STAGE" "$name" "$ver"
+  attest_release "$STAGE/$name"
+  if [ -n "$VERIFIED" ]; then info "hstun $ver verified: checksum, $VERIFIED"
+  else warn "hstun $ver checked against the SHA256SUMS of the same release only (no gh for the build provenance, no signing key pinned yet): that catches a broken download, not a forged release"; fi
   tar -xzf "$STAGE/$name" -C "$STAGE"
 }
 install_files() {
@@ -613,14 +675,25 @@ cert_acme() {
 }
 
 # ---------- firewall ----------
-ufw_active() { have ufw && ufw status 2>/dev/null | grep -q '^Status: active'; }
+# HSTUN_UFW_DIR (with HSTUN_UFW_DEFAULT and HSTUN_UFW_CMD, a stub) lets the staging tests run these against files of their
+# own; in test mode without it the firewall is never touched.
+UFW_DIR="${HSTUN_UFW_DIR:-/etc/ufw}" UFW_DEFAULT="${HSTUN_UFW_DEFAULT:-/etc/default/ufw}" UFW_CMD="${HSTUN_UFW_CMD:-ufw}"
+fw_skip() { { [ "$TEST" = 1 ] && [ -z "${HSTUN_UFW_DIR:-}" ]; } || [ -n "$NO_FW" ]; }
+ufwc() { "$UFW_CMD" "$@"; }
+ufw_active() { have "$UFW_CMD" && ufwc status 2>/dev/null | grep -q '^Status: active'; }
 fw_allow() { # port [from]
   fail_at firewall
-  [ "$TEST" = 1 ] && return 0
-  [ -n "$NO_FW" ] && return 0
+  fw_skip && return 0
   if ! ufw_active; then warn "ufw is not active: open $1/tcp in your firewall yourself"; return 0; fi
-  if [ -n "${2:-}" ]; then ufw allow from "$2" to any port "$1" proto tcp comment "$UNIT" >/dev/null; else ufw allow "$1/tcp" comment "$UNIT" >/dev/null; fi
-  FW_PORTS="$FW_PORTS $1"
+  if [ -n "${2:-}" ]; then
+    if ! ufwc allow from "$2" to any port "$1" proto tcp comment "$UNIT" >/dev/null; then
+      warn "ufw refused 'allow from $2 to any port $1' (an IPv6 source with IPV6=no in ufw?): open it yourself"; return 0
+    fi
+    FW_PORTS="$FW_PORTS $1@$2"
+  else
+    ufwc allow "$1/tcp" comment "$UNIT" >/dev/null
+    FW_PORTS="$FW_PORTS $1"
+  fi
   info "ufw: allowed $1/tcp${2:+ from $2}"
 }
 connlimit_edit() { # FILE CHAIN MASK PORT: add the per-source cap after the loopback accept line (idempotent)
@@ -632,33 +705,53 @@ connlimit_edit() { # FILE CHAIN MASK PORT: add the per-source cap after the loop
     print "# hstun-connlimit " u " begin"
     print "-A " ch " -p tcp --dport " p " --syn -m connlimit --connlimit-above 64 --connlimit-mask " m " -j REJECT --reject-with tcp-reset"
     print "# hstun-connlimit " u " end"; d=1 }' "$f" >"$f.new" && mv "$f.new" "$f"
+  grep -q "hstun-connlimit $UNIT begin" "$f" || { warn "$f has no '-A $chain -i lo -j ACCEPT' line: no per-source cap added there"; return 1; }
 }
 fw_connlimit() { # port: at most 64 concurrent connections per source IP (nginx limit_conn does not count silent connections)
-  [ "$TEST" = 1 ] && return 0
-  [ -n "$NO_FW" ] && return 0
-  if ufw_active && [ -f /etc/ufw/before.rules ]; then
-    connlimit_edit /etc/ufw/before.rules ufw-before-input 32 "$1"
-    # IPv6: per /64, only when ufw manages IPv6 and this exit listens on it
-    if [ "$IPV6" = 1 ] && [ -f /etc/ufw/before6.rules ] && grep -qi '^IPV6=yes' /etc/default/ufw 2>/dev/null; then
-      connlimit_edit /etc/ufw/before6.rules ufw6-before-input 64 "$1" || true
+  fw_skip && return 0
+  if ufw_active && [ -f "$UFW_DIR/before.rules" ]; then
+    connlimit_edit "$UFW_DIR/before.rules" ufw-before-input 32 "$1" || true
+    # IPv6: per /64, when this exit listens on IPv6
+    if [ "$IPV6" = 1 ]; then
+      if ! grep -qi '^IPV6=yes' "$UFW_DEFAULT" 2>/dev/null; then
+        warn "ufw does not manage IPv6 (IPV6=yes is not set in $UFW_DEFAULT): IPv6 connections to $1/tcp get no firewall cap (hstun's own per-/64 limits still apply)"
+      elif [ -f "$UFW_DIR/before6.rules" ]; then
+        connlimit_edit "$UFW_DIR/before6.rules" ufw6-before-input 64 "$1" || true
+      else
+        warn "$UFW_DIR/before6.rules is missing: no IPv6 per-/64 cap on $1/tcp"
+      fi
     fi
-    ufw reload >/dev/null
+    ufwc reload >/dev/null
     # shellcheck disable=SC2034  # saved to install.conf through CONF_KEYS
     CONNLIMIT_PORT=$1
-    info "ufw: per-source cap of 64 concurrent connections on $1/tcp"
+    local v6note=""; [ "$IPV6" = 1 ] && v6note=" (IPv6: per /64)"
+    info "ufw: per-source cap of 64 concurrent connections on $1/tcp$v6note"
   else
     warn "ufw is not active: add a per-source connection cap on $1/tcp yourself (iptables -m connlimit --connlimit-above 64)"
   fi
 }
-fw_remove() {
-  [ "$TEST" = 1 ] && return 0
-  local p f
+fw_clear_allows() { # delete the allow rules this instance made (a re-run adds them again, maybe with other sources)
+  fw_skip && return 0
+  local p
   if ufw_active; then
-    for p in $FW_PORTS; do ufw --force delete allow "$p/tcp" >/dev/null 2>&1 || true; done
-    for f in /etc/ufw/before.rules /etc/ufw/before6.rules; do
+    for p in $FW_PORTS; do
+      case "$p" in
+        *@*) ufwc --force delete allow from "${p#*@}" to any port "${p%%@*}" proto tcp >/dev/null 2>&1 || true ;;
+        *) ufwc --force delete allow "$p/tcp" >/dev/null 2>&1 || true ;;
+      esac
+    done
+  fi
+  FW_PORTS=""
+}
+fw_remove() {
+  fw_skip && return 0
+  local f
+  if ufw_active; then
+    fw_clear_allows
+    for f in "$UFW_DIR/before.rules" "$UFW_DIR/before6.rules"; do
       if grep -q "hstun-connlimit $UNIT begin" "$f" 2>/dev/null; then
         sed -i "/# hstun-connlimit $UNIT begin/,/# hstun-connlimit $UNIT end/d" "$f"
-        ufw reload >/dev/null
+        ufwc reload >/dev/null
       fi
     done
   fi
@@ -788,9 +881,11 @@ render_nginx_conf() {
 # nginx in front of hstun ($UNIT): ordinary TLS termination, a static decoy site, and a reverse proxy for exactly two paths.
 user $ngu;
 worker_processes 1;
+worker_rlimit_nofile 8192;
 pid /run/$UNIT-nginx/nginx.pid;
 error_log stderr warn;
-events { worker_connections 1024; }
+# each proxied connection needs two (client and hstun): room for 64 per source from many sources, above hstun's max_conns
+events { worker_connections 4096; }
 
 http {
     access_log off;
@@ -803,7 +898,18 @@ http {
     uwsgi_temp_path /run/$UNIT-nginx/uwsgi;
     scgi_temp_path /run/$UNIT-nginx/scgi;
 
-    limit_conn_zone \$binary_remote_addr zone=perip:1m;
+    # per-source key for limit_conn: an IPv4 address, or the /64 of an IPv6 one (one host can rotate through a
+    # whole /64). \$remote_addr is in RFC 5952 form; the first match wins. A /64 whose prefix has zero groups can
+    # appear under up to three keys (written with or without "::"), so such a source gets at most three times the cap.
+    map \$remote_addr \$hstun_src {
+        "~\\."                                                        \$binary_remote_addr;
+        "~^(?<p4>[0-9a-f]+:[0-9a-f]+:[0-9a-f]+:[0-9a-f]+):"          \$p4;
+        "~^::(?<q1>[0-9a-f]+):(?<q2>[0-9a-f]+)(:[0-9a-f]+){4}\$"    ::\$q1:\$q2;
+        "~^(?<r0>[0-9a-f]*)::(?<r1>[0-9a-f]+)(:[0-9a-f]+){4}\$"     \$r0::\$r1;
+        "~^(?<z0>[0-9a-f:]*)::"                                      \$z0::;
+        default                                                     \$binary_remote_addr;
+    }
+    limit_conn_zone \$hstun_src zone=perip:2m;
     ssl_session_cache shared:SSL:2m;
     ssl_session_timeout 10m;
 $(nginx_clean_http)
@@ -1040,12 +1146,13 @@ decoy_find_bin() { # [fetch]: sets DECOY_BIN to an hstun that has the decoy comm
   local b
   DECOY_BIN=""
   for b in "$BIN_DIR/hstun" "$(inst_bin)"; do
-    if [ -x "$b" ] && "$b" decoy -h 2>&1 | grep -q -- '-kind'; then DECOY_BIN=$b; return 0; fi
+    # -mark: a generator that writes the .hstun-decoy marker and refuses foreign directories (0.9.1 and later)
+    if [ -x "$b" ] && "$b" decoy -h 2>&1 | grep -q -- '-mark'; then DECOY_BIN=$b; return 0; fi
   done
   [ "${1:-}" = fetch ] || return 1
-  info "the installed hstun has no decoy generator; using the one in the release (the binary your units run is not replaced)"
+  info "the installed hstun has no (current) decoy generator; using the one in the release (the binary your units run is not replaced)"
   fetch_release
-  [ -x "$STAGE/hstun" ] && "$STAGE/hstun" decoy -h 2>&1 | grep -q -- '-kind' || return 1
+  [ -x "$STAGE/hstun" ] && "$STAGE/hstun" decoy -h 2>&1 | grep -q -- '-mark' || return 1
   DECOY_BIN="$STAGE/hstun"
 }
 decoy_generate() { # DIR SEED [replace]: write a generated site to DIR
@@ -1055,6 +1162,7 @@ decoy_generate() { # DIR SEED [replace]: write a generated site to DIR
   [ -n "$DECOY_KIND" ] && args+=(-kind "$DECOY_KIND")
   case "$DOMAIN" in "" | *[!A-Za-z0-9.-]*) ;; *) args+=(-domain "$DOMAIN") ;; esac
   [ -n "${3:-}" ] && args+=(-replace)
+  [ -n "${DECOY_FORCE:-}" ] && args+=(-force)
   install -d -m 0755 "${dir%/*}"
   "$DECOY_BIN" decoy -out "$dir" -seed "$seed" "${args[@]}" >/dev/null || return 1
   chmod -R u=rwX,go=rX "$dir"
@@ -1072,7 +1180,7 @@ decoy_copy_example() { # the old static example, for a release without the gener
 cmd_decoy() {
   case "$DECOY_SUB" in
     regenerate) ;;
-    *) die "usage: hstun-ctl [--name NAME] decoy regenerate [--kind blog|docs|portfolio|smallbiz] [--seed TEXT]" ;;
+    *) die "usage: hstun-ctl [--name NAME] decoy regenerate [--kind blog|docs|portfolio|smallbiz] [--seed TEXT] [--force]" ;;
   esac
   need_root; set_paths; need_installed
   [ "$ROLE" = exit ] || die "the decoy site belongs to an exit; ${NAME:-default} is an entry"
@@ -1081,18 +1189,44 @@ cmd_decoy() {
   if [ -z "$dir" ]; then
     die "$ETC/server.toml has no decoy_dir: this exit serves the site hstun generates in memory (hstun 0.9 and later; older binaries show a one-page site, so 'hstun-ctl${NAME:+ --name $NAME} update' is all it needs). To serve files instead, write them with '$BIN_DIR/hstun decoy -out $WWW_DIR/hstun${NAME:+-$NAME}-decoy${DOMAIN:+ -domain $DOMAIN}', set decoy_dir in $ETC/server.toml yourself and restart; hstun-ctl does not edit that file here."
   fi
-  case "$dir" in / | /etc | /etc/* | /usr | /usr/* | /bin | /sbin | /root | /home) die "decoy_dir $dir is not a directory hstun-ctl will replace" ;; esac
+  # never: system directories, whatever --force says
+  dir=${dir%/}
+  case "$dir" in
+    "" | / | /etc | /etc/* | /usr | /usr/* | /bin | /bin/* | /sbin | /sbin/* | /lib | /lib/* | /lib64 | /lib64/* | /boot | /boot/* | /proc | /proc/* | /sys | /sys/* | /dev | /dev/* | \
+      /root | /root/* | /home | /var | /var/lib | /var/lib/* | /var/log | /var/log/* | /opt | /srv | /run | /run/* | /tmp | "$WWW_DIR" | "$ETC_BASE" | "$ETC_BASE"/*)
+      die "decoy_dir $dir is not a directory hstun-ctl will replace" ;;
+  esac
+  # only the sites hstun-ctl made (under $WWW_DIR/hstun-*, with the marker hstun decoy writes) unless --force
+  local ours=0 force=""
+  case "$dir" in "$WWW_DIR"/hstun-* | "$WWW_DIR"/hstun) ours=1 ;; esac
+  case "$dir" in /var/www/html | /srv/www | /srv/http | /var/www/*/htdocs | /var/www/*/public_html) ours=0 ;; esac
   if [ ! -d "$dir" ]; then
     [ -n "$ADOPTED" ] && die "decoy_dir $dir does not exist; for an adopted exit hstun-ctl only regenerates into an existing directory"
+    [ "$ours" = 1 ] || [ "$FORCE" = 1 ] || die "decoy_dir $dir is outside $WWW_DIR/hstun-*; hstun-ctl creates sites only there (--force to create it anyway)"
     install -d -m 0755 "$dir"
   fi
+  decoy_find_bin fetch || die "no hstun with the decoy generator found"
+  local marked=0 empty=0
+  [ -f "$dir/.hstun-decoy" ] && [ ! -L "$dir/.hstun-decoy" ] && marked=1
+  [ -z "$(ls -A "$dir" 2>/dev/null)" ] && empty=1
+  if [ "$marked" = 0 ] && [ "$empty" = 0 ] && [ "$ours" = 1 ] && [ -z "$ADOPTED" ] && [ "$dir" = "$WWW_DIR/hstun${NAME:+-$NAME}-decoy" ]; then
+    # the site this instance's install generated with hstun 0.9.0, before sites carried the marker
+    "$DECOY_BIN" decoy -out "$dir" -mark || die "could not mark $dir as generated"
+    marked=1
+  fi
+  if [ "$ours" = 0 ] || { [ "$marked" = 0 ] && [ "$empty" = 0 ]; }; then
+    [ "$FORCE" = 1 ] || die "decoy_dir $dir is not a site hstun-ctl generated (outside $WWW_DIR/hstun-* or without the .hstun-decoy file); nothing was changed. To replace it anyway: hstun-ctl${NAME:+ --name $NAME} decoy regenerate --force (its content is kept in $dir.prev)"
+    confirm "Replace $dir, which hstun-ctl did not make, with a generated site? Its content moves to $dir.prev (an older $dir.prev that hstun did not write is moved aside, never deleted)" n || die "nothing was changed"
+    force=1
+  fi
   # the host's seed by default: the same site with newer articles (a maintained site); --seed TEXT for a different one
-  decoy_generate "$dir" "${DECOY_SEED:-$(decoy_host_seed)}" replace || die "could not generate the site"
+  DECOY_FORCE=$force decoy_generate "$dir" "${DECOY_SEED:-$(decoy_host_seed)}" replace || die "could not generate the site"
   prev="$dir.prev"
   info "new ${DECOY_KIND:-generated} site in $dir$([ -d "$prev" ] && echo " (the previous one is in $prev)"); it is served at once, no restart needed"
   if [ -z "$DOMAIN" ]; then info "no domain is known for this exit, so the site has no sitemap.xml"; fi
   # a managed nginx front written before the site had a 404 page: give it the site's 404 page too
-  if [ -z "$ADOPTED" ] && [ "$MODE" = nginx ] && [ -f "$ETC/nginx.conf" ] && [ -f "$dir/404.html" ] && ! grep -q 'error_page 404 /404.html' "$ETC/nginx.conf"; then
+  # (or one that serves dot files: the marker would be visible)
+  if [ -z "$ADOPTED" ] && [ "$MODE" = nginx ] && [ -f "$ETC/nginx.conf" ] && [ -f "$dir/404.html" ] && { ! grep -q 'error_page 404 /404.html' "$ETC/nginx.conf" || ! grep -qF 'location ~ /\. { return 404; }' "$ETC/nginx.conf"; }; then
     DECOY_TARGET=$dir
     cp -p "$ETC/nginx.conf" "$ETC/nginx.conf.prev"
     render_nginx_conf
@@ -1127,6 +1261,7 @@ clean_acme_hooks() { # certbot --standalone needs port 80, which nginx holds in 
 }
 nginx_static() { # INDENT: how nginx serves the decoy files (charset and gzip as the Go server's decoy does)
   local i=$1
+  printf '%slocation ~ /\\. { return 404; }   # dot files (the .hstun-decoy marker) are never served, as in the Go decoy\n' "$i"
   printf '%scharset utf-8;\n%sgzip on;\n%sgzip_vary on;\n%sgzip_min_length 256;\n%sgzip_comp_level 1;\n%sgzip_types text/css text/plain text/xml image/svg+xml application/javascript application/json;\n' "$i" "$i" "$i" "$i" "$i" "$i"
 }
 nginx_error_page() { # INDENT: the site's own 404 page for every missing path and every refused tunnel request
@@ -1378,9 +1513,17 @@ EOF
   fi
   clean_acme_hooks
 
+  fw_clear_allows
   case "$MODE" in
     nginx) fw_allow "$PORT"; fw_connlimit "$PORT"; if [ "$CLEAN" = 1 ]; then fw_allow "$CLEAN_HTTP_PORT"; fi ;;
-    direct) fw_allow "$PORT"; [ -z "$ALLOW_FROM" ] && fw_connlimit "$PORT" || true ;;
+    direct)
+      if [ -n "$ALLOW_FROM" ]; then
+        # only the allowed sources reach the port (hstun's own allow_from check stays as the second layer)
+        local c
+        for c in ${ALLOW_FROM//,/ }; do fw_allow "$PORT" "$c"; done
+      else
+        fw_allow "$PORT"; fw_connlimit "$PORT"
+      fi ;;
   esac
   save_conf
   start_unit "$UNIT-server.service"
@@ -2059,9 +2202,14 @@ cmd_doctor() { # read-only checks of this host and one instance
       elif [[ " $mine " == *" $ip "* ]]; then chk ok "$DOMAIN resolves to this host ($ip)"
       else chk warn "$DOMAIN resolves to $ip, not to an address of this host" "fine behind NAT or a CDN, otherwise fix the DNS record"; fi
     fi
+    local rv; rv=$(toml_val "$ETC/server.toml" users_revoked_file server 2>/dev/null)
+    if [ -n "$rv" ]; then
+      if [ -f "$rv" ] && [ -r "$rv" ]; then chk ok "revocation list $rv is present"
+      else chk fail "revocation list $rv is missing: the exit refuses every user key" "printf '# revoked user ids\\n' >$rv; chown $SVC_USER:$SVC_USER $rv; chmod 0600 $rv"; fi
+    fi
     if [ "$CLEAN" = 1 ]; then doctor_clean_exit; fi
     if [ "$TEST" != 1 ] && ufw_active && [ "$MODE" != cloudflared ]; then
-      if ufw status | grep -qE "^$port(/tcp)?[[:space:]]"; then chk ok "ufw allows port $port"; else chk warn "no ufw rule for port $port" "ufw allow $port/tcp"; fi
+      if ufwc status | grep -qE "^$port(/tcp)?[[:space:]]"; then chk ok "ufw allows port $port"; else chk warn "no ufw rule for port $port" "ufw allow $port/tcp"; fi
     fi
   else
     local sh sp=${SERVER##*:}
@@ -2598,7 +2746,7 @@ hstun installer/manager $INSTALLER_VERSION
     rollback   go back to the previous binary          backup FILE / restore FILE [--test]   all instances in one private archive
     rotate-secret [--finish | --join CODE]   new secret without downtime (exit starts, entries follow, exit finishes)
     pin VERSION | pin --clear   make update install exactly one release (keep every host on the same one)
-    decoy regenerate [--kind blog|docs|portfolio|smallbiz] [--seed S]   (exit) write the generated decoy again (newer articles; --seed S for another look), old one kept as .prev
+    decoy regenerate [--kind blog|docs|portfolio|smallbiz] [--seed S] [--force]   (exit) write the generated decoy again (newer articles; --seed S for another look), old one kept as .prev; only sites hstun-ctl made unless --force
     scan-edges [IP | CIDR | A.B.C.D-N ...] [--tries N]   (entry) rank edge IPs for --connect from this host; changes nothing
     user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N] [--connect IP:443,...] | user list | user revoke NAME
                one key and pair code (and QR) per person for the device apps; revoking takes effect in seconds
@@ -2635,6 +2783,9 @@ EOF
 }
 
 # ---------- main ----------
+if [ "${1:-}" = __verify-release ] && [ "$TEST" = 1 ]; then # staging tests only: verify_release DIR NAME VERSION
+  shift; VERIFIED=""; verify_release "$@"; echo "verified${VERIFIED:+: $VERIFIED}"; exit 0
+fi
 CMD=""
 while [ $# -gt 0 ]; do
   case "$1" in

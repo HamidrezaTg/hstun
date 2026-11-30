@@ -53,6 +53,10 @@ func (l TunedListener) Accept() (net.Conn, error) {
 type LimitListener struct {
 	net.Listener
 	sem chan struct{}
+	// OnFull, when set, is asked to free a slot when the listener is full (by
+	// closing a connection it holds); when it reports true the new connection
+	// gets the freed slot instead of being closed.
+	OnFull func() bool
 }
 
 func NewLimitListener(l net.Listener, max int) *LimitListener {
@@ -69,8 +73,15 @@ func (l *LimitListener) Accept() (net.Conn, error) {
 		case l.sem <- struct{}{}:
 			return &limitConn{Conn: c, release: func() { <-l.sem }}, nil
 		default:
-			_ = c.Close()
 		}
+		if l.OnFull != nil && l.OnFull() {
+			select {
+			case l.sem <- struct{}{}:
+				return &limitConn{Conn: c, release: func() { <-l.sem }}, nil
+			default:
+			}
+		}
+		_ = c.Close()
 	}
 }
 
@@ -102,6 +113,10 @@ type IdleConn struct {
 	net.Conn
 	Idle time.Duration
 	Act  *Activity
+	// WriteIdle, when set and shorter than Idle, bounds a single Write instead:
+	// a peer that stopped reading fails the write after this long even while
+	// the other direction keeps the pipe from being idle.
+	WriteIdle time.Duration
 }
 
 func (c *IdleConn) Read(p []byte) (int, error) {
@@ -119,7 +134,11 @@ func (c *IdleConn) Read(p []byte) (int, error) {
 }
 
 func (c *IdleConn) Write(p []byte) (int, error) {
-	_ = c.Conn.SetWriteDeadline(time.Now().Add(c.Idle))
+	d := c.Idle
+	if c.WriteIdle > 0 && c.WriteIdle < d {
+		d = c.WriteIdle
+	}
+	_ = c.Conn.SetWriteDeadline(time.Now().Add(d))
 	n, err := c.Conn.Write(p)
 	if n > 0 && c.Act != nil {
 		c.Act.touch()
@@ -188,10 +207,16 @@ func copyDir(dst, src net.Conn) (readErr, writeErr error) {
 // the connection supports it, so request/response protocols terminate cleanly.
 // A direction that ends because a side was reset or cut is passed on as a
 // reset (see Abort), so a truncated transfer is not reported as a complete one.
-func Pipe(a, b net.Conn, idle time.Duration) {
+func Pipe(a, b net.Conn, idle time.Duration) { PipeStall(a, b, idle, 0) }
+
+// PipeStall is Pipe where a write to b that makes no progress for stall (when
+// set) ends the pipe like an idle timeout would: a target that accepts and
+// never reads cannot keep the data queued for it, or the stream, for the whole
+// idle timeout.
+func PipeStall(a, b net.Conn, idle, stall time.Duration) {
 	act := NewActivity()
 	ia := &IdleConn{Conn: a, Idle: idle, Act: act}
-	ib := &IdleConn{Conn: b, Idle: idle, Act: act}
+	ib := &IdleConn{Conn: b, Idle: idle, Act: act, WriteIdle: stall}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	cp := func(dst, src net.Conn, dstRaw, srcRaw net.Conn) {

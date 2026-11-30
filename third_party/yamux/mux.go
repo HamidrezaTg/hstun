@@ -51,6 +51,24 @@ type Config struct {
 	// Logger is used to pass in the logger to be used. Either Logger or
 	// LogOutput can be set, not both.
 	Logger Logger
+
+	// RecvBudget (hstun patch), when not nil, is asked before data received for
+	// a stream is buffered, and told when it is read or dropped. A refused frame
+	// is discarded and its stream reset, so the bytes held for streams that are
+	// not read stay inside the budget whatever the windows allow.
+	RecvBudget RecvBudget
+}
+
+// RecvBudget (hstun patch) accounts the bytes buffered for unread streams.
+// Take reserves n bytes for s and may refuse; Put returns n of them after s's
+// reader took them; Done returns whatever s still holds (the stream ended, its
+// buffer is dropped or no longer counted). Done may come more than once, and
+// Put or Take never follow it for the same stream. No method may block or call
+// back into the stream.
+type RecvBudget interface {
+	Take(s *Stream, n int) bool
+	Put(s *Stream, n int)
+	Done(s *Stream)
 }
 
 func (c *Config) Clone() *Config {

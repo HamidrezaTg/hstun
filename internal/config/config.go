@@ -74,6 +74,11 @@ type ServerSection struct {
 	// Per secret key (every session of one key shares the budget); 0 = off.
 	MaxMbitPerKey             float64 `toml:"max_mbit_per_key"`                // megabits per second, each direction
 	MaxNewStreamsPerSecPerKey int     `toml:"max_new_streams_per_sec_per_key"` // exit role: new streams the key may open per second
+	// Exit role, across sessions; 0 = the built-in default (see exit.Default*), -1 = off.
+	MaxStreams          int `toml:"max_streams"`             // concurrent streams, every key
+	MaxStreamsPerKey    int `toml:"max_streams_per_key"`     // concurrent streams of one key or user, all its sessions
+	MaxBufferedMB       int `toml:"max_buffered_mb"`         // MiB held for targets that do not read, every key
+	MaxBufferedMBPerKey int `toml:"max_buffered_mb_per_key"` // the same for one key or user
 	// DrainTimeout is how long a stopping process lets the streams in flight
 	// finish (no new sessions or streams are accepted meanwhile); "0s" = stop at once.
 	DrainTimeout string `toml:"drain_timeout"`
@@ -326,6 +331,11 @@ func (f *ServerFile) validate() error {
 	}
 	if s.MaxUDPAssocsPerKey < 0 || s.MaxUDPPPSPerKey < 0 {
 		return errors.New("server: max_udp_assocs_per_key and max_udp_pps_per_key must be >= 0 (0 = off)")
+	}
+	for _, v := range []int{s.MaxStreams, s.MaxStreamsPerKey, s.MaxBufferedMB, s.MaxBufferedMBPerKey} {
+		if v < -1 || v > 1<<20 {
+			return errors.New("server: max_streams, max_streams_per_key, max_buffered_mb and max_buffered_mb_per_key must be -1 (off), 0 (default) or a positive number")
+		}
 	}
 	if s.MaxMbitPerKey < 0 || s.MaxMbitPerKey > 100000 || s.MaxNewStreamsPerSecPerKey < 0 {
 		return errors.New("server: max_mbit_per_key (0..100000) and max_new_streams_per_sec_per_key must be >= 0 (0 = off)")

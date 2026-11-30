@@ -29,6 +29,13 @@ paired entries keep working), or reinstall from scratch (new certificate and sec
 
 Several instances can live on one host (`--name NAME` on every command, or pick from the menu).
 
+Restoring a backup is equivalent to giving the archive root: it is unpacked as root, its unit files are installed and enabled,
+and its `install.conf` is read by the installer's shell. Restore only archives you made yourself and kept private.
+
+On a host shared with other local users: in nginx and cloudflared mode the backend listens on plain HTTP on 127.0.0.1 and believes
+`X-Real-IP` / `CF-Connecting-IP` from any loopback peer, so a local user can spoof source addresses (logs, the failed-handshake
+limit), and `/stats` on loopback (no password) lists session addresses, names and user ids. That is fine on a host only you use.
+
 ## Measuring the path: `test --matrix` and `hstun probe`
 
 On the entry host (direct mode, where the entry dials the exit):
@@ -140,6 +147,12 @@ puts the previous config back (and restarts again) if any step fails. A `users.t
 (tab-separated: id, name, created, expires, mbit) are used as they are, so `user list` and `user revoke` work on those entries too; if the
 config already names other files, those are used. A new `user-master` is owned by the unit's `User=` and mode 0600.
 
+Keep `users-revoked` in place: since 0.9.1 an exit whose `users_revoked_file` is missing or unreadable refuses **every user key**
+(and closes their sessions within seconds) until the file is back, so a lost file cannot let revoked users in again; shared secrets
+are not affected. The journal says `users_revoked_file is missing or unreadable` once when it happens and `readable again` when it
+is back. A list that does not parse keeps the last good one (logged). To recreate an empty list:
+`printf '# revoked user ids\n' >/etc/hstun/users-revoked && chown hstunsvc:hstunsvc /etc/hstun/users-revoked && chmod 0600 /etc/hstun/users-revoked`.
+
 Before you hand codes to people you do not know: the exit's IP then carries their traffic (abuse reports, blocklists, the law where the exit
 runs), and the speed limit per user is the only fairness control. Keep the per-user `--mbit` and `--expires` short at first.
 
@@ -207,11 +220,46 @@ leaves ufw rules and certificates, which `hstun-ctl` did not create.
 
 ## Offline, from source, and releases
 
-- Offline: copy `hstun_VERSION_linux_ARCH.tar.gz` and run with `HSTUN_TARBALL=/path/to/it`.
-- From source: `HSTUN_BUILD=1 hstun-ctl update` (or on the first run). It downloads the source, fetches Go if needed and builds with the vendored dependencies.
+- Offline: copy `hstun_VERSION_linux_ARCH.tar.gz` and run with `HSTUN_TARBALL=/path/to/it`. When `SHA256SUMS` (and
+  `SHA256SUMS.sig`) lie next to it, they are checked as for a download.
+- From source: `HSTUN_BUILD=1 hstun-ctl update` (or on the first run). It downloads the source, fetches Go if needed and builds with the
+  vendored dependencies. The Go toolchain is checked against the sha256 pinned in the installer for its pinned version and against the
+  one go.dev publishes (`https://go.dev/dl/?mode=json&include=all`) before it is unpacked. The source itself is **not verified**: a build
+  of `main` (the default without `--version`) is whatever was pushed last, and the installer says so.
 - Pin a version: `--version 0.3.1` (or `HSTUN_VERSION`). Another repository (a fork): `--repo OWNER/hstun` (or `HSTUN_REPO`).
 - Maintainers: `scripts/package.sh` builds `dist/hstun_VERSION_linux_{amd64,arm64}.tar.gz` and `SHA256SUMS`;
-  publish with `gh release create vVERSION dist/hstun_*.tar.gz dist/SHA256SUMS --repo OWNER/hstun`. The installer verifies the checksum.
+  publish with `gh release create vVERSION dist/hstun_*.tar.gz dist/SHA256SUMS --repo OWNER/hstun` (the release workflow does this
+  for a pushed tag, with build provenance and the signature below).
+
+### How a download is verified
+
+1. Always: the tarball against `SHA256SUMS` of the same release. That only catches a broken download; whoever can publish a
+   release can publish both.
+2. When `gh` is installed and logged in on the host: `gh attestation verify` checks the build provenance the release workflow
+   attests (`--signer-workflow OWNER/hstun/.github/workflows/release.yml`). A mismatch stops the install or update. If the host
+   cannot reach GitHub's attestation API, `HSTUN_NO_ATTESTATION=1` skips this check (logged).
+3. Once a signing key is set up (below): `SHA256SUMS.sig` with `ssh-keygen -Y verify` against the public key pinned in
+   `install.sh` (`RELEASE_PUBKEY`). From `RELEASE_SIGNED_SINCE` on a release without a signature is refused, so a forged
+   release cannot simply leave the signature out.
+
+The installer prints what it checked (`verified: checksum, build provenance, signature`), or a warning when it could check the
+checksum only.
+
+### Release signing (maintainer, one time)
+
+The workflow signs only when the repository secret exists; until then releases are as before and the installer skips step 3.
+
+```bash
+ssh-keygen -t ed25519 -N '' -C hstun-release -f hstun-release   # offline, on your own machine
+gh secret set HSTUN_RELEASE_SIGNING_KEY -R OWNER/hstun <hstun-release
+cat hstun-release.pub                                            # the public half
+```
+
+Keep `hstun-release` (the private key) offline, or delete it once the secret is set (a new key means a new pin). Then in
+`install.sh` set `RELEASE_PUBKEY="ssh-ed25519 AAAA..."` (the `.pub` line without the comment) and `RELEASE_SIGNED_SINCE` to the
+first version that will be signed, and release that version. Installers from before then do not check signatures; hosts pick
+up the check with their first `hstun-ctl update` to it. Check a release by hand:
+`printf 'hstun-release %s\n' "$(cut -d' ' -f1,2 hstun-release.pub)" >allowed && ssh-keygen -Y verify -f allowed -I hstun-release -n hstun-release -s SHA256SUMS.sig <SHA256SUMS`.
 
 
 ## Versioned installer URL

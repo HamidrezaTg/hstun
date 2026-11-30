@@ -55,6 +55,7 @@ type Server struct {
 	adminLn net.Listener
 
 	httpSrv *httpmode.Server
+	pre     *preAuth // connections still in TLS or their first request's headers
 
 	certs   *certReloader // nil when serving plain HTTP behind a local proxy
 	started time.Time
@@ -69,6 +70,7 @@ type Server struct {
 	hsOK, hsFail atomic.Int64
 	throttled    atomic.Int64 // streams refused by max_new_streams_per_sec_per_key
 	lastThrottle atomic.Int64 // unix nanos of the last throttle log line
+	lastBudget   atomic.Int64 // unix nanos of the last buffer-limit log line
 }
 
 // keyLimit is the shared budget of one secret key.
@@ -102,6 +104,19 @@ func New(cfg *config.ServerFile, logger *slog.Logger) (*Server, error) {
 		if kr.Users, err = auth.NewUsers(masters, cfg.Server.UsersRevokedFile); err != nil {
 			return nil, err
 		}
+		kr.Users.OnChange = func(err error, refusing bool) {
+			switch {
+			case refusing:
+				logger.Error("users_revoked_file is missing or unreadable: refusing every user key until it is back (shared secrets still work)", "err", err)
+			case err != nil:
+				logger.Error("users_revoked_file does not parse: keeping the last good list", "err", err)
+			default:
+				logger.Info("users_revoked_file is readable again: user keys accepted")
+			}
+		}
+		if p := kr.Users.Problem(); p != nil {
+			logger.Error("users_revoked_file is missing or unreadable: refusing every user key until it is back (shared secrets still work)", "err", p)
+		}
 	}
 	idle, _ := time.ParseDuration(cfg.Server.IdleTimeout)
 	drain, _ := time.ParseDuration(cfg.Server.DrainTimeout)
@@ -121,6 +136,27 @@ func New(cfg *config.ServerFile, logger *slog.Logger) (*Server, error) {
 		s.exit = exit.New(cfg.Forward, cfg.SocksExit, idle, cfg.Server.MaxStreamsPerSession)
 		s.exit.SetProbe(!cfg.Server.DisableProbe)
 		s.exit.SetUDPLimits(cfg.Server.MaxUDPAssocsPerKey, cfg.Server.MaxUDPPPSPerKey)
+		sec := &cfg.Server
+		mb := func(v int) int64 {
+			if v <= 0 {
+				return int64(v) // 0 default, -1 off
+			}
+			return int64(v) << 20
+		}
+		s.exit.SetLimits(exit.Limits{
+			MaxStreams: sec.MaxStreams, MaxStreamsPerKey: sec.MaxStreamsPerKey,
+			BufferTotal: mb(sec.MaxBufferedMB), BufferPerKey: mb(sec.MaxBufferedMBPerKey),
+		})
+		s.exit.Budget().OnRefuse = func(key string, total bool) {
+			now := time.Now().UnixNano()
+			if last := s.lastBudget.Load(); now-last > int64(30*time.Second) && s.lastBudget.CompareAndSwap(last, now) {
+				what := "max_buffered_mb_per_key"
+				if total {
+					what = "max_buffered_mb"
+				}
+				logger.Warn("buffer limit reached: resetting streams whose target does not read", "limit", what)
+			}
+		}
 	} else {
 		s.entry = entry.New(s.hub, logger, idle, cfg.Forward, cfg.Socks, cfg.Server.ForwardMaxConnsPerIP)
 	}
@@ -177,10 +213,15 @@ func (s *Server) Listen() error {
 		return err
 	}
 	lim := netx.NewLimitListener(netx.TunedListener{Listener: guard}, s.cfg.Server.MaxConns)
+	// TLS and the first headers share one 10 s window, one source may have only
+	// so many in that state, and a full max_conns closes the oldest slow one.
+	s.pre = newPreAuth(maxPreAuthPerSource, s.cf)
+	lim.OnFull = s.pre.evictOldest
+	pl := preAuthListener{Listener: lim, p: s.pre}
 	if tc != nil {
-		s.mainLn = tls.NewListener(lim, tc)
+		s.mainLn = tls.NewListener(pl, tc)
 	} else {
-		s.mainLn = lim
+		s.mainLn = pl
 	}
 
 	if s.entry != nil {
@@ -243,7 +284,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		MaxHeaderBytes: 8 << 10,
 		IdleTimeout:    120 * time.Second,
 		ErrorLog:       log.New(io.Discard, "", 0),
-		ConnState:      func(c net.Conn, st http.ConnState) {},
+		ConnState:      s.pre.connState,
 	}
 	var wg sync.WaitGroup
 	run := func(f func()) { wg.Add(1); go func() { defer wg.Done(); f() }() }
@@ -377,6 +418,11 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 		"handshake_fail": s.hsFail.Load(),
 		"uptime_seconds": int64(time.Since(s.started).Seconds()),
 	}
+	if s.pre != nil {
+		out["preauth_conns"] = s.pre.count()
+		out["preauth_refused"] = s.pre.refused.Load()
+		out["preauth_evicted"] = s.pre.evicted.Load()
+	}
 	if s.certs != nil {
 		out["cert_not_after"] = s.certs.expiry().UTC().Format(time.RFC3339)
 	}
@@ -387,6 +433,10 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.exit != nil {
 		out["udp"] = s.exit.UDPStats()
+		out["streams_active"] = s.exit.Active()
+		out["streams_capped"] = s.exit.Capped()
+		out["buffered_bytes"] = s.exit.Budget().Used()
+		out["streams_buffer_reset"] = s.exit.Budget().Refused()
 	}
 	_ = json.NewEncoder(w).Encode(out)
 }
@@ -477,6 +527,12 @@ func (s *Server) runSession(c net.Conn, res *proto.ServerResult, ip string) {
 	var mopts []mux.Option
 	if res.Carrier == proto.CarrierHTTP {
 		mopts = append(mopts, mux.SlowCarrier())
+	}
+	if s.exit != nil {
+		// the key's share of the bytes buffered for targets that do not read
+		bo, done := s.exit.MuxOptions(res.LimitKey())
+		defer done()
+		mopts = append(mopts, bo...)
 	}
 	ms, err := mux.Listener(co, 25*time.Second, mopts...)
 	if err != nil {

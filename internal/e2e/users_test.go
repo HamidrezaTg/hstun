@@ -21,6 +21,9 @@ func userEnv(t *testing.T) (*env, []byte, string) {
 		t.Fatal(err)
 	}
 	revoked := filepath.Join(t.TempDir(), "revoked")
+	if err := os.WriteFile(revoked, []byte("# revoked user ids\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	e := startServerOpt(t, []string{"ws", "http"}, func(c *config.ServerFile) {
 		c.Server.UserMasterFiles = []string{master}
 		c.Server.UsersRevokedFile = revoked

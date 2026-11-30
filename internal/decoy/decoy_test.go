@@ -3,6 +3,7 @@ package decoy
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -189,24 +190,68 @@ func TestReplaceKeepsPrevious(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "site")
 	a, _ := Generate(Options{Seed: "one", Now: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)})
 	b, _ := Generate(Options{Seed: "two", Now: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)})
-	if prev, err := Replace(dir, a); err != nil || prev != "" {
-		t.Fatalf("first: %q %v", prev, err)
+	if res, err := Replace(dir, a, false); err != nil || res.Prev != "" {
+		t.Fatalf("first: %+v %v", res, err)
+	}
+	if !IsGenerated(dir) {
+		t.Fatal("a generated site has no marker")
 	}
 	ia, _ := os.ReadFile(filepath.Join(dir, "index.html"))
-	prev, err := Replace(dir, b)
-	if err != nil || prev != dir+".prev" {
-		t.Fatalf("second: %q %v", prev, err)
+	res, err := Replace(dir, b, false)
+	if err != nil || res.Prev != dir+".prev" {
+		t.Fatalf("second: %+v %v", res, err)
 	}
 	ib, _ := os.ReadFile(filepath.Join(dir, "index.html"))
-	ip, _ := os.ReadFile(filepath.Join(prev, "index.html"))
+	ip, _ := os.ReadFile(filepath.Join(res.Prev, "index.html"))
 	if bytes.Equal(ia, ib) || !bytes.Equal(ia, ip) {
 		t.Fatal("new site not in place or old one not kept as .prev")
 	}
-	if _, err := Replace(dir, a); err != nil {
+	if _, err := Replace(dir, a, false); err != nil {
 		t.Fatal(err)
 	}
 	ents, _ := os.ReadDir(filepath.Dir(dir))
 	if len(ents) != 2 {
 		t.Fatalf("left over: %v", ents)
+	}
+}
+
+// Audit F2-07: a decoy_dir pointed at a real web root must not be moved away,
+// and a .prev hstun did not write must never be deleted.
+func TestReplaceRefusesForeignDirs(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "html")
+	_ = os.MkdirAll(dir, 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "index.html"), []byte("the real site"), 0o644)
+	prev := dir + ".prev"
+	_ = os.MkdirAll(prev, 0o755)
+	_ = os.WriteFile(filepath.Join(prev, "keep.txt"), []byte("not ours"), 0o644)
+	files, _ := Generate(Options{Seed: "x", Now: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)})
+	if _, err := Replace(dir, files, false); !errors.Is(err, ErrNotGenerated) {
+		t.Fatalf("a foreign directory was replaced: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "index.html")); string(b) != "the real site" {
+		t.Fatal("the foreign site was touched")
+	}
+	if ents, _ := os.ReadDir(root); len(ents) != 2 {
+		t.Fatalf("a refused replace left files: %v", ents)
+	}
+	// forced: replaced, the foreign .prev moved aside, not deleted
+	res, err := Replace(dir, files, true)
+	if err != nil || res.Aside == "" {
+		t.Fatalf("forced: %+v %v", res, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(res.Aside, "keep.txt")); string(b) != "not ours" {
+		t.Fatal("the foreign .prev was not kept")
+	}
+	if b, _ := os.ReadFile(filepath.Join(prev, "index.html")); string(b) != "the real site" {
+		t.Fatal("the replaced site is not in .prev")
+	}
+	// next time .prev holds the foreign site (no marker): moved aside again, never removed
+	res, err = Replace(dir, files, false)
+	if err != nil || res.Aside == "" {
+		t.Fatalf("third: %+v %v", res, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(res.Aside, "index.html")); string(b) != "the real site" {
+		t.Fatal("the original site was lost")
 	}
 }
