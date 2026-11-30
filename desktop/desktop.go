@@ -125,6 +125,18 @@ func ExitIP() string {
 	return mustJSON(map[string]string{"ip": ip})
 }
 
+// Latency is mobile.Latency without a protector: JSON {"ms", "addr", "ok", "tries", "loss"} or {"error"}.
+func Latency(profileJSON string) string { return mobile.Latency(profileJSON, nil) }
+
+// ExitInfo returns {"ip", "country", "code"} or {"error": "..."}.
+func ExitInfo() string {
+	s, err := mobile.ExitInfo()
+	if err != nil {
+		return errJSON(err)
+	}
+	return s
+}
+
 // ParsePair returns what mobile.ParsePair returns, or {"error": "..."}.
 func ParsePair(code string) string {
 	s, err := mobile.ParsePair(code)

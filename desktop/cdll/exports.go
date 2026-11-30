@@ -82,6 +82,12 @@ func ptn_probe_summary(probe *C.char) *C.char { return out(desktop.ProbeSummary(
 //export ptn_exit_ip
 func ptn_exit_ip() *C.char { return out(desktop.ExitIP()) }
 
+//export ptn_latency
+func ptn_latency(profile *C.char) *C.char { return out(desktop.Latency(in(profile))) }
+
+//export ptn_exit_info
+func ptn_exit_info() *C.char { return out(desktop.ExitInfo()) }
+
 //export ptn_parse_pair
 func ptn_parse_pair(code *C.char) *C.char { return out(desktop.ParsePair(in(code))) }
 

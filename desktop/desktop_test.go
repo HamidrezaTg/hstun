@@ -139,6 +139,14 @@ func TestErrorsAreJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(ExitIP()), &m); err != nil || m["error"] == "" {
 		t.Fatalf("exit ip: %v %v", err, m)
 	}
+	m = nil
+	if err := json.Unmarshal([]byte(ExitInfo()), &m); err != nil || m["error"] == "" {
+		t.Fatalf("exit info: %v %v", err, m)
+	}
+	m = nil
+	if err := json.Unmarshal([]byte(Latency(`{"code":"nonsense"}`)), &m); err != nil || m["error"] == "" {
+		t.Fatalf("latency: %v %v", err, m)
+	}
 }
 
 type fakeStore struct {
