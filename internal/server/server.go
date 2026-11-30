@@ -103,6 +103,19 @@ func New(cfg *config.ServerFile, logger *slog.Logger) (*Server, error) {
 		if kr.Users, err = auth.NewUsers(masters, cfg.Server.UsersRevokedFile); err != nil {
 			return nil, err
 		}
+		kr.Users.OnChange = func(err error, refusing bool) {
+			switch {
+			case refusing:
+				logger.Error("users_revoked_file is missing or unreadable: refusing every user key until it is back (shared secrets still work)", "err", err)
+			case err != nil:
+				logger.Error("users_revoked_file does not parse: keeping the last good list", "err", err)
+			default:
+				logger.Info("users_revoked_file is readable again: user keys accepted")
+			}
+		}
+		if p := kr.Users.Problem(); p != nil {
+			logger.Error("users_revoked_file is missing or unreadable: refusing every user key until it is back (shared secrets still work)", "err", p)
+		}
 	}
 	idle, _ := time.ParseDuration(cfg.Server.IdleTimeout)
 	drain, _ := time.ParseDuration(cfg.Server.DrainTimeout)

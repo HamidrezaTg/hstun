@@ -38,6 +38,10 @@ const (
 var (
 	ErrUserExpired = errors.New("user key expired")
 	ErrUserRevoked = errors.New("user key revoked")
+	// ErrRevocationUnavailable refuses every user key while a configured
+	// revocation list is missing or unreadable: without it a revoked user
+	// would be let in again.
+	ErrRevocationUnavailable = errors.New("revocation list missing or unreadable: user keys refused")
 )
 
 // UserToken is the decoded token.
@@ -125,9 +129,21 @@ type Users struct {
 	mtime     time.Time
 	lastCheck time.Time
 	now       func() time.Time
+	// broken is why the list cannot be read now (missing or unreadable); while
+	// it is set every user key is refused (fail closed).
+	broken error
+	loaded bool // a list was read and parsed at least once
+	// OnChange, when set, hears every change between a readable and a broken
+	// list (err nil: readable again) and every list that does not parse;
+	// refusing says whether user keys are refused now. It is called with the
+	// lock held and must not call back into Users.
+	OnChange func(err error, refusing bool)
 }
 
-// NewUsers loads the revocation list (a missing file means nobody is revoked).
+// NewUsers loads the revocation list. A list that does not parse is an error;
+// a missing or unreadable one is not, but user keys are refused until it can
+// be read (Problem says why), so a lost file never lets revoked users back in.
+// An empty path means no revocation list at all.
 func NewUsers(masters [][]byte, revokedPath string) (*Users, error) {
 	if len(masters) == 0 {
 		return nil, errors.New("users: no master key")
@@ -137,6 +153,23 @@ func NewUsers(masters [][]byte, revokedPath string) (*Users, error) {
 		return nil, err
 	}
 	return u, nil
+}
+
+// Problem is why user keys are refused right now (the revocation list is
+// missing or unreadable), or nil.
+func (u *Users) Problem() error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	_ = u.reload(false)
+	return u.broken
+}
+
+func (u *Users) setBroken(err error) {
+	changed := (err == nil) != (u.broken == nil)
+	u.broken = err
+	if changed && u.OnChange != nil {
+		u.OnChange(err, err != nil)
+	}
 }
 
 // reload re-reads the list when its modification time changed; without
@@ -151,19 +184,44 @@ func (u *Users) reload(force bool) error {
 	}
 	u.lastCheck = now
 	st, err := os.Stat(u.revokedPath)
-	if errors.Is(err, os.ErrNotExist) {
-		u.revoked, u.mtime = map[string]bool{}, time.Time{}
+	if err != nil {
+		// missing (a careless edit, a restore without it) or unreadable: keep the
+		// last list but refuse every user key until the file is back
+		u.setBroken(fmt.Errorf("%s: %w", u.revokedPath, err))
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	if !force && st.ModTime().Equal(u.mtime) {
+	if !force && u.broken == nil && st.ModTime().Equal(u.mtime) {
 		return nil
 	}
-	f, err := os.Open(u.revokedPath)
+	m, err := readRevoked(u.revokedPath)
+	var pe parseError
+	switch {
+	case errors.As(err, &pe) && force:
+		return err // at start a list that does not parse is an error, as before
+	case errors.As(err, &pe):
+		// keep the last good list (or stay refused if there never was one); say so once per change
+		u.mtime = st.ModTime()
+		if u.loaded {
+			u.setBroken(nil)
+		}
+		if u.OnChange != nil {
+			u.OnChange(err, u.broken != nil)
+		}
+	case err != nil:
+		u.setBroken(fmt.Errorf("%s: %w", u.revokedPath, err))
+	default:
+		u.revoked, u.mtime, u.loaded = m, st.ModTime(), true
+		u.setBroken(nil)
+	}
+	return nil
+}
+
+type parseError struct{ error }
+
+func readRevoked(path string) (map[string]bool, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer f.Close()
 	m := map[string]bool{}
@@ -177,28 +235,32 @@ func (u *Users) reload(force bool) error {
 			continue
 		}
 		if b, err := hex.DecodeString(line); err != nil || len(b) != 6 {
-			return fmt.Errorf("%s: %q is not a 12-character user id", u.revokedPath, line)
+			return nil, parseError{fmt.Errorf("%s: %q is not a 12-character user id", path, line)}
 		}
 		m[strings.ToLower(line)] = true
 	}
 	if err := sc.Err(); err != nil {
-		return err
+		return nil, err
 	}
-	u.revoked, u.mtime = m, st.ModTime()
-	return nil
+	return m, nil
 }
 
-// Allowed reports whether a user may (still) connect; an unreadable list keeps the last good one.
+// Allowed reports whether a user may (still) connect. A list that does not
+// parse keeps the last good one; a missing or unreadable list refuses everyone
+// (ErrRevocationUnavailable) until it is back.
 func (u *Users) Allowed(t UserToken) error {
 	if t.Expires != 0 && u.now().Unix() >= int64(t.Expires) {
 		return ErrUserExpired
 	}
 	u.mu.Lock()
 	_ = u.reload(false)
-	rev := u.revoked[t.IDHex()]
+	rev, broken := u.revoked[t.IDHex()], u.broken
 	u.mu.Unlock()
 	if rev {
 		return ErrUserRevoked
+	}
+	if broken != nil {
+		return ErrRevocationUnavailable
 	}
 	return nil
 }

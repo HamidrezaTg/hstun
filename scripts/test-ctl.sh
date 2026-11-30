@@ -244,6 +244,14 @@ grep -Eq 'phone1 .* revoked$' <("$T/bin/hstun-ctl" user list 2>&1) || fail "user
 "$T/bin/hstun-ctl" user add phone1 --yes >/dev/null 2>&1 || fail "a revoked name could not be used again"
 kill "$upid" 2>/dev/null || true
 ok "user revoke closes the user's sessions within seconds and keeps them out"
+# a lost revocation list: doctor says so (the exit refuses user keys meanwhile, internal/auth TestRevocationListFailsClosed)
+mv "$T/etc/hstun/users-revoked" "$T/users-revoked.away"
+"$T/bin/hstun-ctl" doctor >"$T/doc-rev.log" 2>&1 || true
+grep -q "revocation list .* is missing: the exit refuses every user key" "$T/doc-rev.log" || { cat "$T/doc-rev.log"; fail "doctor did not report the missing revocation list"; }
+mv "$T/users-revoked.away" "$T/etc/hstun/users-revoked"
+"$T/bin/hstun-ctl" doctor >"$T/doc-rev.log" 2>&1 || true
+grep -q "revocation list .* is present" "$T/doc-rev.log" || { cat "$T/doc-rev.log"; fail "doctor did not see the revocation list"; }
+ok "doctor reports a missing revocation list"
 
 # --- UDP: user add left the default; edit --udp on writes it, status shows it, the probe rates calls ok ---
 grep -q '^udp          = "dns"$' "$T/etc/hstun/server.toml" || { grep -n udp "$T/etc/hstun/server.toml"; fail "the exit does not have the default udp = dns after user add"; }

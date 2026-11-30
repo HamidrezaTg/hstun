@@ -140,6 +140,12 @@ puts the previous config back (and restarts again) if any step fails. A `users.t
 (tab-separated: id, name, created, expires, mbit) are used as they are, so `user list` and `user revoke` work on those entries too; if the
 config already names other files, those are used. A new `user-master` is owned by the unit's `User=` and mode 0600.
 
+Keep `users-revoked` in place: since 0.9.1 an exit whose `users_revoked_file` is missing or unreadable refuses **every user key**
+(and closes their sessions within seconds) until the file is back, so a lost file cannot let revoked users in again; shared secrets
+are not affected. The journal says `users_revoked_file is missing or unreadable` once when it happens and `readable again` when it
+is back. A list that does not parse keeps the last good one (logged). To recreate an empty list:
+`printf '# revoked user ids\n' >/etc/hstun/users-revoked && chown hstunsvc:hstunsvc /etc/hstun/users-revoked && chmod 0600 /etc/hstun/users-revoked`.
+
 Before you hand codes to people you do not know: the exit's IP then carries their traffic (abuse reports, blocklists, the law where the exit
 runs), and the speed limit per user is the only fairness control. Keep the per-user `--mbit` and `--expires` short at first.
 

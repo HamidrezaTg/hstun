@@ -2059,6 +2059,11 @@ cmd_doctor() { # read-only checks of this host and one instance
       elif [[ " $mine " == *" $ip "* ]]; then chk ok "$DOMAIN resolves to this host ($ip)"
       else chk warn "$DOMAIN resolves to $ip, not to an address of this host" "fine behind NAT or a CDN, otherwise fix the DNS record"; fi
     fi
+    local rv; rv=$(toml_val "$ETC/server.toml" users_revoked_file server 2>/dev/null)
+    if [ -n "$rv" ]; then
+      if [ -f "$rv" ] && [ -r "$rv" ]; then chk ok "revocation list $rv is present"
+      else chk fail "revocation list $rv is missing: the exit refuses every user key" "printf '# revoked user ids\\n' >$rv; chown $SVC_USER:$SVC_USER $rv; chmod 0600 $rv"; fi
+    fi
     if [ "$CLEAN" = 1 ]; then doctor_clean_exit; fi
     if [ "$TEST" != 1 ] && ufw_active && [ "$MODE" != cloudflared ]; then
       if ufw status | grep -qE "^$port(/tcp)?[[:space:]]"; then chk ok "ufw allows port $port"; else chk warn "no ufw rule for port $port" "ufw allow $port/tcp"; fi
