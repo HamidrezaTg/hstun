@@ -18,7 +18,7 @@ ORIG_PWD="${PWD:-}" # where the user's shell is, to warn when we delete that dir
 # run from a directory that was just deleted (uninstall --purge from inside /etc/hstun): move out of it, quietly
 pwd >/dev/null 2>&1 || cd / 2>/dev/null || true
 
-INSTALLER_VERSION="0.9.1"
+INSTALLER_VERSION="0.9.2"
 REPO="${HSTUN_REPO:-HamidrezaTg/hstun}"
 WANT_VERSION="${HSTUN_VERSION:-}"
 TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
@@ -198,11 +198,17 @@ build_from_source() {
 # Release signature (ssh-keygen -Y, namespace hstun-release): the release workflow signs SHA256SUMS into SHA256SUMS.sig when
 # the repository secret HSTUN_RELEASE_SIGNING_KEY exists (docs/operations.md). RELEASE_PUBKEY is its public half; once it is
 # set, every release from RELEASE_SIGNED_SINCE on must carry a valid signature. Empty: not set up yet.
-RELEASE_PUBKEY=""
-RELEASE_SIGNED_SINCE=""
-verify_release() { # DIR NAME VERSION: SHA256SUMS (and SHA256SUMS.sig) in DIR; dies when something does not match
+RELEASE_PUBKEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFMCLJPbORC3rq+gKH4OqVwbSq4wZ0sD1f2IcIO8CEFX"
+RELEASE_SIGNED_SINCE="0.9.2"
+verify_release() { # DIR NAME VERSION [local]: SHA256SUMS (and SHA256SUMS.sig) in DIR; dies when something does not match
   local d=$1 name=$2 ver=$3 key=$RELEASE_PUBKEY since=$RELEASE_SIGNED_SINCE
-  if [ "$TEST" = 1 ] && [ -n "${HSTUN_TEST_RELEASE_PUBKEY:-}" ]; then key=$HSTUN_TEST_RELEASE_PUBKEY; since=${HSTUN_TEST_SIGNED_SINCE:-0}; fi
+  if [ "$TEST" = 1 ]; then key=${HSTUN_TEST_RELEASE_PUBKEY:-}; since=${HSTUN_TEST_SIGNED_SINCE:-0}; fi
+  # A local file (HSTUN_TARBALL) is the admin's own choice, e.g. a build of their own: a signature is checked when
+  # there is one, but its absence is only a warning. Downloaded releases from RELEASE_SIGNED_SINCE on must be signed.
+  if [ "${4:-}" = local ] && [ ! -s "$d/SHA256SUMS.sig" ]; then
+    [ -n "$key" ] && warn "local release file $name has no SHA256SUMS.sig: checked against its SHA256SUMS only"
+    since=""
+  fi
   (cd "$d" && grep " ${name}\$" SHA256SUMS | sha256sum -c - >/dev/null 2>&1) || die "checksum mismatch for $name"
   if [ -n "$key" ]; then
     if [ -s "$d/SHA256SUMS.sig" ]; then
@@ -233,7 +239,7 @@ fetch_release() {
     local tdir; tdir=$(dirname "$HSTUN_TARBALL")
     if [ -f "$tdir/SHA256SUMS" ]; then
       VERIFIED=""
-      verify_release "$tdir" "$(basename "$HSTUN_TARBALL")" "$(basename "$HSTUN_TARBALL" | sed -n 's/^hstun_\([0-9][0-9.]*\)_linux_.*/\1/p')"
+      verify_release "$tdir" "$(basename "$HSTUN_TARBALL")" "$(basename "$HSTUN_TARBALL" | sed -n 's/^hstun_\([0-9][0-9.]*\)_linux_.*/\1/p')" local
       info "local release file checked against $tdir/SHA256SUMS${VERIFIED:+ ($VERIFIED)}"
     fi
     tar -xzf "$HSTUN_TARBALL" -C "$STAGE"; return 0

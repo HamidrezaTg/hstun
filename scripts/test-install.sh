@@ -153,6 +153,8 @@ ssh-keygen -q -t ed25519 -N '' -C hstun-test -f "$T/relkey" >/dev/null
 ./install.sh __verify-release "$R" "$rn" "$rv" | grep -qx verified || fail "a release with a good checksum and no pinned key"
 HSTUN_TEST_RELEASE_PUBKEY="$(cat "$T/relkey.pub")" ./install.sh __verify-release "$R" "$rn" "$rv" >"$T/vr.log" 2>&1 && fail "an unsigned release passed although signing is required"
 grep -q "has no SHA256SUMS.sig" "$T/vr.log" || { cat "$T/vr.log"; fail "missing signature message"; }
+HSTUN_TEST_RELEASE_PUBKEY="$(cat "$T/relkey.pub")" ./install.sh __verify-release "$R" "$rn" "$rv" local >"$T/vr.log" 2>&1 || { cat "$T/vr.log"; fail "an unsigned local release file was refused"; }
+grep -q "checked against its SHA256SUMS only" "$T/vr.log" || { cat "$T/vr.log"; fail "missing unsigned-local warning"; }
 ssh-keygen -q -Y sign -f "$T/relkey" -n hstun-release "$R/SHA256SUMS" 2>/dev/null
 HSTUN_TEST_RELEASE_PUBKEY="$(cat "$T/relkey.pub")" ./install.sh __verify-release "$R" "$rn" "$rv" | grep -qx "verified: signature" || fail "a correctly signed release did not verify"
 ssh-keygen -q -t ed25519 -N '' -C other -f "$T/otherkey" >/dev/null

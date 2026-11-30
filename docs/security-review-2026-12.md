@@ -44,7 +44,7 @@ None of the three auditors found any of these:
 | F2-01 | medium | One key could make the exit buffer about 512 MiB, so the unit was OOM-killed. | Buffered bytes are budgeted per key and in total (`max_buffered_mb_per_key` 64, `max_buffered_mb` 160). Streams are capped per key and in total (`max_streams_per_key` 1024, `max_streams` 4096, at most half of `RLIMIT_NOFILE`). A stalled write to a target ends after 2 min. Adds a yamux patch, `RecvBudget`. | `internal/exit/budget_test.go`, `internal/mux/budget_test.go`, `TestPipeStallEndsStuckWrite` |
 | F2-03 | low | Slow TLS or slow headers from a few sources could hold the global connection caps. | TLS and the headers share one 10 s window. At most 32 pre-auth connections per source (IPv4 address or IPv6 /64). A full `max_conns` closes the oldest pre-auth connection. nginx `limit_conn` counts per /64, and ufw gets an IPv6 connlimit rule. | `internal/server/preauth_test.go`, test-install ufw staging |
 | F2-04 | low | Revocation failed open when the revoked-users file disappeared. | Fails closed: while the file is missing or unreadable, every user key is refused. `doctor` reports it. | `TestRevocationListFailsClosed` |
-| F2-06 | low | The installer trusted unsigned release sums and an unverified Go toolchain. | `gh attestation verify` runs when `gh` is available. Optional `ssh-keygen -Y` signatures of `SHA256SUMS`. The Go toolchain is checked against a pinned and the published sha256. A build of `main` says "UNVERIFIED". | test-install signature block |
+| F2-06 | low | The installer trusted unsigned release sums and an unverified Go toolchain. | `gh attestation verify` runs when `gh` is available. Optional `ssh-keygen -Y` signatures of `SHA256SUMS`. The Go toolchain is checked against a pinned and the published sha256. A build of `main` says "UNVERIFIED". | test-install signature block. Signing is live since 0.9.2: the key is pinned in `install.sh` and releases from 0.9.2 on must carry `SHA256SUMS.sig`. |
 | F2-07 | low | `decoy regenerate` could move or delete a real web root. | A marker file `.hstun-decoy` is written. Unmarked directories and web roots need `--force`, system directories are always refused, and an unmarked `.prev` is moved aside, not deleted. | `TestReplaceRefusesForeignDirs`, test-adopt 3b |
 | F2-08 | low | In direct mode, ufw opened the port to everyone despite `--allow-from`. | ufw gets one `allow from CIDR to any port P` rule per source. | test-install ufw staging |
 | F2-09 | info | The fail-limiter table can be saturated. | Not fixed: brute-forcing keys stays infeasible. | – |
@@ -85,8 +85,6 @@ None of the three auditors found any of these:
 - **Idle keep-alive connections.** They are bounded only by the per-source caps and the 120 s idle timeout.
 - **Kernel socket buffers of target sockets.** They are bounded only by the stream caps, `TCP_USER_TIMEOUT` and the write
   stall.
-- **Release signing key.** It needs the maintainer to create the key and the repository secret. Until then, a host without
-  `gh` trusts whoever can publish a release.
 
 **Clients (F3):**
 
