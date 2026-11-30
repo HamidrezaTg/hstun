@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 )
 
@@ -55,7 +56,9 @@ func LoadKeyFile(path string) ([]byte, error) {
 	if !st.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: not a regular file", path)
 	}
-	if st.Mode().Perm()&0o077 != 0 {
+	// Windows has no Unix permission bits (Go reports 0666 for every file; access is controlled by ACLs), so
+	// the check only applies where the bits mean something.
+	if runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
 		return nil, fmt.Errorf("%s: permissions %o are too open, need 0600 or stricter", path, st.Mode().Perm())
 	}
 	raw, err := os.ReadFile(path)
