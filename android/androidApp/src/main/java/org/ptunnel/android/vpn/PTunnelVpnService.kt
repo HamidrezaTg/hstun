@@ -61,6 +61,8 @@ class PTunnelVpnService : VpnService() {
             return START_NOT_STICKY
         }
         Notifications.channel(this)
+        // a restart for another profile: the old core's counters must not mark the new one connected
+        ticker?.cancel()
         Core.setPhase(Phase.STARTING, p.id)
         Notifications.foreground(this, Notifications.build(this, Core.status.value, p.name, ACTION_STOP, javaClass), Notifications.TYPE_VPN)
         scope.launch { connect(p) }

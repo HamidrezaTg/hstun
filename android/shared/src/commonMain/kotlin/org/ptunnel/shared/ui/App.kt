@@ -11,7 +11,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
+import org.ptunnel.shared.core.Switcher
 import org.ptunnel.shared.core.TunnelControl
 import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.Profile
@@ -58,6 +60,11 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
         Screen.About -> str("about")
     }
     val control = slots.control()
+    // picking another profile while connected reconnects to it (Store.choose)
+    DisposableEffect(control) {
+        Switcher.restart = { control.start(it) }
+        onDispose { Switcher.restart = null }
+    }
     Scaffold(
         topBar = {
             TopAppBar(

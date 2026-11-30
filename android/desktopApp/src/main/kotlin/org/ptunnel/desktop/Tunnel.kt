@@ -53,8 +53,11 @@ object Tunnel {
     fun start(p: Profile) {
         scope.launch {
             lock.withLock {
+                // a profile switch: stopLocked ends the old tunnel (and its "switching" mark); the new start keeps the mark
+                val switching = CoreState.status.value.switchingTo
                 stopLocked()
                 CoreState.setPhase(Phase.STARTING, p.id)
+                if (switching != null) CoreState.setSwitching(switching)
                 if (p.mode == Mode.VPN) AppState.vpnAlive.value = true else AppState.proxyAlive.value = true
                 try {
                     if (p.mode == Mode.VPN) {

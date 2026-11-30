@@ -16,6 +16,7 @@
     <string name="state_stopped">وصل نیست</string>
     <string name="state_connecting">در حال اتصال…</string>
     <string name="state_connected">وصل است</string>
+    <string name="state_switching">در حال رفتن به %1$s…</string>
     <string name="state_stopping">در حال قطع…</string>
     <string name="state_failed">اتصال برقرار نشد</string>
     <string name="stat_carrier">حامل: %1$s</string>
@@ -91,6 +92,7 @@
     <string name="about_text">PTunnel با کد اتصال شخصی شما به یک سرور hstun وصل می‌شود. هیچ سرور خودی ندارد، چیزی جمع نمی‌کند و چیزی به جای دیگری نمی‌فرستد.</string>
     <string name="licenses_title">مجوزها</string>
     <string name="channel_tunnel">وضعیت تونل</string>
+    <string name="notif_switching">در حال رفتن به %1$s…</string>
     <string name="notif_connected">وصل · %1$s · %2$d نشست</string>
     <string name="udp">UDP (DNS، تماس، بازی)</string>
     <string name="udp_auto">خودکار: وقتی سرور اجازه دهد</string>
