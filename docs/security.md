@@ -213,7 +213,7 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
 ## Known limits
 
 - A cut transfer is passed on as a cut: if one side resets (RST), vanishes or the tunnel session dies, the other
-  side gets a connection reset and not a clean end. This needs a two-hunk patch to yamux that adds `Stream.Reset`
+  side gets a connection reset and not a clean end. This needs a patch to yamux that adds `Stream.Reset`
   (see `third_party/yamux/PATCHES.md`). One case is still not signalled: an idle timeout ends the stream with a normal close.
 - Cloudflare peers are exempt from `max_conns_per_ip`; the global `max_conns` still applies.
 - The buffer budget counts the exit's own memory. The kernel's socket buffers of target connections (up to `tcp_wmem`'s
