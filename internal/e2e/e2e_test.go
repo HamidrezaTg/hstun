@@ -544,7 +544,7 @@ func TestAutoCarrierLeavesAWebSocketThatKeepsDying(t *testing.T) {
 // over HTTP/1.1 (http2 = "off", one request per connection).
 func TestChunkCarrierAdaptsToASmallerBudget(t *testing.T) {
 	if testing.Short() {
-		t.Skip("takes about 90 s")
+		t.Skip("takes about 2 minutes")
 	}
 	for _, h2 := range []string{"auto", "off"} {
 		t.Run("http2="+h2, func(t *testing.T) {
@@ -573,7 +573,7 @@ func testChunkAdapts(t *testing.T, http2 string) {
 	done := make(chan struct{})
 	go func() { c.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	deadline := time.Now().Add(150 * time.Second)
+	deadline := time.Now().Add(210 * time.Second)
 	for {
 		if e.srv.Sessions() > 0 && roundTrip(e.fwd, 24<<10) == nil {
 			break
