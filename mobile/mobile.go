@@ -56,6 +56,7 @@ type profile struct {
 	Fingerprint  string   `json:"fingerprint"`
 	Padding      string   `json:"padding"`
 	Fragment     string   `json:"fragment"`
+	HTTP2        string   `json:"http2"` // auto (default) or off
 	Connect      string   `json:"connect"`
 	SNI          string   `json:"sni"`
 	Conns        int      `json:"conns"`
@@ -151,6 +152,7 @@ func buildConfig(profileJSON string) (*config.ClientFile, *profile, error) {
 	if p.Fragment != "" {
 		cl.TLSFragment = p.Fragment
 	}
+	cl.HTTP2 = p.HTTP2
 	switch p.UDP {
 	case "", "auto", "off":
 	default:

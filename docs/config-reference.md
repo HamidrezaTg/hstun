@@ -49,6 +49,7 @@ Traffic shaping (see [security](security.md) and [stealth plan](stealth-plan.md)
 |---|---|---|
 | `padding` | `light` | `off`, `light` (small records get 0-400 random bytes) or `strong` (the first 16 records look like 900-1400 byte ones, small ones get more). Used only when the peer announced that it reads padding, so a 0.4 or older peer sees no change; keepalives also carry a random-size filler. With `light` or `strong`, both ends also pad **the first 8 writes of every tunnelled stream** (`vpad1`, see below); `off` turns that off too |
 | `tls_fragment` | `off` | `tcp` (the first TLS record leaves as small TCP segments a few ms apart). Defeats filters that read only the first packet; adds a few ms per connection. `record` (re-framed as several TLS records) and `both` are still accepted in a config file, but the client logs a warning and the installer no longer offers them: **measured 2026-11-14 from an Iran-side host to an nginx exit, `tcp` worked, `record` and `both` broke the tunnel (the session came up, data did not flow)**. Check any mode with `hstun-ctl test --matrix` first |
+| `http2` | `auto` | client, http and chunk carriers (Chrome profiles: `chrome`, `chrome133`, `chrome_nopq`): `auto` sends Chrome's fetch ClientHello (ALPN `h2, http/1.1` with ALPS) and speaks HTTP/2 when the server or its front (nginx, Cloudflare) chooses `h2`, with Chrome's SETTINGS, WINDOW_UPDATE, priority and header order; if it chooses `http/1.1` (an exit of 0.8.1 or older, a front without HTTP/2) the session runs over HTTP/1.1 as before, on the same first connection. `off` sends the WebSocket-type hello (`http/1.1` only) and HTTP/1.1. The ws carrier and the other profiles always use `http/1.1`. See "HTTP/2" below. **New after 0.8.1, not yet measured on the Iran to Cloudflare path: if chunk or http stops working after the upgrade, set `http2 = "off"` and report it** |
 | `session_age` | `auto` | replace a carrier session on a timer: `auto` is a random 10-40 minutes, `off`, or a duration (varied by +-25 %, at least 1m). The old session takes no new streams, finishes its own (up to 2 minutes), then closes. Needs `conns` of 2 or more; ignored by the chunk carrier |
 | `disable_probe` | `false` | exit role: refuse the measuring streams `hstun probe` opens |
 
@@ -87,6 +88,21 @@ TLS handshake to each address not in use, and moves to one that is clearly faste
 the smoothed handshake time, weighted by the share of failed dials; lower is better. `/stats` shows the address in use (`edge`), its
 score (`edge_score_ms`), every address with its counts (`edges`) and how often the client moved (`edge_switches`). At most 32 addresses.
 To find good addresses from the entry host, run `hstun-ctl scan-edges` (see [operations](operations.md)).
+
+### HTTP/2 (http and chunk carriers)
+
+With `http2 = "auto"` (the default) every connection of the http and chunk carriers offers `h2`. The Go exit (direct mode)
+accepts it on its TLS listener; behind nginx (`trust_proxy = "loopback"`) or Cloudflare the front ends HTTP/2 and the hop to the
+exit stays plain HTTP/1.1, so nothing changes on the server. What changes on the wire:
+
+- **http carrier**: one HTTP/2 connection carries all requests of a session (uploads and long-polls as parallel streams), as a
+  browser keeps one connection per site; before, it was several HTTP/1.1 connections.
+- **chunk carrier**: HTTP/2 changes the protocol on each connection, not how many connections there are. With `chunk_reuse = "on"`
+  (the default) every pooled connection is HTTP/2 or HTTP/1.1, whichever the server chose, carries one request at a time and is
+  reused under the same per-connection byte budget (`conn_budget_up/down`, counted under TLS as the path counts, adapted by the
+  same evidence; see "Connection reuse" below). With `chunk_reuse = "off"` each request has its own connection, HTTP/2 or HTTP/1.1.
+
+`hstun-ctl test --matrix` runs on the same client code, so `http`/`chunk` rows test HTTP/2 where the path offers it.
 
 ### Chunk sizes (chunk carrier)
 
@@ -127,6 +143,10 @@ direction); a chunk-size shrink caps it at the old chunk size; it grows x1.5 eve
 minutes. Cuts on kept connections never count as chunk-size evidence and never make a session stuck: the request is retried on a
 fresh connection. `/stats` shows the budgets in `chunk` (`conn_budget_up`, `conn_budget_down`, `conn_budget_shrinks`). The server
 needs no change (any version keeps connections alive); a server from this release on also keeps retransmitted chunks within a poll's budget.
+
+With `http2 = "auto"` the pool dials with Chrome's fetch hello; a connection on which the server chose h2 carries its requests
+over HTTP/2 (still one at a time, so the budget check is the same), the others over HTTP/1.1. There is one budget and one set of
+evidence for both.
 
 ### UDP (0.7.0)
 

@@ -3,8 +3,8 @@
 ## Looking like ordinary HTTPS
 
 Goal: to a passive observer and to an active prober, the server is a small HTTPS website, and the
-client is a TLS client that behaves like one. The carriers are ordinary HTTP/1.1 over TLS (WebSocket or
-POST requests). The client's ClientHello is a browser's (uTLS). More techniques are planned and
+client is a TLS client that behaves like one. The carriers are ordinary HTTPS: a WebSocket over HTTP/1.1,
+or POST requests over HTTP/2 (or HTTP/1.1 where the server does not offer h2). The client's ClientHello is a browser's (uTLS). More techniques are planned and
 benchmarked in [stealth-plan.md](stealth-plan.md).
 
 What is done (each has a test):
@@ -12,15 +12,16 @@ What is done (each has a test):
 - **Browser ClientHello (uTLS).** `tls_fingerprint` picks the profile: `chrome` (the default: the hello of Chrome 158
   for a WebSocket connection, built from a capture of the real browser, JA4 `t13d1516h1_8daaf6152771_5b37b36a67c0`),
   `chrome133` (the library's Chrome 133 preset, the default up to 0.6), `chrome_nopq` (Chrome 120, a smaller hello),
-  `firefox`, `safari`, `ios`, `android`, or `go`. Every browser profile offers `http/1.1` as its only ALPN and leaves out
-  ALPS, as a browser's WebSocket connection does, because hstun speaks HTTP/1.1; it resumes sessions with a ticket
+  `firefox`, `safari`, `ios`, `android`, or `go`. On the ws carrier every browser profile offers `http/1.1` as its only ALPN and
+  leaves out ALPS, as a browser's WebSocket connection does; on the http and chunk carriers the Chrome profiles send
+  Chrome's fetch hello instead (`h2, http/1.1` with ALPS for `h2`, JA4 `t13d1517h2_8daaf6152771_cb7bf5808d99`, also
+  built from a capture) and speak HTTP/2 when the server picks it (`http2 = "off"` goes back to the WebSocket hello); it resumes sessions with a ticket
   (`pre_shared_key` last, as Chrome; the `firefox` preset has no `psk_key_exchange_modes` and so does not resume).
   `chrome` has Chrome's GREASE signature algorithm, the ML-DSA entries, `trust_anchors` (`0xCA34`), GREASE ECH and a new
   extension order on every connection. The User-Agent and Sec-CH-UA follow the profile's Chrome version. Golden tests
   compare hstun's hello (first and resumed) with the stored Chrome samples (`internal/carrier/profiles/`, refreshed with
   `scripts/capture-chrome-hello.sh`) and fail on any structural difference; another test completes every profile's
-  handshake with `openssl s_server`, the TLS library nginx uses. The http and chunk carriers send the same WebSocket-type
-  hello although Chrome's fetches offer `h2` (see [https-parity-plan.md](https-parity-plan.md)). Verification (CA file or SPKI pin) works the same with every profile. Checked against four real public sites on 2026-11-14:
+  handshake with `openssl s_server`, the TLS library nginx uses. The fetch hello has its own golden tests (first and resumed). Verification (CA file or SPKI pin) works the same with every profile. Checked against four real public sites on 2026-11-14:
   `chrome`, `chrome_nopq` and `firefox` completed a request on all of them; `safari` failed once with a signature error
   (a uTLS quirk), and `ios` and `android` were not tried, so prefer chrome or firefox. The profiles are those
   of the pinned uTLS snapshot, so they age: a browser profile that is years old is itself a tell, so update the
@@ -45,6 +46,18 @@ What is done (each has a test):
   (`TestServerLooksLikeAWebsite`, `TestGeneratedSiteProbes`, `internal/decoy` tests)
 - **ALPN `http/1.1` in the ClientHello**, as a browser sends for a websocket. net/http silently drops
   it for upgrade requests, so the websocket carrier does its own TLS dial. (`TestDialLooksLikeOrdinaryHTTPSClient`)
+- **HTTP/2 as Chrome speaks it** on the http and chunk carriers (Chrome profiles, `http2 = "auto"`): hstun's own
+  small HTTP/2 client (`internal/carrier/h2`, on x/net's framer and HPACK) opens a connection as Chrome 158 does:
+  SETTINGS `HEADER_TABLE_SIZE=65536, ENABLE_PUSH=0, INITIAL_WINDOW_SIZE=6291456, MAX_HEADER_LIST_SIZE=262144` in that
+  order, a connection WINDOW_UPDATE of 15663105, HEADERS with the priority flag (exclusive, stream 0, weight 220) and
+  `priority: u=1, i`, pseudo-headers `:method :authority :scheme :path`, the regular headers in Chrome's order (with
+  `referer` and Chrome's `accept-encoding`), HPACK with `:path` never indexed. A golden test compares all of it with a
+  capture of Chrome (`profiles/chrome158/h2.hex`, `scripts/capture-chrome-h2.sh`). Only visible to whoever ends TLS
+  (a CDN, nginx); on the wire it shows as the `h2` ALPN and the record sizes of HTTP/2. The exit's own TLS listener
+  offers `h2` and `http/1.1`; the decoy and every refused request answer the same over both
+  (`TestDecoyIsTheSameOverHTTP2`). Not copied: Chrome's response-side behaviour (how it reads, when it sends
+  WINDOW_UPDATE on large downloads), the HTTP/2 PING Chrome sends after idle, and the connection reuse pattern of a page
+  load (the chunk carrier still opens connections more often than a browser).
 - **TLS session resumption** across the client's connections, like any HTTPS client (same test).
 - **A browser-style `User-Agent`** instead of `Go-http-client/1.1` (`user_agent` to change it; the default carries the current Chrome major and is bumped at each release).
 - **TLS 1.3 everywhere it is available**, certificate hidden inside the handshake, then only TLS
@@ -59,8 +72,9 @@ What is done (each has a test):
 - **Metadata of the http carrier** travels in cookies named from the secret path, not in `X-Hs-*` headers, and its error
   answers are HTML pages in the decoy's style, not plain-text words. A test checks both.
 - **Browser-like headers** on the http requests follow the chosen profile (User-Agent, Accept-Language,
-  Sec-CH-UA and Sec-Fetch-* for Chrome profiles). Go's HTTP client sends headers in alphabetical order, which a browser does not;
-  that is only visible after TLS ends (a CDN).
+  Sec-CH-UA and Sec-Fetch-* for Chrome profiles). Over HTTP/1.1 (`http2 = "off"`, a server without h2) Go's HTTP client
+  sends headers in alphabetical order, which a browser does not; that is only visible after TLS ends (a CDN). Over HTTP/2
+  the order is Chrome's (above).
 - **The WebSocket upgrade is Chrome's**, for the Chrome profiles: the 13 header lines Chrome 158 sends, in its order, written by hstun
   itself on the TLS connection (`internal/carrier/ws/upgrade.go`, golden test against `profiles/chrome158/ws-upgrade.txt`). It offers
   `permessage-deflate` as Chrome does, but compression is never used: hstun servers decline it, and a server that accepted it makes
@@ -69,7 +83,8 @@ What is done (each has a test):
 - **Stream padding** (`vpad1`): the first 8 writes of every tunnelled stream leave as records of drawn sizes, so an inner TLS
   handshake does not show its ClientHello/ServerHello/Finished pattern in the outer record sizes (see config-reference, `padding`).
 - **Fewer chunk handshakes** (`chunk_reuse`): a chunk connection carries requests up to a byte budget below the path's cut instead of
-  one each, about a quarter of the handshakes per second in the loopback measurement.
+  one each, about a quarter of the handshakes per second in the loopback measurement. The same budget applies whether the
+  connection is HTTP/2 or HTTP/1.1.
 - **Failover by soak.** `carrier = "auto"` counts a carrier as working only after its session stayed up for 20 seconds, so a path
   that lets a few packets through and then drops the flow is left, not kept.
 

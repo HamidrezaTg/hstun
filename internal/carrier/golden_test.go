@@ -70,13 +70,35 @@ func TestChromeSamplesAreWhatTheProfileClaims(t *testing.T) {
 	if !strings.Contains(string(b), hex.EncodeToString(spec[0].Raw)) {
 		t.Error("spec.hex is not one of the ws.hex samples")
 	}
+	fb, err := os.ReadFile(samples + "fetch.hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fspec, err := tlshello.Read(strings.NewReader(chromeFetchHello))
+	if err != nil || len(fspec) != 1 {
+		t.Fatalf("fetch-spec.hex: %v (%d records)", err, len(fspec))
+	}
+	if !strings.Contains(string(fb), hex.EncodeToString(fspec[0].Raw)) {
+		t.Error("fetch-spec.hex is not one of the fetch.hex samples")
+	}
 }
 
 func hstunHellos(t *testing.T, fp string, n int) []*tlshello.Hello {
 	t.Helper()
+	return hstunHellosOf(t, fp, n, false)
+}
+
+// hstunHellosOf records n hellos; with fetch, the fetch hello (HandshakeFetch).
+func hstunHellosOf(t *testing.T, fp string, n int, fetch bool) []*tlshello.Hello {
+	t.Helper()
 	var out []*tlshello.Hello
 	for i := 0; i < n; i++ {
-		h := captureHello(t, opts(t, fp, "www.example.org"))
+		o := opts(t, fp, "www.example.org")
+		hs := o.Handshake
+		if fetch {
+			hs = o.HandshakeFetch
+		}
+		h := captureHelloFn(t, hs)
 		p, err := tlshello.Parse(h.raw)
 		if err != nil {
 			t.Fatal(err)
@@ -112,6 +134,30 @@ func TestChromeHelloMatchesCapturedChrome(t *testing.T) {
 	}
 }
 
+// The fetch hello (http2 = auto on the http and chunk carriers) has no
+// structural difference from Chrome's fetch hello: ALPN h2, http/1.1 and ALPS.
+func TestChromeFetchHelloMatchesCapturedChrome(t *testing.T) {
+	ref := loadSamples(t, "fetch")
+	got := hstunHellosOf(t, "chrome", 24, true)
+	if d := tlshello.Diff(ref, got); len(d) > 0 {
+		t.Fatalf("hstun's fetch hello differs from Chrome %d's fetch hello:\n%s\n\n%s", ChromeMajor, strings.Join(d, "\n"),
+			tlshello.Report("chrome", ref, "hstun", got))
+	}
+	for _, h := range got {
+		if h.JA4() != chromeJA4["fetch"] {
+			t.Fatalf("JA4 %s, want %s", h.JA4(), chromeJA4["fetch"])
+		}
+	}
+	// The library presets of older Chrome versions offer h2 too; the others keep http/1.1.
+	for fp, h2 := range map[string]bool{"chrome133": true, "chrome_nopq": true, "firefox": false, "go": false} {
+		o := opts(t, fp, "www.example.org")
+		h := captureHelloFn(t, o.HandshakeFetch)
+		if got := strings.Join(h.alpn, ","); (got == "h2,http/1.1") != h2 {
+			t.Errorf("%s fetch hello: ALPN %s", fp, got)
+		}
+	}
+}
+
 // Against a browser fetch the only differences are the ones that come from
 // offering http/1.1 alone (no h2, hence no ALPS): see docs/https-parity-plan.md.
 func TestChromeHelloDiffersFromAFetchOnlyInALPN(t *testing.T) {
@@ -130,6 +176,11 @@ func TestChromeHelloDiffersFromAFetchOnlyInALPN(t *testing.T) {
 // A resumed connection (a ticket in the cache) looks like Chrome's resumed
 // WebSocket hello: pre_shared_key last, the second GREASE extension before it.
 func TestChromeResumedHelloMatchesCapturedChrome(t *testing.T) {
+	t.Run("ws", func(t *testing.T) { testResumedHello(t, false) })
+	t.Run("fetch", func(t *testing.T) { testResumedHello(t, true) })
+}
+
+func testResumedHello(t *testing.T, fetch bool) {
 	certPath, keyPath := testutil.Cert(t)
 	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
 	if err != nil {
@@ -142,7 +193,7 @@ func TestChromeResumedHelloMatchesCapturedChrome(t *testing.T) {
 	var mu sync.Mutex
 	var firsts [][]byte
 	ln := tls.NewListener(recordingListener{inner, func(b []byte) { mu.Lock(); firsts = append(firsts, b); mu.Unlock() }},
-		&tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"http/1.1"}})
+		&tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2", "http/1.1"}})
 	defer ln.Close()
 	go func() {
 		for {
@@ -166,8 +217,15 @@ func TestChromeResumedHelloMatchesCapturedChrome(t *testing.T) {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			c, err := o.Handshake(ctx, raw)
+			hs := o.Handshake
+			if fetch {
+				hs = o.HandshakeFetch
+			}
+			c, err := hs(ctx, raw)
 			cancel()
+			if err == nil && fetch != (ALPN(c) == "h2") {
+				t.Fatalf("fetch=%v negotiated %q", fetch, ALPN(c))
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -191,7 +249,11 @@ func TestChromeResumedHelloMatchesCapturedChrome(t *testing.T) {
 		}
 		got = append(got, h)
 	}
-	if d := tlshello.Diff(loadSamples(t, "ws-resumed"), got); len(d) > 0 {
+	kind := "ws-resumed"
+	if fetch {
+		kind = "fetch-resumed"
+	}
+	if d := tlshello.Diff(loadSamples(t, kind), got); len(d) > 0 {
 		t.Fatalf("hstun's resumed hello differs from Chrome's:\n%s", strings.Join(d, "\n"))
 	}
 }

@@ -260,6 +260,9 @@ func (s *Server) down(w http.ResponseWriter, r *http.Request) {
 			holdFor = chunkHoldBusy
 		}
 	}
+	// The hold may outlast the server's WriteTimeout, which HTTP/2 applies to every
+	// stream on its own (a reset when it expires): extend it for this answer.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(holdFor + 30*time.Second))
 	deadline := time.NewTimer(holdFor)
 	defer deadline.Stop()
 	for {

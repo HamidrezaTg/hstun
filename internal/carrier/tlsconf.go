@@ -60,6 +60,12 @@ type Options struct {
 	// or its age runs out.
 	ChunkNoReuse bool
 
+	// HTTP2 is the http2 client setting for the http and chunk carriers: "auto"
+	// (or empty) offers h2 with Chrome's fetch hello and speaks HTTP/2 when the
+	// server chooses it, "off" keeps the WebSocket-type hello and HTTP/1.1. Only the
+	// Chrome profiles use HTTP/2 (see FetchHello).
+	HTTP2 string
+
 	// Control, when set, runs on every socket the carriers open before it
 	// connects. A device client uses it to keep the tunnel's own sockets out of
 	// its VPN (Android VpnService.protect).
@@ -68,6 +74,9 @@ type Options struct {
 	// resolver (a device whose system DNS goes through the tunnel itself).
 	Resolver *net.Resolver
 }
+
+// UseHTTP2 reports whether the http and chunk carriers offer h2.
+func (o Options) UseHTTP2() bool { return o.HTTP2 != "off" && FetchHello(o.Fingerprint) }
 
 // ClientTLS builds the client TLS config. Verification is never disabled:
 // "system" uses the OS roots, "ca_file" a private CA, "spki" pins the leaf

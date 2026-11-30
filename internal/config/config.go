@@ -163,6 +163,10 @@ type ClientSection struct {
 	// (small TCP segments a few ms apart), record (several TLS records) or both. It
 	// defeats filters that read only the first packet; it adds a few ms per connection.
 	TLSFragment string `toml:"tls_fragment"`
+	// HTTP2 (http and chunk carriers, Chrome profiles): "auto" (default) offers h2 in
+	// Chrome's fetch hello and speaks HTTP/2 when the server or its front chooses it,
+	// HTTP/1.1 otherwise; "off" sends the WebSocket-type hello and HTTP/1.1 only.
+	HTTP2 string `toml:"http2"`
 
 	Ping        string `toml:"ping"`
 	IdleTimeout string `toml:"idle_timeout"`
@@ -464,6 +468,9 @@ func (f *ClientFile) validate() error {
 	}
 	if !carrier.ValidFragment(c.TLSFragment) {
 		return fmt.Errorf("client: tls_fragment must be off, tcp, record or both, got %q", c.TLSFragment)
+	}
+	if c.HTTP2 != "" && c.HTTP2 != "auto" && c.HTTP2 != "off" {
+		return fmt.Errorf("client: http2 must be auto or off, got %q", c.HTTP2)
 	}
 	if !carrier.ValidFingerprint(c.TLSFingerprint) {
 		return fmt.Errorf("client: tls_fingerprint must be one of %s, got %q", strings.Join(carrier.FingerprintNames(), ", "), c.TLSFingerprint)

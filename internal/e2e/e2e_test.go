@@ -539,15 +539,27 @@ func TestAutoCarrierLeavesAWebSocketThatKeepsDying(t *testing.T) {
 // sizes (here 8 KB up, 12 KB down against 12 KB and 16 KB): a chunk that is already
 // numbered cannot be cut, so the session gets stuck, ends, and the next one asks for
 // less, until requests pass.
+//
+// It runs over HTTP/2 (the budget then counts all streams of a connection) and
+// over HTTP/1.1 (http2 = "off", one request per connection).
 func TestChunkCarrierAdaptsToASmallerBudget(t *testing.T) {
 	if testing.Short() {
-		t.Skip("takes about 90 s")
+		t.Skip("takes about 2 minutes")
 	}
+	for _, h2 := range []string{"auto", "off"} {
+		t.Run("http2="+h2, func(t *testing.T) {
+			t.Parallel()
+			testChunkAdapts(t, h2)
+		})
+	}
+}
+
+func testChunkAdapts(t *testing.T, http2 string) {
 	e := startServer(t, []string{"ws", "http"})
 	proxy, _ := testutil.BudgetProxy(t, e.tunnel, 8<<10, 12<<10)
 	cfg := &config.ClientFile{
 		Client: config.ClientSection{
-			Server: proxy, Carrier: "chunk", Conns: 1, ChunkDownBytes: 16 << 10,
+			Server: proxy, Carrier: "chunk", Conns: 1, ChunkDownBytes: 16 << 10, HTTP2: http2,
 			SecretFile: e.secret, Name: "test", WSPath: "/hs/ws", HTTPPath: "/hs/h",
 			TLSVerify: "ca_file", CAFile: e.certPath, Ping: "2s", IdleTimeout: "30s",
 		},
@@ -561,7 +573,7 @@ func TestChunkCarrierAdaptsToASmallerBudget(t *testing.T) {
 	done := make(chan struct{})
 	go func() { c.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	deadline := time.Now().Add(150 * time.Second)
+	deadline := time.Now().Add(210 * time.Second)
 	for {
 		if e.srv.Sessions() > 0 && roundTrip(e.fwd, 24<<10) == nil {
 			break

@@ -8,11 +8,13 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"hstun/internal/carrier"
+	"hstun/internal/carrier/h2"
 )
 
 // Connection reuse in chunk mode ("middle mode", chunk_reuse = on).
@@ -32,7 +34,11 @@ import (
 //
 // Each pooled connection is its own http.Transport limited to one connection,
 // so the pool, not net/http, chooses which connection a request goes on; the
-// request writing and response parsing stay net/http's.
+// request writing and response parsing stay net/http's. With http2 = auto the
+// pool dials with Chrome's fetch hello, and a connection on which the server
+// chose h2 carries its requests over hstun's HTTP/2 client instead (one request
+// at a time, like the HTTP/1.1 ones): the budget, its counting under TLS and the
+// budget evidence are the same for both protocols.
 
 const (
 	// DefaultBudgetUp and DefaultBudgetDown are the per-connection budgets.
@@ -63,6 +69,13 @@ type pconn struct {
 	scale    float64 // this connection's share of the budget (0.85..1)
 	dialed   atomic.Bool
 	before   [2]atomic.Int64 // up and down when the current request started
+
+	// HTTP/2 (http2 = auto): h2c is set when the server chose h2 on this
+	// connection; spare is a connection the pool dialed on which it chose
+	// http/1.1, handed to tr on its dial.
+	h2c   atomic.Pointer[h2.Conn]
+	spare atomic.Pointer[net.Conn]
+	uses  atomic.Int64
 }
 
 // carried is what the connection had carried in direction d before its current request.
@@ -102,6 +115,8 @@ func (c countConn) Write(b []byte) (int, error) {
 type connPool struct {
 	dial   func(ctx context.Context, network, addr string, wrap func(net.Conn) net.Conn) (net.Conn, error)
 	budget func() (up, down int)
+	h2     bool   // dial offers h2 (the fetch hello): a connection may come back as HTTP/2
+	addr   string // host:port for the dials the pool makes itself (HTTP/2)
 
 	mu     sync.Mutex
 	idle   []*pconn
@@ -120,14 +135,15 @@ func (p *connPool) newConn() *pconn {
 	pc.born.Store(time.Now().UnixNano())
 	pc.tr = &http.Transport{
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			// A transport redials when the server closed its idle connection: that is a
-			// fresh connection with a fresh budget.
-			pc.up.Store(0)
-			pc.down.Store(0)
-			pc.born.Store(time.Now().UnixNano())
-			p.dials.Add(1)
-			pc.dialed.Store(true)
-			return p.dial(ctx, network, addr, func(c net.Conn) net.Conn { return countConn{Conn: c, p: pc} })
+			if c := pc.spare.Swap(nil); c != nil {
+				return *c, nil // dialed by the pool, the server chose http/1.1
+			}
+			c, err := p.dialConn(ctx, pc, network, addr)
+			if err == nil && carrier.ALPN(c) == "h2" {
+				_ = c.Close()
+				return nil, errors.New("httpmode: the server chose h2 on a redial")
+			}
+			return c, err
 		},
 		ForceAttemptHTTP2:   false,
 		TLSNextProto:        map[string]func(string, *tls.Conn) http.RoundTripper{},
@@ -140,6 +156,17 @@ func (p *connPool) newConn() *pconn {
 	p.all[pc] = struct{}{}
 	p.mu.Unlock()
 	return pc
+}
+
+// dialConn dials a connection for pc. A transport redials when the server closed
+// its idle connection: that is a fresh connection with a fresh budget.
+func (p *connPool) dialConn(ctx context.Context, pc *pconn, network, addr string) (net.Conn, error) {
+	pc.up.Store(0)
+	pc.down.Store(0)
+	pc.born.Store(time.Now().UnixNano())
+	p.dials.Add(1)
+	pc.dialed.Store(true)
+	return p.dial(ctx, network, addr, func(c net.Conn) net.Conn { return countConn{Conn: c, p: pc} })
 }
 
 // acquire returns a connection for a request that needs need bytes in direction
@@ -156,7 +183,7 @@ func (p *connPool) acquire(d carrier.Dir, need int, fresh bool) (*pconn, int) {
 	var drop []*pconn
 	for _, pc := range p.idle {
 		ru, rd := pc.remaining(bu, bd)
-		if pc.age() > pc.life || ru < reqOverhead || rd < respOverhead {
+		if pc.age() > pc.life || ru < reqOverhead || rd < respOverhead || !pc.usable() {
 			drop = append(drop, pc)
 			continue
 		}
@@ -196,7 +223,7 @@ func (p *connPool) release(pc *pconn) {
 	bu, bd := p.budget()
 	ru, rd := pc.remaining(bu, bd)
 	p.mu.Lock()
-	if !p.closed && pc.age() <= pc.life && ru >= reqOverhead && rd >= respOverhead {
+	if !p.closed && pc.age() <= pc.life && ru >= reqOverhead && rd >= respOverhead && pc.usable() {
 		p.idle = append(p.idle, pc)
 		p.mu.Unlock()
 		return
@@ -211,6 +238,18 @@ func (p *connPool) retire(pc *pconn) {
 	delete(p.all, pc)
 	p.mu.Unlock()
 	pc.tr.CloseIdleConnections()
+	if h := pc.h2c.Load(); h != nil {
+		h.Close()
+	}
+	if c := pc.spare.Swap(nil); c != nil {
+		_ = (*c).Close()
+	}
+}
+
+// usable is false for an HTTP/2 connection that is closed or going away.
+func (pc *pconn) usable() bool {
+	h := pc.h2c.Load()
+	return h == nil || h.Usable()
 }
 
 // close retires every connection; requests still running end on their own.
@@ -242,13 +281,42 @@ func (p *connPool) RoundTrip(req *http.Request) (*http.Response, error) {
 	if pc == nil {
 		pc, _ = p.acquire(carrier.Up, int(max(req.ContentLength, 0)), false)
 	}
-	resp, err := pc.tr.RoundTrip(req)
+	resp, err := p.roundTrip(pc, req)
 	if err != nil {
 		p.retire(pc)
 		return nil, err
 	}
 	resp.Body = &poolBody{rc: resp.Body, p: p, pc: pc, keep: !resp.Close}
 	return resp, nil
+}
+
+// roundTrip sends req on pc: over HTTP/2 if the server chose h2 on it, else
+// through pc's HTTP/1.1 transport. With h2 offered, the pool dials a new
+// connection itself to learn the protocol before the first request.
+func (p *connPool) roundTrip(pc *pconn, req *http.Request) (*http.Response, error) {
+	if p.h2 && pc.h2c.Load() == nil && !pc.dialed.Load() {
+		c, err := p.dialConn(req.Context(), pc, "tcp", p.addr)
+		if err != nil {
+			return nil, err
+		}
+		if carrier.ALPN(c) == "h2" {
+			h, err := h2.NewConn(c)
+			if err != nil {
+				_ = c.Close()
+				return nil, err
+			}
+			pc.h2c.Store(h)
+		} else {
+			pc.spare.Store(&c)
+		}
+	}
+	if h := pc.h2c.Load(); h != nil {
+		if tr := httptrace.ContextClientTrace(req.Context()); tr != nil && tr.GotConn != nil {
+			tr.GotConn(httptrace.GotConnInfo{Reused: pc.uses.Add(1) > 1})
+		}
+		return h.RoundTrip(req)
+	}
+	return pc.tr.RoundTrip(req)
 }
 
 // poolBody returns the connection to the pool when the response was read to the

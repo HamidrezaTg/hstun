@@ -118,21 +118,38 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 	}
 	hc := &http.Client{Transport: carrier.WithBrowserHeaders(tr, o)}
 	var pool *connPool
-	if o.Chunk && !o.ChunkNoReuse {
+	var ht *h2Transport
+	switch {
+	case o.Chunk && !o.ChunkNoReuse:
+		// chunk_reuse: the pool picks the connection of every request (reuse.go); with
+		// http2 = auto its connections are HTTP/2 or HTTP/1.1, under one budget.
 		budget := func() (int, int) { return DefaultBudgetUp, DefaultBudgetDown }
 		if o.Tuning != nil {
 			o.Tuning.SetBudget(DefaultBudgetUp, DefaultBudgetDown)
 			budget = o.Tuning.Budget
 		}
+		dial := o.DialTLSWrap
+		if o.UseHTTP2() {
+			dial = o.DialTLSFetch
+		}
 		pool = newConnPool(func(ctx context.Context, network, addr string, wrap func(net.Conn) net.Conn) (net.Conn, error) {
-			return o.DialTLSWrap(ctx, network, addr, d, tlsTimeout, wrap)
+			return dial(ctx, network, addr, d, tlsTimeout, wrap)
 		}, budget)
+		pool.h2, pool.addr = o.UseHTTP2(), serverAddr(o.Server)
 		hc = &http.Client{Transport: carrier.WithBrowserHeaders(pool, o)}
+	case o.UseHTTP2():
+		// Chrome's fetch hello, HTTP/2 if the server chooses it, else HTTP/1.1 on tr
+		// (transport.go); one connection per request in chunk mode without reuse.
+		ht = newH2Transport(o, d, tlsTimeout, tr, o.Chunk)
+		hc = &http.Client{Transport: carrier.WithBrowserHeaders(ht, o)}
 	}
 	closeIdle := func() {
 		tr.CloseIdleConnections()
 		if pool != nil {
 			pool.close()
+		}
+		if ht != nil {
+			ht.CloseIdleConnections()
 		}
 	}
 	base := "https://" + o.Server + o.HTTPPath
