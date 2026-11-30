@@ -134,7 +134,8 @@ func Reconnect() {
 }
 
 // Stats returns the state as JSON: running, carrier, sessions, streams,
-// stream_errors, uptime_s, udp_level (0 the exit carries no UDP, 1 DNS only,
+// stream_errors, uptime_s, bytes_down and bytes_up (what the carrier sessions received and sent, for the app's speed
+// and data-used figures), udp_level (0 the exit carries no UDP, 1 DNS only,
 // 2 all), the UDP counters (udp_assocs, udp_out, udp_in, udp_drops, udp_denied)
 // and, in VPN mode, the TUN counters (with dns_udp, quic_blocked, udp_flows).
 func Stats() string {
@@ -149,6 +150,7 @@ func Stats() string {
 		out["streams"] = opened
 		out["stream_errors"] = failed
 		out["uptime_s"] = int64(time.Since(in.start).Seconds())
+		out["bytes_down"], out["bytes_up"] = in.c.ByteCounts()
 		out["udp_level"] = in.c.UDPLevel()
 		if u := in.c.UDPStats(); u != nil {
 			out["udp_assocs"], out["udp_out"], out["udp_in"] = u["associations"], u["datagrams_out"], u["datagrams_in"]

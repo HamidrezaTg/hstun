@@ -82,3 +82,32 @@ func TestExitInfoVia(t *testing.T) {
 		t.Fatal("ExitInfo without a tunnel should fail")
 	}
 }
+
+func TestExitInfoThroughTheTunnelAndByteCounters(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"success":true,"ip":"203.0.113.9","country":"Finland","country_code":"FI"}`)
+	}))
+	defer srv.Close()
+	old := exitInfoURL
+	exitInfoURL = srv.URL
+	defer func() { exitInfoURL = old }()
+
+	code := exitFor(t)
+	if err := Start(profileJSON(t, map[string]any{"code": code, "proxy_listen": freePort(t)}), -1, nil); err != nil {
+		t.Fatal(err)
+	}
+	defer Stop()
+	waitStats(t, func(m map[string]any) bool { s, _ := m["sessions"].(float64); return s >= 1 })
+	out, err := ExitInfo()
+	if err != nil || !strings.Contains(out, `"code":"FI"`) || !strings.Contains(out, "203.0.113.9") {
+		t.Fatalf("ExitInfo = %q, %v", out, err)
+	}
+	var m map[string]any
+	_ = json.Unmarshal([]byte(Stats()), &m)
+	if d, _ := m["bytes_down"].(float64); d <= 0 {
+		t.Fatalf("no bytes_down counted: %v", m)
+	}
+	if u, _ := m["bytes_up"].(float64); u <= 0 {
+		t.Fatalf("no bytes_up counted: %v", m)
+	}
+}

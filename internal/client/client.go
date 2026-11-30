@@ -60,6 +60,9 @@ type Client struct {
 	// being replaced still takes streams when this is zero (the replacement is not up yet).
 	fresh atomic.Int32
 
+	// rxBytes and txBytes count what the carrier sessions received and sent (sealed, on the wire side of the tunnel).
+	rxBytes, txBytes atomic.Int64
+
 	hub   *entry.Hub   // role entry
 	entry *entry.Entry // role entry
 	exit  *exit.Exit   // role exit
@@ -251,6 +254,10 @@ func (c *Client) noteEnd(e *sessionEnd) {
 
 // Carrier is the carrier in use now (with carrier = "auto" it changes).
 func (c *Client) Carrier() string { return currentName(c.pick) }
+
+// ByteCounts returns the bytes the carrier sessions received (rx) and sent (tx) since the client was made, as the
+// tunnel carried them (sealed and padded; the traffic of the apps plus the tunnel's own overhead).
+func (c *Client) ByteCounts() (rx, tx int64) { return c.rxBytes.Load(), c.txBytes.Load() }
 
 // StreamCounts returns the streams opened and the ones that failed (entry role).
 func (c *Client) StreamCounts() (opened, failed int64) {
@@ -482,12 +489,14 @@ func errString(err error) string {
 type counted struct {
 	seal.Conn
 	n       *atomic.Int64
-	timeout *atomic.Bool // a read timed out: nothing arrived for mux.ReadIdle
+	timeout *atomic.Bool  // a read timed out: nothing arrived for mux.ReadIdle
+	rx, tx  *atomic.Int64 // the client's totals: sealed bytes received and sent over every session
 }
 
 func (c counted) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	c.n.Add(int64(n))
+	c.rx.Add(int64(n))
 	if err != nil && netx.IsTimeout(err) {
 		c.timeout.Store(true)
 	}
@@ -497,6 +506,7 @@ func (c counted) Read(p []byte) (int, error) {
 func (c counted) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p)
 	c.n.Add(int64(n))
+	c.tx.Add(int64(n))
 	return n, err
 }
 
@@ -573,7 +583,7 @@ func (c *Client) session(ctx context.Context, slot int, name string) (res sessRe
 	var moved atomic.Int64
 	var timedOut atomic.Bool
 	shaper := mux.NewShaper(sealed) // pads the first records of each stream once the peer agrees
-	conn := counted{Conn: shaper, n: &moved, timeout: &timedOut}
+	conn := counted{Conn: shaper, n: &moved, timeout: &timedOut, rx: &c.rxBytes, tx: &c.txBytes}
 	var mopts []mux.Option
 	if carrierID(name) == proto.CarrierHTTP {
 		mopts = append(mopts, mux.SlowCarrier())
