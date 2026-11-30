@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync"
 	"time"
 
 	"hstun/internal/auth"
@@ -152,6 +153,8 @@ func NameString(n [NameLen]byte) string {
 // ClientResult is what the client learns from a successful handshake.
 type ClientResult struct {
 	SessionKey []byte
+	// Version is the handshake version that was used (HelloV2 or HelloV3).
+	Version int
 }
 
 // ClientState is the client side of a handshake in progress. The steps are
@@ -162,9 +165,10 @@ type ClientState struct {
 	hb    []byte
 	ns    []byte
 	proof []byte
+	v3    *clientV3 // set for a v3 handshake
 }
 
-// ClientBegin builds the hello body.
+// ClientBegin builds a legacy v2 hello body (NewClientState builds v3 ones).
 //
 //	C -> S Hello(nonce_c)
 //	S -> C Challenge(nonce_s)
@@ -181,6 +185,9 @@ func ClientBegin(key []byte, carrier byte, name string) (*ClientState, []byte, e
 
 // Challenge consumes the server nonce and returns the proof body.
 func (s *ClientState) Challenge(ns []byte) ([]byte, error) {
+	if s.v3 != nil {
+		return s.challengeV3(ns)
+	}
 	if len(ns) != NonceLen {
 		return nil, errors.New("bad challenge length")
 	}
@@ -191,6 +198,9 @@ func (s *ClientState) Challenge(ns []byte) ([]byte, error) {
 
 // Accept verifies the server's accept and derives the session key.
 func (s *ClientState) Accept(acc []byte) (*ClientResult, error) {
+	if s.v3 != nil {
+		return s.acceptV3(acc)
+	}
 	want := auth.Mac(s.key, "hstun1-s", s.hb, s.ns, s.proof)
 	if !auth.Equal(acc, want) {
 		return nil, errors.New("server failed to prove it knows the key")
@@ -199,13 +209,19 @@ func (s *ClientState) Accept(acc []byte) (*ClientResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ClientResult{SessionKey: sk}, nil
+	return &ClientResult{SessionKey: sk, Version: HelloV2}, nil
 }
 
-// ClientHandshake runs all client steps over a connected carrier conn. The
-// caller sets a deadline on c beforehand.
+// ClientHandshake runs all client steps (v3, see NewClientState) over a connected carrier
+// conn. The caller sets a deadline on c beforehand.
 func ClientHandshake(c net.Conn, key []byte, carrier byte, name string) (*ClientResult, error) {
-	st, hb, err := ClientBegin(key, carrier, name)
+	return ClientHandshakeConfig(c, key, ClientConfig{Carrier: carrier, Name: name})
+}
+
+// ClientHandshakeConfig is ClientHandshake with the hello configured. A failure to read
+// the challenge is a *NoAnswerError.
+func ClientHandshakeConfig(c net.Conn, key []byte, cfg ClientConfig) (*ClientResult, error) {
+	st, hb, err := NewClientState(key, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -214,13 +230,13 @@ func ClientHandshake(c net.Conn, key []byte, carrier byte, name string) (*Client
 	}
 	typ, ns, err := ReadMsg(c)
 	if err != nil {
-		return nil, err
+		return nil, &NoAnswerError{Err: err}
 	}
 	if typ == MsgReject {
 		return nil, fmt.Errorf("%w: %s", ErrRejected, string(ns))
 	}
 	if typ != MsgChallenge {
-		return nil, errors.New("unexpected challenge message")
+		return nil, &NoAnswerError{Err: errors.New("unexpected challenge message")}
 	}
 	proof, err := st.Challenge(ns)
 	if err != nil {
@@ -248,6 +264,8 @@ type ServerResult struct {
 	Name       string
 	Carrier    byte
 	SessionKey []byte
+	// Version is the handshake version the client used (HelloV2 or HelloV3).
+	Version int
 	// User is set for a per-user key (its id, expiry and speed limit); Name is then "user-<id>".
 	User *auth.UserToken
 }
@@ -269,9 +287,66 @@ type ServerState struct {
 	h    *Hello
 	hb   []byte
 	ns   []byte
+	name string    // v3: the client's name or "user-<id>"
+	v3   *serverV3 // set for a v3 handshake
 }
 
-// ServerBegin validates the hello and returns the challenge body. Errors
+// AcceptorConfig configures the exit's side of the handshake.
+type AcceptorConfig struct {
+	// MinProtocol is 2 (the default) or 3: with 3 a v2 hello is refused like any bad hello.
+	MinProtocol int
+	// Window is how far a v3 hello's timestamp may be from the exit's clock (default DefaultWindow).
+	Window time.Duration
+	// Now is the clock (default time.Now).
+	Now func() time.Time
+}
+
+// Acceptor is the exit's side of the handshake: it holds the keys, the minimum version
+// and the replay cache of v3 hello nonces, so one is shared by every carrier of a server.
+type Acceptor struct {
+	kr     *auth.Keyring
+	min    int
+	window time.Duration
+	nowFn  func() time.Time
+
+	mu     sync.Mutex
+	replay replayCache
+}
+
+// NewAcceptor makes an Acceptor.
+func NewAcceptor(kr *auth.Keyring, cfg AcceptorConfig) *Acceptor {
+	a := &Acceptor{kr: kr, min: cfg.MinProtocol, window: cfg.Window, nowFn: cfg.Now}
+	if a.min < HelloV2 {
+		a.min = HelloV2
+	}
+	if a.window <= 0 {
+		a.window = DefaultWindow
+	}
+	a.replay.m = map[[NonceLen]byte]time.Time{}
+	return a
+}
+
+func (a *Acceptor) now() time.Time {
+	if a.nowFn != nil {
+		return a.nowFn()
+	}
+	return time.Now()
+}
+
+// Begin validates a hello of either version and returns the challenge body. Errors carry
+// short reasons ("bad_hello", "unknown_key_id", "bad_hello_mac", "clock_skew", ...) for
+// logs; the carrier answers every one of them the same way (as for a missing path).
+func (a *Acceptor) Begin(hb []byte) (*ServerState, []byte, error) {
+	if len(hb) > 4 && string(hb[:4]) == Magic && hb[4] == HelloV3 {
+		return a.beginV3(hb)
+	}
+	if a.min > HelloV2 {
+		return nil, nil, fmt.Errorf("bad_hello: %w (min_protocol = %d)", ErrProtocolTooOld, a.min)
+	}
+	return ServerBegin(hb, a.kr)
+}
+
+// ServerBegin validates a legacy v2 hello and returns the challenge body. Errors
 // carry short reasons ("bad_hello", "unknown_key_id") for logs.
 func ServerBegin(hb []byte, kr *auth.Keyring) (*ServerState, []byte, error) {
 	h, err := parseHello(hb)
@@ -294,6 +369,9 @@ func ServerBegin(hb []byte, kr *auth.Keyring) (*ServerState, []byte, error) {
 
 // Finish verifies the proof and returns the accept body.
 func (s *ServerState) Finish(proof []byte) (*ServerResult, []byte, error) {
+	if s.v3 != nil {
+		return s.finishV3(proof)
+	}
 	ok := false
 	for _, k := range s.keys {
 		if auth.Equal(proof, auth.Mac(k, "hstun1-c", s.hb, s.ns)) && !ok {
@@ -312,12 +390,18 @@ func (s *ServerState) Finish(proof []byte) (*ServerResult, []byte, error) {
 	if s.user != nil {
 		name = "user-" + s.user.IDHex()
 	}
-	return &ServerResult{KeyID: s.h.KeyID, Name: name, Carrier: s.h.Carrier, SessionKey: sk, User: s.user}, acc, nil
+	return &ServerResult{KeyID: s.h.KeyID, Name: name, Carrier: s.h.Carrier, SessionKey: sk, User: s.user, Version: HelloV2}, acc, nil
 }
 
-// ServerHandshake runs all server steps over a connected carrier conn. The
-// caller handles the random delay and closing on failure.
+// ServerHandshake runs all server steps over a connected carrier conn with a default
+// Acceptor (both versions, a fresh replay cache); servers use Acceptor.Handshake.
 func ServerHandshake(c net.Conn, kr *auth.Keyring) (*ServerResult, error) {
+	return NewAcceptor(kr, AcceptorConfig{}).Handshake(c)
+}
+
+// Handshake runs all server steps over a connected carrier conn. The caller handles the
+// random delay and closing on failure.
+func (a *Acceptor) Handshake(c net.Conn) (*ServerResult, error) {
 	typ, hb, err := ReadMsg(c)
 	if err != nil {
 		return nil, fmt.Errorf("read_hello: %w", err)
@@ -325,7 +409,7 @@ func ServerHandshake(c net.Conn, kr *auth.Keyring) (*ServerResult, error) {
 	if typ != MsgHello {
 		return nil, errors.New("not_hello")
 	}
-	st, chal, err := ServerBegin(hb, kr)
+	st, chal, err := a.Begin(hb)
 	if err != nil {
 		return nil, err
 	}

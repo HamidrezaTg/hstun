@@ -146,6 +146,12 @@ func Mac(key []byte, label string, parts ...[]byte) []byte {
 	return m.Sum(nil)
 }
 
+// Mac3 is Mac for protocol v3: the label is length-prefixed (one byte), so no label is a
+// prefix of another and the label/parts boundary is unambiguous.
+func Mac3(key []byte, label string, parts ...[]byte) []byte {
+	return Mac(key, string([]byte{byte(len(label))})+label, parts...)
+}
+
 // Equal is a constant-time comparison.
 func Equal(a, b []byte) bool { return hmac.Equal(a, b) }
 
@@ -155,4 +161,25 @@ func SessionKey(key, nc, ns []byte) ([]byte, error) {
 	salt = append(salt, nc...)
 	salt = append(salt, ns...)
 	return hkdf.Key(sha256.New, key, salt, "hstun1-session", 32)
+}
+
+// Labels of the v3 handshake that derive keys from the PSK or a user master (see docs/protocol-v3.md).
+const (
+	labelHelloKey     = "hstun3 hello key"
+	labelUserHelloKey = "hstun3 user hello key"
+)
+
+// HelloKey is the key a static-key client seals its hello's name block under (the exit
+// knows the static key, so it can derive the same).
+func HelloKey(psk []byte) []byte {
+	k, _ := hkdf.Key(sha256.New, psk, nil, labelHelloKey, 32)
+	return k
+}
+
+// UserHelloKey is the per-master key that seals a per-user client's token in a v3 hello. It
+// is derived from the master, which only the exit holds, and is given to the user next to the
+// user's key (hstun hello-key, `hello_key` in a pair code). A user key alone cannot derive it.
+func UserHelloKey(master []byte) []byte {
+	k, _ := hkdf.Key(sha256.New, master, nil, labelUserHelloKey, 32)
+	return k
 }
