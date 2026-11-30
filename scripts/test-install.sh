@@ -166,8 +166,15 @@ echo 'IPV6=no' >"$T/ufw-default"
 ./install.sh exit --yes --name fw --mode direct --ipv6 --forward-target "127.0.0.1:$((base + 1))" --port "$((base + 54))" --backend-port "$((base + 55))" >"$T/fw.log" 2>&1 || { cat "$T/fw.log"; fail "exit with staging ufw, IPV6=no"; }
 grep -q "ufw does not manage IPv6" "$T/fw.log" || { cat "$T/fw.log"; fail "no warning when ufw does not manage IPv6"; }
 ./install.sh uninstall --yes --purge --name fw >/dev/null 2>&1 || fail "uninstall fw"
+# direct mode with --allow-from: the port is opened only to those sources, and a re-run without it opens it to all
+: >"$T/ufw.log"
+./install.sh exit --yes --name fw --mode direct --allow-from "198.51.100.0/24,2001:db8::/32" --forward-target "127.0.0.1:$((base + 1))" --port "$((base + 56))" --backend-port "$((base + 57))" >"$T/fw.log" 2>&1 || { cat "$T/fw.log"; fail "exit --allow-from with staging ufw"; }
+grep -qx "allow from 198.51.100.0/24 to any port $((base + 56)) proto tcp comment hstun-fw" "$T/ufw.log" && grep -qx "allow from 2001:db8::/32 to any port $((base + 56)) proto tcp comment hstun-fw" "$T/ufw.log" || { cat "$T/ufw.log"; fail "--allow-from did not limit the ufw rule to its sources"; }
+grep -q "^allow $((base + 56))/tcp" "$T/ufw.log" && { cat "$T/ufw.log"; fail "--allow-from opened the port to everyone"; }
+./install.sh uninstall --yes --purge --name fw >/dev/null 2>&1 || fail "uninstall fw"
+grep -qx -- "--force delete allow from 198.51.100.0/24 to any port $((base + 56)) proto tcp" "$T/ufw.log" || { cat "$T/ufw.log"; fail "uninstall did not remove the source-limited rule"; }
 unset HSTUN_UFW_DIR HSTUN_UFW_DEFAULT HSTUN_UFW_CMD
-ok "ufw (staging): port opened, connlimit per IPv4 address and per IPv6 /64, removed on uninstall; a warning when ufw does not manage IPv6"
+ok "ufw (staging): port opened, connlimit per IPv4 address and per IPv6 /64, removed on uninstall; a warning when ufw does not manage IPv6; --allow-from opens the port only to its sources"
 
 # --- per-key limits, drain timeout, carrier auto ---
 ./install.sh exit --yes --name lim --mode direct --max-mbit 20 --max-new-streams 50 --drain-timeout 5s --forward-target "127.0.0.1:$((base + 1))" --port "$((base + 54))" --backend-port "$((base + 55))" >"$T/lim.log" 2>&1 || { cat "$T/lim.log"; fail "exit with limits"; }

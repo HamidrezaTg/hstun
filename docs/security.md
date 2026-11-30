@@ -127,7 +127,9 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
   session. `TestMiddleboxCannotReadPayload` runs all four mode/carrier pairs
   through a TLS-terminating tap and checks the payload never appears in it.
 - **TLS:** verification is never off (`system`, `ca_file`, or an SPKI pin);
-  TLS 1.2+. Add `allow_from` (and ufw) so only the expected peers can connect.
+  TLS 1.2+. Add `allow_from` (and ufw) so only the expected peers can connect: in direct mode the installer's
+  `--allow-from` also opens the port in ufw only to those sources (`ufw allow from CIDR to any port P proto tcp`,
+  since 0.9.1; before, ufw opened it to everyone and only hstun's own check refused the rest).
 - **Pre-auth resource limits:** per-IP connection cap (Cloudflare peers exempt,
   `CF-Connecting-IP` trusted only from the Cloudflare ranges), global cap that
   closes instead of queueing, 10 s handshake deadline, 256-byte handshake

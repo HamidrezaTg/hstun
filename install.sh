@@ -624,7 +624,9 @@ fw_allow() { # port [from]
   fw_skip && return 0
   if ! ufw_active; then warn "ufw is not active: open $1/tcp in your firewall yourself"; return 0; fi
   if [ -n "${2:-}" ]; then
-    ufwc allow from "$2" to any port "$1" proto tcp comment "$UNIT" >/dev/null
+    if ! ufwc allow from "$2" to any port "$1" proto tcp comment "$UNIT" >/dev/null; then
+      warn "ufw refused 'allow from $2 to any port $1' (an IPv6 source with IPV6=no in ufw?): open it yourself"; return 0
+    fi
     FW_PORTS="$FW_PORTS $1@$2"
   else
     ufwc allow "$1/tcp" comment "$UNIT" >/dev/null
@@ -666,9 +668,9 @@ fw_connlimit() { # port: at most 64 concurrent connections per source IP (nginx 
     warn "ufw is not active: add a per-source connection cap on $1/tcp yourself (iptables -m connlimit --connlimit-above 64)"
   fi
 }
-fw_remove() {
+fw_clear_allows() { # delete the allow rules this instance made (a re-run adds them again, maybe with other sources)
   fw_skip && return 0
-  local p f
+  local p
   if ufw_active; then
     for p in $FW_PORTS; do
       case "$p" in
@@ -676,6 +678,14 @@ fw_remove() {
         *) ufwc --force delete allow "$p/tcp" >/dev/null 2>&1 || true ;;
       esac
     done
+  fi
+  FW_PORTS=""
+}
+fw_remove() {
+  fw_skip && return 0
+  local f
+  if ufw_active; then
+    fw_clear_allows
     for f in "$UFW_DIR/before.rules" "$UFW_DIR/before6.rules"; do
       if grep -q "hstun-connlimit $UNIT begin" "$f" 2>/dev/null; then
         sed -i "/# hstun-connlimit $UNIT begin/,/# hstun-connlimit $UNIT end/d" "$f"
@@ -1412,9 +1422,17 @@ EOF
   fi
   clean_acme_hooks
 
+  fw_clear_allows
   case "$MODE" in
     nginx) fw_allow "$PORT"; fw_connlimit "$PORT"; if [ "$CLEAN" = 1 ]; then fw_allow "$CLEAN_HTTP_PORT"; fi ;;
-    direct) fw_allow "$PORT"; [ -z "$ALLOW_FROM" ] && fw_connlimit "$PORT" || true ;;
+    direct)
+      if [ -n "$ALLOW_FROM" ]; then
+        # only the allowed sources reach the port (hstun's own allow_from check stays as the second layer)
+        local c
+        for c in ${ALLOW_FROM//,/ }; do fw_allow "$PORT" "$c"; done
+      else
+        fw_allow "$PORT"; fw_connlimit "$PORT"
+      fi ;;
   esac
   save_conf
   start_unit "$UNIT-server.service"
