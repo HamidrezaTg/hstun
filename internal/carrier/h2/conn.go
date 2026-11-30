@@ -110,6 +110,7 @@ type Conn struct {
 	initWin   int64 // peer's initial stream window
 	maxFrame  uint32
 	recvAcked int64 // bytes consumed from the connection window, not yet given back
+	recvWin   int64 // what the server may still send on the connection (our receive window)
 	idleAt    time.Time
 	done      chan struct{}
 
@@ -129,7 +130,8 @@ type stream struct {
 	ended     bool
 	rerr      error
 	recvAcked int64
-	finished  bool // removed from the connection
+	recvWin   int64 // what the server may still send on this stream
+	finished  bool  // removed from the connection
 }
 
 // countingConn counts the bytes that pass the TLS connection.
@@ -155,7 +157,7 @@ func (cc countingConn) Read(p []byte) (int, error) {
 // Chrome does, and starts the reader.
 func NewConn(nc net.Conn) (*Conn, error) {
 	c := &Conn{
-		nc: nc, streams: map[uint32]*stream{}, nextID: 1, maxConc: 100, sendWin: defaultWindow,
+		nc: nc, streams: map[uint32]*stream{}, nextID: 1, maxConc: 100, sendWin: defaultWindow, recvWin: defaultWindow + chromeConnWindowIncr,
 		initWin: defaultWindow, maxFrame: defaultFrameSize, idleAt: time.Now(), done: make(chan struct{}),
 	}
 	c.cond = sync.NewCond(&c.mu)
@@ -301,7 +303,7 @@ func (c *Conn) RoundTrip(req *http.Request) (*http.Response, error) {
 		c.wmu.Unlock()
 		return nil, ErrRetry
 	}
-	s := &stream{id: c.nextID, sendWin: c.initWin, resp: make(chan *http.Response, 1), start: time.Now()}
+	s := &stream{id: c.nextID, sendWin: c.initWin, recvWin: chromeStreamWindow, resp: make(chan *http.Response, 1), start: time.Now()}
 	c.nextID += 2
 	c.streams[s.id] = s
 	c.mu.Unlock()
@@ -510,6 +512,16 @@ func (c *Conn) writeBody(ctx context.Context, s *stream, body []byte) error {
 
 // endStream forgets a stream; with reset, the server is told (RST_STREAM CANCEL).
 func (c *Conn) endStream(s *stream, err error, reset bool) {
+	code := http2.ErrCodeCancel
+	if !reset {
+		code = http2.ErrCodeNo
+	}
+	c.endStreamCode(s, err, code)
+}
+
+// endStreamCode is endStream with the RST_STREAM code (ErrCodeNo: no reset).
+func (c *Conn) endStreamCode(s *stream, err error, code http2.ErrCode) {
+	reset := code != http2.ErrCodeNo
 	c.mu.Lock()
 	if s.finished {
 		c.mu.Unlock()
@@ -530,7 +542,7 @@ func (c *Conn) endStream(s *stream, err error, reset bool) {
 	c.mu.Unlock()
 	if reset && !closed {
 		c.wmu.Lock()
-		if c.fr.WriteRSTStream(s.id, http2.ErrCodeCancel) == nil {
+		if c.fr.WriteRSTStream(s.id, code) == nil {
 			_ = c.bw.Flush()
 		}
 		c.wmu.Unlock()
@@ -602,7 +614,9 @@ func (c *Conn) readFrames() error {
 				return err
 			}
 		case *http2.DataFrame:
-			c.onData(f)
+			if err := c.onData(f); err != nil {
+				return err
+			}
 		case *http2.RSTStreamFrame:
 			c.mu.Lock()
 			s := c.streams[f.StreamID]
@@ -708,24 +722,57 @@ func (c *Conn) onHeaders(f *http2.MetaHeadersFrame) error {
 	return nil
 }
 
-func (c *Conn) onData(f *http2.DataFrame) {
+// onData buffers a DATA frame for its stream. The server must stay inside the
+// windows we advertised (6 MB per stream, 15 MB per connection): a terminator that
+// sends more than that would otherwise grow the buffers without limit. Going past
+// the connection window ends the connection (FLOW_CONTROL_ERROR), past a stream's
+// window ends that stream.
+func (c *Conn) onData(f *http2.DataFrame) error {
 	n := int64(f.Header().Length) // padding counts against the window too
 	c.mu.Lock()
-	s := c.streams[f.StreamID]
-	if s != nil && !s.ended {
-		s.buf.Write(f.Data())
-		// the padding (and its length byte) is given back at once
-		s.recvAcked += n - int64(len(f.Data()))
+	if n > c.recvWin {
+		c.mu.Unlock()
+		c.wmu.Lock()
+		if c.fr.WriteGoAway(0, http2.ErrCodeFlowControl, nil) == nil {
+			_ = c.bw.Flush()
+		}
+		c.wmu.Unlock()
+		return errors.New("h2: the server sent past the connection window")
 	}
+	c.recvWin -= n
 	c.recvAcked += n
-	if s != nil && f.StreamEnded() {
-		s.ended = true
+	s := c.streams[f.StreamID]
+	var over *stream
+	if s != nil && !s.ended {
+		if n > s.recvWin {
+			over = s
+		} else {
+			s.recvWin -= n
+			s.buf.Write(f.Data())
+			// the padding (and its length byte) is given back at once
+			s.recvAcked += n - int64(len(f.Data()))
+			if f.StreamEnded() {
+				s.ended = true
+			}
+		}
 	}
 	c.cond.Broadcast()
 	c.mu.Unlock()
-	if s == nil {
+	if over != nil {
+		err := errors.New("h2: the server sent past the stream window")
+		c.mu.Lock()
+		if over.rerr == nil {
+			over.rerr = err
+		}
+		c.mu.Unlock()
+		c.endStreamCode(over, err, http2.ErrCodeFlowControl)
+		c.giveBack(nil, 0)
+		return nil
+	}
+	if s == nil || s.ended {
 		c.giveBack(nil, 0)
 	}
+	return nil
 }
 
 // bodyEnd marks the end of a stream's body (io.EOF or an error).
@@ -748,10 +795,12 @@ func (c *Conn) giveBack(s *stream, n int64) {
 		s.recvAcked += n
 		if s.recvAcked >= chromeStreamWindow/2 && !s.ended {
 			streamIncr, s.recvAcked = uint32(s.recvAcked), 0
+			s.recvWin += int64(streamIncr)
 		}
 	}
 	if c.recvAcked >= (defaultWindow+chromeConnWindowIncr)/2 {
 		connIncr, c.recvAcked = uint32(c.recvAcked), 0
+		c.recvWin += int64(connIncr)
 	}
 	closed := c.closed
 	c.mu.Unlock()

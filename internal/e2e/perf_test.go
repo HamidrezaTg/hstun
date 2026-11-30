@@ -80,7 +80,7 @@ func TestIdleCost(t *testing.T) {
 	}
 }
 
-// Oversize and malformed requests to the http carrier are refused cheaply.
+// Oversize and malformed requests to the http carrier are refused cheaply, with the decoy's 404.
 func TestHTTPCarrierRefusesOversize(t *testing.T) {
 	e := startServer(t, []string{"http"})
 	hc := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
@@ -93,7 +93,7 @@ func TestHTTPCarrierRefusesOversize(t *testing.T) {
 	resp, err := hc.Do(req)
 	if err == nil {
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusRequestEntityTooLarge && resp.StatusCode != http.StatusGone {
+		if resp.StatusCode != http.StatusNotFound { // the decoy's 404, as for any missing path
 			t.Fatalf("status %d for oversize body", resp.StatusCode)
 		}
 	}

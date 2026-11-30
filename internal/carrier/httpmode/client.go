@@ -14,10 +14,12 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"hstun/internal/auth"
 	"hstun/internal/carrier"
 	"hstun/internal/netx"
 	"hstun/internal/proto"
@@ -64,6 +66,8 @@ type clientConn struct {
 	cancel context.CancelFunc
 
 	upSeq uint64
+	req2  bool          // capReq2 granted by the server: counter-bound tags
+	reqN  atomic.Uint64 // the counter of the last request (capReq2)
 
 	chunk   bool // short-connection mode
 	upSize  int  // largest upstream body (the ceiling in chunk mode, see curUp)
@@ -81,11 +85,26 @@ type clientConn struct {
 	endDone chan struct{}                   // closed when end is final
 	stuckAt atomic.Int32                    // 0, or 1+Dir of the direction that got stuck
 
-	rmu      sync.Mutex
-	recvNext uint64
-	recvBuf  map[uint64][]byte
-	lastData time.Time
+	rmu       sync.Mutex
+	recvNext  uint64
+	recvBuf   map[uint64][]byte
+	recvBytes int // bytes held in recvBuf
+	recvBad   int // downstream frames refused (out of the window, or over recvBufMax)
+	lastData  time.Time
 }
+
+// The downstream reorder buffer. /d responses are not authenticated at this layer
+// (the seal above only sees contiguous data), so whoever answers them after TLS (a
+// CDN, a front) could otherwise make the client keep any number of far-future
+// chunks. A server never has more than its send buffer (txLimit) unacknowledged, so
+// a real answer stays well inside both limits; a frame outside them is dropped (the
+// server resends what it has not seen acknowledged) and counted, and a session that
+// keeps getting such frames ends as stuck.
+const (
+	downWindow     = 4096                    // chunks past the next expected one that may be held
+	recvBufMax     = 2*txLimit + 4*downChunk // bytes held out of order
+	recvViolations = 32                      // refused frames before the session gives up
+)
 
 // Dial runs the handshake over /o and /a and returns an authenticated
 // byte-stream conn backed by upload workers and download pollers.
@@ -173,16 +192,17 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 	if err != nil {
 		return nil, nil, err
 	}
-	authHdr := http.Header{hdrCid: {cidVal}}
+	// Ask for capReq2 (an exit before 0.9.1 ignores it and answers as before).
+	authHdr := http.Header{hdrCid: {cidVal}, hdrN: {strconv.Itoa(capReq2)}}
 	if useCookie {
-		authHdr = http.Header{"Cookie": {names.id + "=" + cidVal}}
+		authHdr = http.Header{"Cookie": {names.id + "=" + cidVal + "; " + names.st + "=0.0.0." + strconv.Itoa(capReq2)}}
 	}
 	_, resp, err := post(ctx, hc, base+pathAuth, proof, authHdr)
 	if err != nil {
 		closeIdle()
 		return nil, nil, fmt.Errorf("auth: %w", err)
 	}
-	if len(resp) != 32+16 {
+	if len(resp) != 32+16 && len(resp) != 32+16+1+capsTagLen {
 		closeIdle()
 		return nil, nil, errors.New("bad accept response")
 	}
@@ -191,14 +211,23 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 		closeIdle()
 		return nil, nil, err
 	}
-	sid := append([]byte(nil), resp[32:]...)
+	sid := append([]byte(nil), resp[32:48]...)
+	req2 := false
+	if len(resp) > 48 {
+		caps := resp[48]
+		if !auth.Equal(resp[49:], capsTag(res.SessionKey, sid, caps)) {
+			closeIdle()
+			return nil, nil, errors.New("bad accept response (capabilities)")
+		}
+		req2 = caps&capReq2 != 0
+	}
 
 	cctx, cancel := context.WithCancel(context.Background())
 	c := &clientConn{
 		hc: hc, base: base, names: names, cookie: useCookie, sid: sid, sidHex: hex.EncodeToString(sid), sk: res.SessionKey,
 		ctx: cctx, cancel: cancel, recvNext: 1, recvBuf: map[uint64][]byte{}, lastData: time.Now(),
 		chunk: o.Chunk, upSize: upSize, downMax: downMax, attempt: attempt, born: time.Now(), failAfter: fail,
-		endDone: make(chan struct{}), pool: pool,
+		endDone: make(chan struct{}), pool: pool, req2: req2,
 	}
 	if o.Chunk {
 		c.tuning = o.Tuning
@@ -282,7 +311,13 @@ func (c *clientConn) newReqMx(ctx context.Context, path string, body []byte, seq
 	if err != nil {
 		return nil, err
 	}
-	c.names.writeReq(req.Header, c.cookie, c.sidHex, seq, ack, mx, reqTag(c.sk, path, c.sid, seq, ack, body), seq != 0, path == pathDown, path)
+	var ctr uint64
+	tag := reqTag(c.sk, path, c.sid, seq, ack, body)
+	if c.req2 {
+		ctr = c.reqN.Add(1)
+		tag = reqTag2(c.sk, path, c.sid, seq, ack, uint64(max(mx, 0)), ctr, body)
+	}
+	c.names.writeReq(req.Header, c.cookie, c.sidHex, seq, ack, mx, ctr, tag, seq != 0, path == pathDown, path)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	return req, nil
 }
@@ -378,7 +413,7 @@ func (c *clientConn) sendUp(seq uint64, data []byte) int {
 						return upDone
 					}
 					continue
-				case http.StatusGone, http.StatusForbidden, http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+				case http.StatusGone, http.StatusNotFound, http.StatusForbidden, http.StatusBadRequest, http.StatusRequestEntityTooLarge:
 					return upFatal
 				}
 			}
@@ -453,7 +488,7 @@ func (c *clientConn) sendUpHedged(seq uint64, data []byte) int {
 			results <- ok
 		case http.StatusTooManyRequests:
 			results <- busy
-		case http.StatusGone, http.StatusForbidden, http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+		case http.StatusGone, http.StatusNotFound, http.StatusForbidden, http.StatusBadRequest, http.StatusRequestEntityTooLarge:
 			results <- fatal
 		default:
 			if resp.StatusCode >= 500 {
@@ -554,7 +589,9 @@ func (c *clientConn) poller(i int) {
 			if (status == http.StatusOK && reuse != reuseCapped) || !c.chunk {
 				failing, nfail = time.Time{}, 0
 			}
-		case err == nil && (status == http.StatusGone || status == http.StatusForbidden || status == http.StatusBadRequest):
+		case err == nil && (status == http.StatusGone || status == http.StatusNotFound || status == http.StatusForbidden || status == http.StatusBadRequest):
+			// 0.9.1 servers answer an unknown session id with the decoy's 404 (and only
+			// an id they closed themselves with 410), so 404 on a tagged request is gone too.
 			c.endWith(carrier.EndClosedByPeer)
 			return
 		case c.ctx.Err() != nil:
@@ -711,12 +748,20 @@ func (c *clientConn) shrinkBudget(d carrier.Dir, limit int) {
 
 // deliver reorders downstream chunks and pushes contiguous data to the reader.
 func (c *clientConn) deliver(seq uint64, data []byte) {
-	cp := append([]byte(nil), data...)
+	bad := false
 	c.rmu.Lock()
-	if seq >= c.recvNext {
-		c.recvBuf[seq] = cp
+	switch {
+	case seq < c.recvNext: // a resend of something already delivered
+	case seq-c.recvNext >= downWindow || (seq != c.recvNext && c.recvBytes+len(data) > recvBufMax):
+		c.recvBad++
+		bad = c.recvBad >= recvViolations
+	default:
+		if _, dup := c.recvBuf[seq]; !dup {
+			c.recvBuf[seq] = append([]byte(nil), data...)
+			c.recvBytes += len(data)
+		}
+		c.lastData = time.Now()
 	}
-	c.lastData = time.Now()
 	var ready [][]byte
 	for {
 		d, ok := c.recvBuf[c.recvNext]
@@ -724,6 +769,7 @@ func (c *clientConn) deliver(seq uint64, data []byte) {
 			break
 		}
 		delete(c.recvBuf, c.recvNext)
+		c.recvBytes -= len(d)
 		c.recvNext++
 		ready = append(ready, d)
 	}
@@ -733,6 +779,9 @@ func (c *clientConn) deliver(seq uint64, data []byte) {
 		c.pushRx(d)
 	}
 	c.rmu.Unlock()
+	if bad {
+		c.stuck(carrier.Down)
+	}
 }
 
 // curUp and curDown are the sizes for the next upstream chunk and the next

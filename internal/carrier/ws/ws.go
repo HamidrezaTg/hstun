@@ -6,8 +6,10 @@ package ws
 import (
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -87,8 +89,10 @@ func Dial(ctx context.Context, o carrier.Options) (net.Conn, error) {
 // to onConn, which owns it from then on (handshake, mux, close).
 func Handler(onConn func(c net.Conn, r *http.Request)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Anything that is not a websocket upgrade looks like any other missing page.
-		if r.Method != http.MethodGet || !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		// Anything that is not a complete websocket upgrade looks like any other
+		// missing page: the library's own refusals (426, 400 with a plain-text
+		// reason) would confirm that the path is a websocket endpoint.
+		if !validUpgrade(r) {
 			decoy.NotFound(w, r)
 			return
 		}
@@ -100,8 +104,48 @@ func Handler(onConn func(c net.Conn, r *http.Request)) http.Handler {
 			OriginPatterns: []string{"*"},
 		})
 		if err != nil {
-			return // Accept already wrote the HTTP error
+			return // Accept already wrote the HTTP error (validUpgrade leaves nothing it would refuse)
 		}
 		onConn(wrap(c), r)
 	})
+}
+
+// validUpgrade reports whether r is an upgrade websocket.Accept takes: the checks of
+// its verifyClientRequest and authenticateOrigin (with every origin allowed), so a
+// request it would refuse with its own error gets the decoy's 404 instead.
+func validUpgrade(r *http.Request) bool {
+	if r.Method != http.MethodGet || r.ProtoMajor != 1 || !r.ProtoAtLeast(1, 1) {
+		return false
+	}
+	if !hasToken(r.Header, "Connection", "upgrade") || !hasToken(r.Header, "Upgrade", "websocket") {
+		return false
+	}
+	if r.Header.Get("Sec-WebSocket-Version") != "13" {
+		return false
+	}
+	keys := r.Header.Values("Sec-WebSocket-Key")
+	if len(keys) != 1 {
+		return false
+	}
+	if k, err := base64.StdEncoding.DecodeString(strings.TrimSpace(keys[0])); err != nil || len(k) != 16 {
+		return false
+	}
+	if o := r.Header.Get("Origin"); o != "" {
+		if _, err := url.Parse(o); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// hasToken reports whether a comma-separated header contains token (any case).
+func hasToken(h http.Header, key, token string) bool {
+	for _, v := range h.Values(key) {
+		for _, t := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(t), token) {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -15,6 +15,7 @@ import (
 
 	"hstun/internal/auth"
 	"hstun/internal/decoy"
+	"hstun/internal/netx"
 	"hstun/internal/proto"
 )
 
@@ -41,16 +42,56 @@ type Server struct {
 	mu       sync.Mutex
 	pending  map[string]*pendingHS
 	sessions map[string]*srvSession
+	gone     map[string]time.Time // ids of sessions that ended, until when they are remembered
+	goneQ    []string             // the same ids, oldest first
+}
+
+// addGone remembers an ended session id for goneTTL (at most maxGone of them).
+// Called with mu held.
+func (s *Server) addGone(id string, now time.Time) {
+	if _, ok := s.gone[id]; ok {
+		return
+	}
+	for len(s.goneQ) >= maxGone {
+		delete(s.gone, s.goneQ[0])
+		s.goneQ = s.goneQ[1:]
+	}
+	s.gone[id] = now.Add(goneTTL)
+	s.goneQ = append(s.goneQ, id)
+}
+
+// pruneGone forgets ended session ids older than goneTTL. Called with mu held.
+func (s *Server) pruneGone(now time.Time) {
+	for len(s.goneQ) > 0 && now.After(s.gone[s.goneQ[0]]) {
+		delete(s.gone, s.goneQ[0])
+		s.goneQ = s.goneQ[1:]
+	}
 }
 
 type pendingHS struct {
-	st  *proto.ServerState
-	ip  string
-	exp time.Time
+	st   *proto.ServerState
+	ip   string
+	src  string // ip grouped for the per-source cap (netx.IPKey)
+	wide string // the IPv6 /48 of ip, or ""
+	exp  time.Time
+}
+
+// sourceKeys groups a client address for the pending-handshake caps: src is the
+// address for IPv4 and the /64 for IPv6 (as the fail limiter counts), wide the
+// /48 for IPv6 ("" for IPv4). An address that does not parse is its own source.
+func sourceKeys(ip string) (src, wide string) {
+	a := net.ParseIP(ip)
+	if a == nil {
+		return ip, ""
+	}
+	if a.To4() == nil {
+		wide = a.Mask(net.CIDRMask(48, 128)).String() + "/48"
+	}
+	return netx.IPKey(a), wide
 }
 
 func NewServer(kr *auth.Keyring, h Hooks, log *slog.Logger) *Server {
-	s := &Server{kr: kr, h: h, log: log, names: namesFor(h.Path), pending: map[string]*pendingHS{}, sessions: map[string]*srvSession{}}
+	s := &Server{kr: kr, h: h, log: log, names: namesFor(h.Path), pending: map[string]*pendingHS{}, sessions: map[string]*srvSession{}, gone: map[string]time.Time{}}
 	go s.reaper()
 	return s
 }
@@ -68,21 +109,22 @@ func (s *Server) Handler() http.Handler {
 }
 
 // readBody reads a request body with a hard cap, refusing oversize requests
-// by Content-Length before reading anything.
+// by Content-Length before reading anything. A refused body gets the decoy's 404
+// like everything else that is not a valid tunnel request.
 func readBody(w http.ResponseWriter, r *http.Request, max int64) ([]byte, bool) {
 	if r.Method != http.MethodPost {
 		decoy.NotFound(w, r)
 		return nil, false
 	}
 	if r.ContentLength < 0 || r.ContentLength > max {
-		decoy.Error(w, http.StatusRequestEntityTooLarge)
+		decoy.NotFound(w, r)
 		return nil, false
 	}
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Now().Add(15 * time.Second))
 	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
 	if err != nil {
-		decoy.Error(w, http.StatusBadRequest)
+		decoy.NotFound(w, r)
 		return nil, false
 	}
 	return b, true
@@ -91,7 +133,7 @@ func readBody(w http.ResponseWriter, r *http.Request, max int64) ([]byte, bool) 
 func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	ip := s.h.IP(r)
 	if !s.h.Allow(ip) {
-		decoy.Error(w, http.StatusTooManyRequests)
+		decoy.NotFound(w, r)
 		return
 	}
 	body, ok := readBody(w, r, proto.MaxHandshakeMsg)
@@ -108,30 +150,58 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	cid := make([]byte, 16)
 	_, _ = rand.Read(cid)
 	key := hex.EncodeToString(cid)
+	src, wide := sourceKeys(ip)
 	s.mu.Lock()
 	now := time.Now()
-	mine := 0
+	perSrc := map[string]int{}
+	mine, mineWide := 0, 0
 	for k, p := range s.pending {
 		if now.After(p.exp) {
 			delete(s.pending, k)
-		} else if p.ip == ip {
+			continue
+		}
+		perSrc[p.src]++
+		if p.src == src {
 			mine++
+		}
+		if wide != "" && p.wide == wide {
+			mineWide++
 		}
 	}
 	// A hello only needs a known key id (one byte, sent in clear), so without a
 	// per-source cap one client could hold every pending slot and lock out the
-	// real ones until the entries expire.
-	if mine >= maxPendingPerIP {
+	// real ones until the entries expire. A source is an IPv4 address or an IPv6
+	// /64 (one host can rotate through a whole /64), and a /48 has a cap of its own.
+	if mine >= maxPendingPerIP || (wide != "" && mineWide >= maxPendingPerWide) {
 		s.mu.Unlock()
 		decoy.Error(w, http.StatusTooManyRequests)
 		return
 	}
 	if len(s.pending) >= maxPending {
-		s.mu.Unlock()
-		decoy.Error(w, http.StatusServiceUnavailable)
-		return
+		// Full: make room by dropping the oldest entry of the source that holds the
+		// most, unless that is this source, so many sources together cannot keep a
+		// new one out either.
+		var victim string
+		var vexp time.Time
+		most := 0
+		for _, n := range perSrc {
+			most = max(most, n)
+		}
+		if most > mine {
+			for k, p := range s.pending {
+				if perSrc[p.src] == most && (victim == "" || p.exp.Before(vexp)) {
+					victim, vexp = k, p.exp
+				}
+			}
+		}
+		if victim == "" {
+			s.mu.Unlock()
+			decoy.Error(w, http.StatusServiceUnavailable)
+			return
+		}
+		delete(s.pending, victim)
 	}
-	s.pending[key] = &pendingHS{st: st, ip: ip, exp: now.Add(pendingTTL)}
+	s.pending[key] = &pendingHS{st: st, ip: ip, src: src, wide: wide, exp: now.Add(pendingTTL)}
 	s.mu.Unlock()
 	_, asCookie := cookieVal(r, s.names.id)
 	s.names.setID(w, asCookie, key)
@@ -150,7 +220,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) {
 	delete(s.pending, cid)
 	s.mu.Unlock()
 	if p == nil || time.Now().After(p.exp) {
-		decoy.Error(w, http.StatusGone)
+		decoy.NotFound(w, r)
 		return
 	}
 	res, acc, err := p.st.Finish(body)
@@ -163,17 +233,30 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) {
 	res.Carrier = proto.CarrierHTTP
 	sid := make([]byte, 16)
 	_, _ = rand.Read(sid)
+	// A 0.9.1 client asks for capabilities on /a; an older one does not and gets the
+	// answer it expects (accept and session id, 48 bytes).
+	m := s.names.readMeta(r)
+	caps := byte(0)
+	if m.nOK {
+		caps = byte(m.n) & capReq2
+	}
 	sess := newSrvSession(sid, res.SessionKey, p.ip, func(id string) {
 		s.mu.Lock()
 		delete(s.sessions, id)
+		s.addGone(id, time.Now())
 		s.mu.Unlock()
 	})
+	sess.req2 = caps&capReq2 != 0
 	s.mu.Lock()
 	s.sessions[sess.id] = sess
 	s.mu.Unlock()
 	go s.h.OnSession(sess.conn, res, p.ip)
+	out := append(acc, sid...)
+	if m.nOK {
+		out = append(append(out, caps), capsTag(res.SessionKey, sid, caps)...)
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	_, _ = w.Write(append(acc, sid...))
+	_, _ = w.Write(out)
 }
 
 func (s *Server) lookup(w http.ResponseWriter, r *http.Request) (*srvSession, []byte) {
@@ -188,12 +271,54 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request) (*srvSession, []
 	}
 	s.mu.Lock()
 	sess := s.sessions[sidHex]
+	_, ended := s.gone[sidHex]
 	s.mu.Unlock()
 	if sess == nil {
-		decoy.Error(w, http.StatusGone)
+		// A session id this server handed out and has since closed tells the
+		// client at once (clients before 0.9.1 only end a session on 410); only
+		// someone who saw the real id can get this answer. Any other id is a
+		// guess and gets the same page as a missing path. A 0.9.1 client also
+		// takes that 404 as the end of its session (after a restart there is no
+		// record of the id).
+		if ended {
+			decoy.Error(w, http.StatusGone)
+		} else {
+			decoy.NotFound(w, r)
+		}
 		return nil, nil
 	}
 	return sess, sid
+}
+
+// authorized checks a request's tag and, in a capReq2 session, that its counter
+// is new; it answers the request when not. A wrong tag is not a tunnel request
+// and gets the decoy's 404; a replayed request (a valid tag seen before: only
+// something that saw the real request after TLS can send one) gets 409, which a
+// client takes as a failed request and retries with a new counter.
+func (s *Server) authorized(w http.ResponseWriter, r *http.Request, sess *srvSession, m reqMeta, path string, sid []byte, seq, ack uint64, body []byte) bool {
+	if !sess.req2 {
+		if !auth.Equal(m.tag, reqTag(sess.key, path, sid, seq, ack, body)) {
+			decoy.NotFound(w, r)
+			return false
+		}
+		return true
+	}
+	mx := uint64(0)
+	if m.mxO {
+		mx = m.mx
+	}
+	if !m.nOK || !auth.Equal(m.tag, reqTag2(sess.key, path, sid, seq, ack, mx, m.n, body)) {
+		decoy.NotFound(w, r)
+		return false
+	}
+	sess.mu.Lock()
+	fresh := sess.replay.check(m.n)
+	sess.mu.Unlock()
+	if !fresh {
+		decoy.Error(w, http.StatusConflict)
+		return false
+	}
+	return true
 }
 
 func (s *Server) up(w http.ResponseWriter, r *http.Request) {
@@ -204,16 +329,14 @@ func (s *Server) up(w http.ResponseWriter, r *http.Request) {
 	m := s.names.readMeta(r)
 	seq, ok := m.seq, m.seqOK
 	if !ok || seq == 0 {
-		decoy.Error(w, http.StatusBadRequest)
+		decoy.NotFound(w, r)
 		return
 	}
 	body, ok := readBody(w, r, upChunk)
 	if !ok {
 		return
 	}
-	tag := m.tag
-	if !auth.Equal(tag, reqTag(sess.key, pathUp, sid, seq, 0, body)) {
-		decoy.Error(w, http.StatusForbidden)
+	if !s.authorized(w, r, sess, m, pathUp, sid, seq, 0, body) {
 		return
 	}
 	sess.touch()
@@ -234,18 +357,16 @@ func (s *Server) down(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.ContentLength != 0 {
-		decoy.Error(w, http.StatusRequestEntityTooLarge)
+		decoy.NotFound(w, r)
 		return
 	}
 	m := s.names.readMeta(r)
 	ack, ok := m.ack, m.ackOK
 	if !ok {
-		decoy.Error(w, http.StatusBadRequest)
+		decoy.NotFound(w, r)
 		return
 	}
-	tag := m.tag
-	if !auth.Equal(tag, reqTag(sess.key, pathDown, sid, 0, ack, nil)) {
-		decoy.Error(w, http.StatusForbidden)
+	if !s.authorized(w, r, sess, m, pathDown, sid, 0, ack, nil) {
 		return
 	}
 	sess.touch()
@@ -311,9 +432,7 @@ func (s *Server) close(w http.ResponseWriter, r *http.Request) {
 	if _, ok := readBody(w, r, 64); !ok {
 		return
 	}
-	tag := s.names.readMeta(r).tag
-	if !auth.Equal(tag, reqTag(sess.key, pathClose, sid, 0, 0, nil)) {
-		decoy.Error(w, http.StatusForbidden)
+	if !s.authorized(w, r, sess, s.names.readMeta(r), pathClose, sid, 0, 0, nil) {
 		return
 	}
 	sess.conn.Close()
@@ -332,6 +451,7 @@ func (s *Server) reaper() {
 				delete(s.pending, k)
 			}
 		}
+		s.pruneGone(now)
 		for _, sess := range s.sessions {
 			if sess.idleFor() > sessIdle {
 				dead = append(dead, sess)
@@ -353,7 +473,10 @@ type srvSession struct {
 	ip   string
 	conn *sconn
 
+	req2 bool // capReq2: counter-bound tags, replays refused (set before the session is published)
+
 	mu       sync.Mutex
+	replay   replayWin
 	upNext   uint64
 	upBuf    map[uint64][]byte
 	downSeq  uint64
