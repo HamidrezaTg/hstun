@@ -47,9 +47,8 @@ them as the `ptunnel-apk` artifact (debug APK, and an unsigned release APK). Loc
 
 ```bash
 cd ..   # repository root
-GOFLAGS=-mod=mod go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
-gomobile init
-gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 24 -javapkg org.hstun -ldflags "-s -w" -o android/androidApp/libs/hstun-core.aar ./mobile
+export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$(cat android/fdroid/NDK_VERSION)
+scripts/build-aar.sh   # gomobile from the vendored x/mobile; the same recipe as the release and F-Droid
 gradle -p android :androidApp:assembleDebug
 ```
 
@@ -73,7 +72,8 @@ gh secret set PTUNNEL_KEY_PASSWORD -R HamidrezaTg/hstun           # asks for the
 ```
 
 Without these secrets the workflow still publishes, but with debug-signed APKs (fine for testing; a signed release later will not install
-over them). Store listings (F-Droid reads them) are in `fastlane/metadata/android/` (English and Persian); `FDROID.md` has the draft recipe.
+over them). Store listings (F-Droid reads them) are in `fastlane/metadata/android/` (English and Persian); `FDROID.md` has the F-Droid recipe (`fdroid/org.ptunnel.android.yml`) and the reproducible-build notes,
+`FDROID-SUBMIT.md` the steps to send it.
 
 ## Windows
 

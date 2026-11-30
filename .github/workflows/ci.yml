@@ -52,29 +52,27 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
   android:
-    # The device core as an Android library (mobile/ through gomobile). The runner image has the Android SDK and NDK.
+    # The device core as an Android library (mobile/ through gomobile, scripts/build-aar.sh, the same recipe as the
+    # release and F-Droid) and the APKs. Go, NDK and JDK are the release versions (android/.go-version,
+    # android/fdroid/NDK_VERSION, JDK 21 like F-Droid's Debian trixie buildserver).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26.x'
-          check-latest: true
+          go-version-file: android/.go-version
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - name: Build hstun-core.aar (gomobile bind)
-        env:
-          GOFLAGS: -mod=mod
         run: |
-          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
-          go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
-          gomobile init
-          gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 24 -javapkg org.hstun \
-            -ldflags "-s -w -X hstun/mobile.version=${GITHUB_SHA::7}" -o hstun-core.aar ./mobile
-          unzip -l hstun-core.aar | grep -E 'classes.jar|libgojni.so'
-          mkdir -p android/androidApp/libs && cp hstun-core.aar android/androidApp/libs/
+          ndk=$(cat android/fdroid/NDK_VERSION)
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" >/dev/null
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$ndk"
+          HSTUN_CORE_VERSION=${GITHUB_SHA::7} scripts/build-aar.sh
+          unzip -l android/androidApp/libs/hstun-core.aar | grep -E 'classes.jar|libgojni.so'
+          cp android/androidApp/libs/hstun-core.aar .
       - uses: actions/upload-artifact@v4
         with:
           name: hstun-core-aar
