@@ -1,0 +1,43 @@
+Categories:
+  - Connectivity
+  - VPN & Proxy
+License: AGPL-3.0-or-later
+AuthorName: Hamidreza
+SourceCode: https://github.com/HamidrezaTg/hstun
+IssueTracker: https://github.com/HamidrezaTg/hstun/issues
+Changelog: https://github.com/HamidrezaTg/hstun/releases
+
+AutoName: PTunnel
+
+RepoType: git
+Repo: https://github.com/HamidrezaTg/hstun.git
+
+Builds:
+  - versionName: 0.5.1
+    versionCode: 6
+    commit: ptunnel-0.5.1
+    subdir: android
+    sudo:
+      - echo 'deb https://deb.debian.org/debian trixie-backports main' > /etc/apt/sources.list.d/trixie-backports.list
+      - apt-get update
+      - apt-get install -y -t trixie-backports golang-go
+    gradle:
+      - yes
+    output: androidApp/build/outputs/apk/release/androidApp-universal-release-unsigned.apk
+    srclibs:
+      - go@go1.26.11
+    build:
+      - pushd $$go$$/src
+      - GOROOT_BOOTSTRAP=/usr/lib/go ./make.bash
+      - popd
+      - export PATH=$$go$$/bin:$PATH GOROOT=$$go$$ ANDROID_NDK_HOME=$$NDK$$
+      - ../scripts/build-aar.sh
+    ndk: 27.2.12479018
+    gradleprops:
+      - ptunnel.androidOnly=true
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^ptunnel-[0-9.]+$
+UpdateCheckData: android/androidApp/build.gradle.kts|versionCode = (\d+)|.|ptunnel-([0-9.]+)
+CurrentVersion: 0.5.1
+CurrentVersionCode: 6
