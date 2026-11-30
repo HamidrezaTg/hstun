@@ -84,7 +84,16 @@ class PTunnelVpnService : VpnService() {
             runCatching { b.addAddress("fd00:233::2", 126); b.addRoute("::", 0) } // refused by the core: no IPv6 leak
             if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
             when (p.split) {
-                Split.ONLY_SELECTED -> p.apps.filter { it != packageName }.forEach { runCatching { b.addAllowedApplication(it) } }
+                Split.ONLY_SELECTED -> {
+                    var added = 0
+                    for (app in p.apps.filter { it != packageName }) {
+                        runCatching { b.addAllowedApplication(app) }
+                            .onSuccess { added++ }
+                            .onFailure { Core.addLog("split: $app is not installed, left out") }
+                    }
+                    // no allowed app at all would make Android route every app into the VPN (audit F3-08)
+                    if (added == 0) throw IllegalStateException(getString(R.string.split_none_error))
+                }
                 Split.ALL_EXCEPT_SELECTED -> (p.apps + packageName).forEach { runCatching { b.addDisallowedApplication(it) } }
                 Split.ALL -> b.addDisallowedApplication(packageName)
             }

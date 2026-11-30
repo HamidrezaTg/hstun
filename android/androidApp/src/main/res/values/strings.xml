@@ -71,6 +71,7 @@
     <string name="proxy_port_hint">Empty: a new random port at every connect, so other apps cannot find the proxy at a known port. A fixed port is easier to set up in other apps, but any app can find it.</string>
     <string name="proxy_auth">Require a username and password</string>
     <string name="proxy_auth_hint">New ones at every connect, shown on the home screen. Without them any app on this device can use the tunnel and learn your server\'s address.</string>
+    <string name="split_none_error">None of the chosen apps is installed: choose apps for this profile, or let all apps use the tunnel.</string>
     <string name="vpn_blocking">Internet is blocked for the apps of this VPN until you connect again or disconnect.</string>
     <string name="split">Apps that use the tunnel</string>
     <string name="split_all">All apps</string>
