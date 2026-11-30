@@ -81,11 +81,26 @@ type clientConn struct {
 	endDone chan struct{}                   // closed when end is final
 	stuckAt atomic.Int32                    // 0, or 1+Dir of the direction that got stuck
 
-	rmu      sync.Mutex
-	recvNext uint64
-	recvBuf  map[uint64][]byte
-	lastData time.Time
+	rmu       sync.Mutex
+	recvNext  uint64
+	recvBuf   map[uint64][]byte
+	recvBytes int // bytes held in recvBuf
+	recvBad   int // downstream frames refused (out of the window, or over recvBufMax)
+	lastData  time.Time
 }
+
+// The downstream reorder buffer. /d responses are not authenticated at this layer
+// (the seal above only sees contiguous data), so whoever answers them after TLS (a
+// CDN, a front) could otherwise make the client keep any number of far-future
+// chunks. A server never has more than its send buffer (txLimit) unacknowledged, so
+// a real answer stays well inside both limits; a frame outside them is dropped (the
+// server resends what it has not seen acknowledged) and counted, and a session that
+// keeps getting such frames ends as stuck.
+const (
+	downWindow     = 4096                    // chunks past the next expected one that may be held
+	recvBufMax     = 2*txLimit + 4*downChunk // bytes held out of order
+	recvViolations = 32                      // refused frames before the session gives up
+)
 
 // Dial runs the handshake over /o and /a and returns an authenticated
 // byte-stream conn backed by upload workers and download pollers.
@@ -711,12 +726,20 @@ func (c *clientConn) shrinkBudget(d carrier.Dir, limit int) {
 
 // deliver reorders downstream chunks and pushes contiguous data to the reader.
 func (c *clientConn) deliver(seq uint64, data []byte) {
-	cp := append([]byte(nil), data...)
+	bad := false
 	c.rmu.Lock()
-	if seq >= c.recvNext {
-		c.recvBuf[seq] = cp
+	switch {
+	case seq < c.recvNext: // a resend of something already delivered
+	case seq-c.recvNext >= downWindow || (seq != c.recvNext && c.recvBytes+len(data) > recvBufMax):
+		c.recvBad++
+		bad = c.recvBad >= recvViolations
+	default:
+		if _, dup := c.recvBuf[seq]; !dup {
+			c.recvBuf[seq] = append([]byte(nil), data...)
+			c.recvBytes += len(data)
+		}
+		c.lastData = time.Now()
 	}
-	c.lastData = time.Now()
 	var ready [][]byte
 	for {
 		d, ok := c.recvBuf[c.recvNext]
@@ -724,6 +747,7 @@ func (c *clientConn) deliver(seq uint64, data []byte) {
 			break
 		}
 		delete(c.recvBuf, c.recvNext)
+		c.recvBytes -= len(d)
 		c.recvNext++
 		ready = append(ready, d)
 	}
@@ -733,6 +757,9 @@ func (c *clientConn) deliver(seq uint64, data []byte) {
 		c.pushRx(d)
 	}
 	c.rmu.Unlock()
+	if bad {
+		c.stuck(carrier.Down)
+	}
 }
 
 // curUp and curDown are the sizes for the next upstream chunk and the next
