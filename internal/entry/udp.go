@@ -86,9 +86,11 @@ func (e *Entry) udpAllowed(port uint16, quicBlocked bool) bool {
 // serveUDPAssociate runs one SOCKS5 UDP ASSOCIATE (RFC 1928 section 7): a relay
 // socket next to the SOCKS listener takes the client's datagrams and sends them
 // through one tunnel association; replies come back with their source address.
-// It lasts as long as the TCP control connection. Only the client's own IP (and
-// the port it named, or the first one it uses) may send to the relay, and
-// fragmented datagrams (FRAG != 0) are dropped.
+// It lasts as long as the TCP control connection. Only the client's own IP and
+// the port it named may send to the relay; when it named port 0 the first
+// sender is taken, and a datagram from another port of that IP then ends the
+// association (someone else is racing for it). Fragmented datagrams
+// (FRAG != 0) are dropped.
 func (e *Entry) serveUDPAssociate(ctx context.Context, c net.Conn, hint string) {
 	defer c.Close()
 	if e.Hub.UDPLevel() == proto.UDPNone {
@@ -109,10 +111,12 @@ func (e *Entry) serveUDPAssociate(ctx context.Context, c net.Conn, hint string) 
 		return
 	}
 	_ = c.SetDeadline(time.Time{})
-	var client atomic.Pointer[netip.AddrPort] // locked to the first sender (or the port the client named)
+	var client atomic.Pointer[netip.AddrPort] // locked to the port the client named, or to the first sender
+	named := false
 	if h, err := netip.ParseAddrPort(hint); err == nil && h.Port() != 0 {
 		ap := netip.AddrPortFrom(peer.Addr().Unmap(), h.Port())
 		client.Store(&ap)
+		named = true
 	}
 	quicBlocked := e.socks.QUIC != "allow"
 
@@ -171,6 +175,13 @@ func (e *Entry) serveUDPAssociate(ctx context.Context, c net.Conn, hint string) 
 			client.Store(&from)
 		} else if *cl != from {
 			e.UDP.Denied.Add(1)
+			if !named {
+				// On loopback every local program has the client's IP. Without a
+				// named port the relay took the first sender; a second port means
+				// another program raced the client for the relay (audit F3-02), so
+				// the association ends instead of serving whichever came first.
+				return
+			}
 			continue
 		}
 		dst, data, err := socks5.ParseUDP(buf[:n])

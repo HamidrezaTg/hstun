@@ -67,6 +67,12 @@ class ToggleTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
+        // on the lock screen the phone must be unlocked first: someone holding a locked phone must not be able to turn
+        // the VPN off (or on) from Quick Settings (audit F3-09)
+        if (isLocked) unlockAndRun { toggle() } else toggle()
+    }
+
+    private fun toggle() {
         Store.load(this)
         if (Control.running()) {
             Control.stop(this)

@@ -34,6 +34,12 @@ class FileBackend(private val dir: File = appDir) : StoreBackend {
         write(profiles, text)
     }
 
+    /** The oldest unreadable list stays next to it, with ".unreadable" added. */
+    override fun keepUnreadable() {
+        val keep = File(dir, profiles.name + ".unreadable")
+        if (profiles.exists() && !keep.exists()) profiles.copyTo(keep)
+    }
+
     override fun readSelected(): String? = selected.takeIf { it.exists() }?.readText()?.trim()?.ifEmpty { null }
 
     override fun writeSelected(id: String?) {

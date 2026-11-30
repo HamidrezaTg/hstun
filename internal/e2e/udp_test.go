@@ -187,6 +187,12 @@ func TestSocksUDPAssociateDirect(t *testing.T) {
 	if _, err := stranger.Read(make([]byte, 100)); err == nil {
 		t.Fatal("the stranger got an answer")
 	}
+	// the client named port 0, so the relay took the first sender: a second sender
+	// of the same IP (another local program, audit F3-02) ends the association
+	_ = ctrl.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := ctrl.Read(make([]byte, 1)); err == nil || isTimeout(err) {
+		t.Fatalf("the association survived a second sender: %v", err)
+	}
 	// closing the control connection ends the association
 	ctrl.Close()
 	time.Sleep(200 * time.Millisecond)
@@ -232,4 +238,9 @@ func TestSocksUDPAssociateRefusedWithoutUDPExit(t *testing.T) {
 	if err := roundTrip(d.fwd, 64<<10); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func isTimeout(err error) bool {
+	ne, ok := err.(net.Error)
+	return ok && ne.Timeout()
 }

@@ -20,6 +20,7 @@ const (
 	Gw4           = "10.233.0.1"
 	Addr6         = "fd00:233::2/126"
 	DNS           = "1.1.1.1"
+	DNS6          = "fd00:233::1" // routed into the adapter; the tunnel answers port 53 on any address
 	metric        = "1"
 	ipUnicastIf   = 31 // IP_UNICAST_IF (IPPROTO_IP)
 	ipv6UnicastIf = 31 // IPV6_UNICAST_IF (IPPROTO_IPV6)
@@ -29,6 +30,13 @@ const (
 type Adapter struct {
 	wgtun.Device
 	Name string
+	dns  *dnsBlock
+}
+
+// Close lifts the DNS leak block and removes the adapter.
+func (a *Adapter) Close() error {
+	_ = a.dns.Close()
+	return a.Device.Close()
 }
 
 // LoadDLL loads wintun.dll from path (the app's own copy) so the wireguard
@@ -47,8 +55,10 @@ func LoadDLL(path string) error {
 
 // Open creates the adapter and gives it its address, routes (0.0.0.0/1 and
 // 128.0.0.0/1, ::/1 and 8000::/1, so the default routes stay as they are and
-// come back by themselves) and DNS. All settings are "store=active": a crash
-// or a reboot leaves nothing behind once the adapter is gone.
+// come back by themselves), the lowest interface metric and DNS, and blocks
+// DNS on every other interface (wfp_windows.go). All settings are
+// "store=active" and the filters are in a dynamic WFP session: a crash or a
+// reboot leaves nothing behind once the adapter and the process are gone.
 func Open(name string, mtu int) (*Adapter, error) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return nil, errors.New("the VPN mode needs administrator rights: start PTunnel with \"Run as administrator\", or use proxy mode")
@@ -86,9 +96,24 @@ func Open(name string, mtu int) (*Adapter, error) {
 		{"interface", "ipv6", "add", "address", "interface=" + real, "address=" + Addr6, "store=active"},
 		{"interface", "ipv6", "add", "route", "prefix=::/1", "interface=" + real, "metric=" + metric, "store=active"},
 		{"interface", "ipv6", "add", "route", "prefix=8000::/1", "interface=" + real, "metric=" + metric, "store=active"},
+		{"interface", "ipv6", "set", "interface", "interface=" + real, "metric=" + metric},
+		{"interface", "ipv6", "set", "dnsservers", "name=" + real, "source=static", "address=" + DNS6, "register=none", "validate=no"},
 	} {
 		_ = netsh(s...)
 	}
+	// Fail closed: without the block, Windows also asks the physical adapter's
+	// resolver, in clear (audit F3-01).
+	nt, ok := dev.(*wgtun.NativeTun)
+	if !ok {
+		dev.Close()
+		return nil, errNoLUID
+	}
+	blk, err := blockDNSOutside(nt.LUID())
+	if err != nil {
+		dev.Close()
+		return nil, fmt.Errorf("could not block DNS outside the tunnel, so the VPN mode stays off (%v); use the proxy mode", err)
+	}
+	a.dns = blk
 	return a, nil
 }
 
@@ -124,8 +149,18 @@ func Bind(fd uintptr, idx uint32) bool {
 	h := windows.Handle(fd)
 	// IP_UNICAST_IF takes the index in network byte order, IPV6_UNICAST_IF in host order
 	be := int(idx>>24 | (idx>>8)&0xff00 | (idx<<8)&0xff0000 | idx<<24)
-	if windows.SetsockoptInt(h, windows.IPPROTO_IP, ipUnicastIf, be) == nil {
-		return true
+	v4 := windows.SetsockoptInt(h, windows.IPPROTO_IP, ipUnicastIf, be) == nil
+	if !isIPv6Socket(h) {
+		return v4
 	}
+	// An AF_INET6 socket (dual-stack, or an exit reached over IPv6) may accept
+	// IP_UNICAST_IF too, but that binds only its IPv4-mapped traffic: it needs
+	// IPV6_UNICAST_IF, or its IPv6 traffic would follow the adapter's routes.
 	return windows.SetsockoptInt(h, windows.IPPROTO_IPV6, ipv6UnicastIf, int(idx)) == nil
+}
+
+// isIPv6Socket says whether h is an AF_INET6 socket: only those have IPV6_V6ONLY.
+func isIPv6Socket(h windows.Handle) bool {
+	_, err := windows.GetsockoptInt(h, windows.IPPROTO_IPV6, windows.IPV6_V6ONLY)
+	return err == nil
 }

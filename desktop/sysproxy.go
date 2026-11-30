@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
@@ -19,6 +20,46 @@ type proxyValues struct {
 	ProxyServer   *string `json:"ProxyServer"`
 	ProxyOverride *string `json:"ProxyOverride"`
 	AutoConfigURL *string `json:"AutoConfigURL"`
+	// AutoDetect is "Automatically detect settings" (WPAD), a flag in the
+	// Connections\DefaultConnectionSettings blob; nil = no blob (left alone).
+	// WinINET tries WPAD before the manual proxy, so a network that serves a
+	// PAC file (DHCP option 252, a wpad.<domain> name) would take browsers
+	// around PTunnel: it is off while PTunnel's proxy is on.
+	AutoDetect *bool `json:"AutoDetect,omitempty"`
+}
+
+// The DefaultConnectionSettings blob: u32 version, u32 change counter, u32
+// flags (PROXY_TYPE_DIRECT 1, PROXY_TYPE_PROXY 2, PROXY_TYPE_AUTO_PROXY_URL 4,
+// PROXY_TYPE_AUTO_DETECT 8), then the strings, all little-endian.
+const (
+	blobFlagsOff     = 8
+	proxyTypeAutoDet = 8
+)
+
+// blobAutoDetect reads the auto-detect flag; ok is false for a blob too short to have flags.
+func blobAutoDetect(b []byte) (on, ok bool) {
+	if len(b) < blobFlagsOff+4 {
+		return false, false
+	}
+	return binary.LittleEndian.Uint32(b[blobFlagsOff:])&proxyTypeAutoDet != 0, true
+}
+
+// setBlobAutoDetect returns a copy of b with the auto-detect flag set to on and
+// the change counter moved on, or nil when b has no flags.
+func setBlobAutoDetect(b []byte, on bool) []byte {
+	if len(b) < blobFlagsOff+4 {
+		return nil
+	}
+	out := append([]byte(nil), b...)
+	f := binary.LittleEndian.Uint32(out[blobFlagsOff:])
+	if on {
+		f |= proxyTypeAutoDet
+	} else {
+		f &^= proxyTypeAutoDet
+	}
+	binary.LittleEndian.PutUint32(out[blobFlagsOff:], f)
+	binary.LittleEndian.PutUint32(out[4:], binary.LittleEndian.Uint32(out[4:])+1)
+	return out
 }
 
 // proxyStore reads and writes those values (the registry on Windows; a fake in tests).
@@ -76,9 +117,10 @@ func setSysProxy(st proxyStore, httpAddr, socksAddr string) error {
 			return err
 		}
 	}
-	one, ov := uint32(1), proxyOverride
-	// a PAC script would win over ProxyServer, so it is off while PTunnel's proxy is on
-	if err := st.write(proxyValues{ProxyEnable: &one, ProxyServer: &server, ProxyOverride: &ov}); err != nil {
+	one, ov, off := uint32(1), proxyOverride, false
+	// a PAC script, set (AutoConfigURL) or found on the network (WPAD), would win
+	// over ProxyServer, so both are off while PTunnel's proxy is on
+	if err := st.write(proxyValues{ProxyEnable: &one, ProxyServer: &server, ProxyOverride: &ov, AutoDetect: &off}); err != nil {
 		return err
 	}
 	st.refresh()

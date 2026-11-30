@@ -15,6 +15,9 @@ interface StoreBackend {
     fun writeProfiles(json: String)
     fun readSelected(): String?
     fun writeSelected(id: String?)
+
+    /** Sets the stored blob aside, untouched, before it is overwritten after it could not be read. */
+    fun keepUnreadable() {}
 }
 
 /** The profiles and the selected one, for the whole process. */
@@ -26,16 +29,21 @@ object Store {
     private var loaded = false
     private lateinit var backend: StoreBackend
 
+    /** The stored profiles could not be read (a Keystore reset, a broken file): the next save keeps a copy first. */
+    private var unreadable = false
+
     @kotlin.jvm.Synchronized
     fun load(b: StoreBackend) {
         if (loaded) return
         backend = b
         _selected.value = b.readSelected()
-        _profiles.value = runCatching {
+        val r = runCatching {
             val blob = b.readProfiles() ?: return@runCatching emptyList()
             val arr = Json.parseToJsonElement(blob).jsonArray
             List(arr.size) { Profile.fromJson(arr.objAt(it)) }
-        }.getOrDefault(emptyList())
+        }
+        unreadable = r.isFailure
+        _profiles.value = r.getOrDefault(emptyList())
         loaded = true
     }
 
@@ -43,6 +51,10 @@ object Store {
 
     @kotlin.jvm.Synchronized
     fun save(list: List<Profile>) {
+        if (unreadable) {
+            runCatching { backend.keepUnreadable() }
+            unreadable = false
+        }
         backend.writeProfiles(JsonArray(list.map { it.toJson() }).toString())
         _profiles.value = list
     }

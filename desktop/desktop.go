@@ -22,8 +22,13 @@ import (
 type desktopProfile struct {
 	ProxyListen string `json:"proxy_listen"`
 	// HTTPListen is an optional local HTTP proxy (CONNECT and plain requests),
-	// carried through the SOCKS5 proxy at proxy_listen.
+	// carried through the SOCKS5 proxy at proxy_listen (port 0: a random one,
+	// see ProxyInfo). It has no authentication of its own: the Windows system
+	// proxy cannot give browsers credentials without a login prompt, so it
+	// relies on 127.0.0.1 and a port that changes every session.
 	HTTPListen string `json:"http_listen"`
+	ProxyUser  string `json:"proxy_user"`
+	ProxyPass  string `json:"proxy_pass"`
 }
 
 var (
@@ -47,7 +52,7 @@ func Start(profileJSON string) string {
 			mobile.Stop()
 			return "profile: http_listen needs proxy_listen"
 		}
-		h, err := startHTTPProxy(dp.HTTPListen, dp.ProxyListen)
+		h, err := startHTTPProxy(dp.HTTPListen, mobile.ProxyAddr(), dp.ProxyUser, dp.ProxyPass)
 		if err != nil {
 			mobile.Stop()
 			return err.Error()
@@ -57,6 +62,22 @@ func Start(profileJSON string) string {
 		mu.Unlock()
 	}
 	return ""
+}
+
+// ProxyInfo returns where the proxy mode listens, as JSON {"socks":
+// "127.0.0.1:port", "http": "127.0.0.1:port"} (the real ports when the profile
+// asked for port 0; a key is missing when that proxy does not run).
+func ProxyInfo() string {
+	out := map[string]string{}
+	if a := mobile.ProxyAddr(); a != "" {
+		out["socks"] = a
+	}
+	mu.Lock()
+	if httpP != nil {
+		out["http"] = httpP.Addr().String()
+	}
+	mu.Unlock()
+	return mustJSON(out)
 }
 
 // StartVPN runs the tunnel in VPN mode (Windows, administrator only); see mobile.StartVPN.

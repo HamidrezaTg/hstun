@@ -65,6 +65,14 @@
     <string name="server_is">سرور: %1$s</string>
     <string name="mode">حالت</string>
     <string name="proxy_port">درگاه پروکسی محلی</string>
+    <string name="stat_proxy_auth">نام کاربری %1$s · گذرواژه %2$s (در هر اتصال تازه)</string>
+    <string name="copy_proxy">رونوشت تنظیمات پروکسی</string>
+    <string name="proxy_port_random">درگاه تصادفی</string>
+    <string name="proxy_port_hint">خالی: در هر اتصال یک درگاه تصادفی تازه، تا برنامه‌های دیگر پروکسی را در درگاهی شناخته‌شده پیدا نکنند. درگاه ثابت را آسان‌تر می‌توان در برنامه‌های دیگر گذاشت، ولی هر برنامه‌ای می‌تواند آن را پیدا کند.</string>
+    <string name="proxy_auth">نام کاربری و گذرواژه بخواهد</string>
+    <string name="proxy_auth_hint">در هر اتصال تازه ساخته می‌شوند و در صفحهٔ اصلی دیده می‌شوند. بدون آن‌ها هر برنامه‌ای روی این دستگاه می‌تواند از تونل استفاده کند و نشانی سرور شما را بفهمد.</string>
+    <string name="split_none_error">هیچ‌کدام از برنامه‌های انتخاب‌شده نصب نیست: برای این نمایه برنامه انتخاب کنید، یا بگذارید همهٔ برنامه‌ها از تونل استفاده کنند.</string>
+    <string name="vpn_blocking">اینترنت برای برنامه‌های این VPN بسته است تا دوباره وصل شوید یا اتصال را قطع کنید.</string>
     <string name="split">برنامه‌هایی که از تونل استفاده می‌کنند</string>
     <string name="split_all">همهٔ برنامه‌ها</string>
     <string name="split_only">فقط برنامه‌های انتخاب‌شده</string>

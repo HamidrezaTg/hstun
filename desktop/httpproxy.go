@@ -18,19 +18,20 @@ import (
 // absolute-URI requests for HTTP, each carried through the core's SOCKS5
 // proxy (so it uses exactly the tunnel's rules). Only for 127.0.0.1.
 type httpProxy struct {
-	l     net.Listener
-	socks string
-	wg    sync.WaitGroup
-	mu    sync.Mutex
-	conns map[net.Conn]struct{}
+	l          net.Listener
+	socks      string
+	user, pass string // the SOCKS5's credentials, if it wants them
+	wg         sync.WaitGroup
+	mu         sync.Mutex
+	conns      map[net.Conn]struct{}
 }
 
-func startHTTPProxy(listen, socks string) (*httpProxy, error) {
+func startHTTPProxy(listen, socks, user, pass string) (*httpProxy, error) {
 	l, err := net.Listen("tcp", listen)
 	if err != nil {
 		return nil, fmt.Errorf("http proxy: %w", err)
 	}
-	h := &httpProxy{l: l, socks: socks, conns: map[net.Conn]struct{}{}}
+	h := &httpProxy{l: l, socks: socks, user: user, pass: pass, conns: map[net.Conn]struct{}{}}
 	h.wg.Add(1)
 	go h.serve()
 	return h, nil
@@ -96,7 +97,7 @@ func (h *httpProxy) handle(c net.Conn) {
 }
 
 func (h *httpProxy) connect(c net.Conn, br *bufio.Reader, req *http.Request) {
-	up, err := dialSOCKS(h.socks, req.Host)
+	up, err := dialSOCKSAuth(h.socks, req.Host, h.user, h.pass)
 	if err != nil {
 		_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
 		return
@@ -124,7 +125,7 @@ func (h *httpProxy) forward(c net.Conn, req *http.Request) bool {
 	if _, _, err := net.SplitHostPort(host); err != nil {
 		host = net.JoinHostPort(strings.Trim(host, "[]"), "80")
 	}
-	up, err := dialSOCKS(h.socks, host)
+	up, err := dialSOCKSAuth(h.socks, host, h.user, h.pass)
 	if err != nil {
 		_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
 		return true
@@ -158,7 +159,10 @@ func closeWrite(c net.Conn) {
 }
 
 // dialSOCKS opens a connection to target ("host:port") through a SOCKS5 proxy without authentication.
-func dialSOCKS(proxy, target string) (net.Conn, error) {
+func dialSOCKS(proxy, target string) (net.Conn, error) { return dialSOCKSAuth(proxy, target, "", "") }
+
+// dialSOCKSAuth is dialSOCKS with username/password authentication (RFC 1929) when user is set.
+func dialSOCKSAuth(proxy, target, user, pass string) (net.Conn, error) {
 	host, ps, err := net.SplitHostPort(target)
 	if err != nil {
 		return nil, err
@@ -173,15 +177,35 @@ func dialSOCKS(proxy, target string) (net.Conn, error) {
 	}
 	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
 	fail := func(e error) (net.Conn, error) { c.Close(); return nil, e }
-	if _, err := c.Write([]byte{5, 1, 0}); err != nil {
+	method := byte(0)
+	if user != "" {
+		method = 2
+	}
+	if _, err := c.Write([]byte{5, 1, method}); err != nil {
 		return fail(err)
 	}
 	var b [4]byte
 	if _, err := io.ReadFull(c, b[:2]); err != nil {
 		return fail(err)
 	}
-	if b[0] != 5 || b[1] != 0 {
+	if b[0] != 5 || b[1] != method {
 		return fail(errors.New("socks5: no acceptable method"))
+	}
+	if user != "" {
+		if len(user) > 255 || len(pass) > 255 {
+			return fail(errors.New("socks5: credentials too long"))
+		}
+		a := append([]byte{1, byte(len(user))}, user...)
+		a = append(append(a, byte(len(pass))), pass...)
+		if _, err := c.Write(a); err != nil {
+			return fail(err)
+		}
+		if _, err := io.ReadFull(c, b[:2]); err != nil {
+			return fail(err)
+		}
+		if b[1] != 0 {
+			return fail(errors.New("socks5: authentication failed"))
+		}
 	}
 	req := []byte{5, 1, 0}
 	if ip := net.ParseIP(host); ip != nil && ip.To4() != nil {

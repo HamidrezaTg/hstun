@@ -23,7 +23,8 @@ Examples: `deploy/server.example.toml` and `deploy/client.example.toml` (reverse
 Rules enforced by `hstun check`: an entry's forwards need `listen` and no `target`,
 an exit's need `target` and no `listen`; `[socks]` only on an entry, `[socks_exit]`
 only on an exit; SOCKS5 and admin listeners must be loopback (SOCKS only with
-`allow_public = true` otherwise).
+`allow_public = true` otherwise). `[socks]` `username` and `password` (together, 1 to 255 bytes each) make the SOCKS5
+listener require username/password authentication (RFC 1929); without them every local program can use it.
 
 Server (`deploy/server.example.toml`): `role`, `listen`, `tls_cert`/`tls_key`, `carriers`,
 `ws_path`/`http_path` (set your own; anything else is answered by the decoy site), `decoy_dir` (a static site, its `404.html`
@@ -167,8 +168,9 @@ core) that leaves these zero gets `udp = "dns"` and no UDP limits; `hstun check`
 
 The entry offers SOCKS5 `UDP ASSOCIATE` (RFC 1928) on its `[socks]` listener when the exit announced UDP; otherwise the request
 gets "command not supported" (as before). The relay socket is bound next to the SOCKS listener and accepts datagrams only from
-the IP of the TCP control connection (and the port the client named, or the first one it uses); fragmented datagrams
-(`FRAG != 0`) are dropped. The association ends with the control connection or after `idle_timeout` without a datagram.
+the IP of the TCP control connection and the port the client named. A client that names port 0 gets the first sender of that
+IP; a datagram from another port of the same IP then ends the association, because on loopback every local program has that IP
+and one of them is racing the client for the relay. Fragmented datagrams (`FRAG != 0`) are dropped. The association ends with the control connection or after `idle_timeout` without a datagram.
 
 On the exit an association ends after 10 s without traffic when it carries only DNS, 60 s otherwise, 5 min when the entry
 marks it realtime (a call, see below). `/stats` lists per key or user under `udp`: `associations`, `active`,

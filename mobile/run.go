@@ -72,7 +72,11 @@ func start(profileJSON string, open tunOpener, prot Protector) error {
 	mu.Lock()
 	cur = in
 	mu.Unlock()
-	log.Info("hstun started", "server", cfg.Client.Server, "carrier", cfg.Client.Carrier, "vpn", open != nil, "proxy", p.ProxyListen)
+	proxy := ""
+	if a := c.SocksAddr(); a != nil {
+		proxy = a.String()
+	}
+	log.Info("hstun started", "server", cfg.Client.Server, "carrier", cfg.Client.Carrier, "vpn", open != nil, "proxy", proxy, "proxy_auth", p.ProxyUser != "")
 	return nil
 }
 
@@ -93,6 +97,22 @@ func Stop() {
 	case <-in.done:
 	case <-time.After(5 * time.Second):
 	}
+}
+
+// ProxyAddr returns the address the proxy mode's SOCKS5 listens on
+// ("127.0.0.1:port", the real port when the profile asked for port 0), or ""
+// when no proxy runs.
+func ProxyAddr() string {
+	mu.Lock()
+	in := cur
+	mu.Unlock()
+	if in == nil {
+		return ""
+	}
+	if a := in.c.SocksAddr(); a != nil {
+		return a.String()
+	}
+	return ""
 }
 
 // Running reports whether a tunnel is started.

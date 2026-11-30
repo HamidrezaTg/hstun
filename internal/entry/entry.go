@@ -140,7 +140,7 @@ func (e *Entry) serveSocks(ctx context.Context, l net.Listener) {
 		netx.Tune(c)
 		go func() {
 			_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-			cmd, addr, err := socks5.ReadCommand(c)
+			cmd, addr, err := socks5.ReadCommandAuth(c, e.socksAuth())
 			if err != nil {
 				_ = c.Close()
 				return
@@ -171,6 +171,14 @@ func (e *Entry) serveSocks(ctx context.Context, l net.Listener) {
 			netx.Pipe(c, st, e.idle)
 		}()
 	}
+}
+
+// socksAuth is the credentials the SOCKS5 listener requires, or nil.
+func (e *Entry) socksAuth() *socks5.Auth {
+	if e.socks.Username == "" {
+		return nil
+	}
+	return &socks5.Auth{User: e.socks.Username, Pass: e.socks.Password}
 }
 
 // OpenForTest opens a forward stream by name; it exists for the loopback tests.

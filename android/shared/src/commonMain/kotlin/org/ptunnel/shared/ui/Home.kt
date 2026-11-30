@@ -55,6 +55,7 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl,
     val status by CoreState.status.collectAsState()
     val vpnAlive by AppState.vpnAlive.collectAsState()
     val proxyAlive by AppState.proxyAlive.collectAsState()
+    val proxy by AppState.proxy.collectAsState()
     val profiles by Store.profiles.collectAsState()
     val selectedId by Store.selected.collectAsState()
     val profile = profiles.firstOrNull { it.id == selectedId } ?: profiles.firstOrNull()
@@ -124,7 +125,16 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl,
                             )
                         }
                     }
-                    if (profile.mode == Mode.PROXY) Text(str("stat_proxy", profile.proxyPort))
+                    if (profile.mode == Mode.PROXY) proxy?.let { ps ->
+                        Text(str("stat_proxy", ps.socksPort))
+                        if (ps.user.isNotEmpty()) {
+                            Text(str("stat_proxy_auth", ltr(ps.user), ltr(ps.pass)), style = MaterialTheme.typography.bodySmall)
+                        }
+                        TextButton(onClick = {
+                            val auth = if (ps.user.isEmpty()) "" else "${ps.user}:${ps.pass}@"
+                            pf.copyText("proxy", "socks5://${auth}127.0.0.1:${ps.socksPort}")
+                        }) { Text(str("copy_proxy")) }
+                    }
                     Text(str("stat_uptime", status.uptime / 60, status.uptime % 60))
                 }
             }
@@ -181,7 +191,8 @@ private fun ProfileCard(p: Profile, onClick: () -> Unit) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(p.name, style = MaterialTheme.typography.titleMedium)
             if (p.server.isNotEmpty()) Text(str("server_is", ltr(p.server)), style = MaterialTheme.typography.bodyMedium)
-            val mode = if (p.mode == Mode.VPN) str("mode_vpn") else str("mode_proxy") + " · " + ltr("127.0.0.1:${p.proxyPort}")
+            val port = if (p.proxyPort == 0) str("proxy_port_random") else ltr("127.0.0.1:${p.proxyPort}")
+            val mode = if (p.mode == Mode.VPN) str("mode_vpn") else str("mode_proxy") + " · " + port
             Text(str("mode_is", mode), style = MaterialTheme.typography.bodyMedium)
             val carrier = when (p.carrier) {
                 "" -> str("default_value")

@@ -16,6 +16,15 @@ enum class Split { ALL, ONLY_SELECTED, ALL_EXCEPT_SELECTED }
 @OptIn(ExperimentalUuidApi::class)
 private fun newId(): String = Uuid.random().toString()
 
+/** The local SOCKS5's username and password for one session (Uuid.random is a CSPRNG on every platform). */
+data class ProxyCredentials(val user: String, val pass: String) {
+    companion object {
+        @OptIn(ExperimentalUuidApi::class)
+        fun random(): ProxyCredentials =
+            ProxyCredentials("pt" + Uuid.random().toHexString().take(8), Uuid.random().toHexString())
+    }
+}
+
 /**
  * One exit the user can connect to. [code] is the hstun-pair: code from the exit's operator; it holds the
  * user's key, so profiles are stored encrypted (see [Store]). Empty strings mean "the code's / the core's default".
@@ -32,7 +41,13 @@ data class Profile(
     /** CDN edge addresses to dial instead of resolving the server name ("ip:443,ip:443"); empty = the code's list or the name. */
     val connect: String = "",
     val mode: Mode = Mode.VPN,
-    val proxyPort: Int = 10808,
+    /** Proxy mode's SOCKS5 port; 0 = a random one at every connect, so other apps cannot find it at a well-known port. */
+    val proxyPort: Int = 0,
+    /**
+     * Proxy mode: the SOCKS5 asks for a username and password, new ones at every connect (shown in the app), so other
+     * apps on the device cannot use the tunnel or learn the exit's address through it.
+     */
+    val proxyAuth: Boolean = true,
     val split: Split = Split.ALL,
     val apps: Set<String> = emptySet(),
     /** "auto": UDP (and DNS as UDP) when the exit carries it; "off": never. */
@@ -42,8 +57,8 @@ data class Profile(
     /** Desktop, proxy mode: point the Windows system proxy at this profile's proxies while connected. */
     val systemProxy: Boolean = false,
 ) {
-    /** The profile JSON the Go core reads (mobile/mobile.go). */
-    fun coreJson(): String = buildJsonObject {
+    /** The profile JSON the Go core reads (mobile/mobile.go); [creds] are the proxy mode's for this session. */
+    fun coreJson(creds: ProxyCredentials? = null): String = buildJsonObject {
         put("code", code)
         if (carrier.isNotEmpty()) put("carrier", carrier)
         if (fingerprint.isNotEmpty()) put("fingerprint", fingerprint)
@@ -51,6 +66,7 @@ data class Profile(
         if (dns.isNotEmpty()) put("dns", dns)
         if (connect.isNotEmpty()) put("connect", connect)
         if (mode == Mode.PROXY) put("proxy_listen", "127.0.0.1:$proxyPort")
+        if (mode == Mode.PROXY && creds != null) { put("proxy_user", creds.user); put("proxy_pass", creds.pass) }
         if (udp != UDP_AUTO) put("udp", udp)
         if (quic != QUIC_BLOCK) put("quic", quic)
     }.toString()
@@ -63,6 +79,7 @@ data class Profile(
         put("udp", udp); put("quic", quic)
         // only when set, so profiles saved by the Android app stay exactly as they were
         if (systemProxy) put("systemProxy", true)
+        if (!proxyAuth) put("proxyAuth", false)
     }
 
     companion object {
@@ -84,13 +101,16 @@ data class Profile(
                 dns = o.str("dns"),
                 connect = o.str("connect"),
                 mode = runCatching { Mode.valueOf(o.str("mode")) }.getOrDefault(Mode.VPN),
-                proxyPort = if (o.containsKey("proxyPort")) o.int("proxyPort") else 10808,
+                // a saved port stays (apps may be set up with it); new profiles get 0, a random port per session
+                proxyPort = if (o.containsKey("proxyPort")) o.int("proxyPort") else 0,
                 split = runCatching { Split.valueOf(o.str("split")) }.getOrDefault(Split.ALL),
                 apps = buildSet { if (apps != null) for (i in 0 until apps.size) add(apps.strAt(i)) },
                 // profiles saved before 0.3.0 have neither key: the defaults
                 udp = if (o.str("udp") == UDP_OFF) UDP_OFF else UDP_AUTO,
                 quic = if (o.str("quic") == QUIC_ALLOW) QUIC_ALLOW else QUIC_BLOCK,
                 systemProxy = o.bool("systemProxy"),
+                // older profiles have no key: authentication on, as for new ones
+                proxyAuth = if (o.containsKey("proxyAuth")) o.bool("proxyAuth") else true,
             )
         }
     }

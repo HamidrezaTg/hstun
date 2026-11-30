@@ -18,6 +18,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.hstun.mobile.Protector
 import org.ptunnel.shared.core.AppState
+import org.ptunnel.android.R
 import org.ptunnel.android.core.Core
 import org.ptunnel.shared.core.Phase
 import org.ptunnel.shared.data.Profile
@@ -66,8 +67,14 @@ class PTunnelVpnService : VpnService() {
         return START_STICKY
     }
 
+    /**
+     * Brings up the VPN for [p]. The new interface is established before the old one is closed: Android swaps them
+     * without a gap (VpnService.Builder.establish), so a profile switch or restart sends nothing outside the tunnel
+     * (audit F3-03). If the start fails, the interface stays up with no core behind it: every app's traffic goes into it
+     * and is dropped, as with "Block connections without VPN", until the user connects again or disconnects.
+     */
     private fun connect(p: Profile) {
-        stopCore()
+        val old = tun
         profile = p
         try {
             val b = Builder().setSession(p.name).setMtu(MTU)
@@ -77,11 +84,23 @@ class PTunnelVpnService : VpnService() {
             runCatching { b.addAddress("fd00:233::2", 126); b.addRoute("::", 0) } // refused by the core: no IPv6 leak
             if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
             when (p.split) {
-                Split.ONLY_SELECTED -> p.apps.filter { it != packageName }.forEach { runCatching { b.addAllowedApplication(it) } }
+                Split.ONLY_SELECTED -> {
+                    var added = 0
+                    for (app in p.apps.filter { it != packageName }) {
+                        runCatching { b.addAllowedApplication(app) }
+                            .onSuccess { added++ }
+                            .onFailure { Core.addLog("split: $app is not installed, left out") }
+                    }
+                    // no allowed app at all would make Android route every app into the VPN (audit F3-08)
+                    if (added == 0) throw IllegalStateException(getString(R.string.split_none_error))
+                }
                 Split.ALL_EXCEPT_SELECTED -> (p.apps + packageName).forEach { runCatching { b.addDisallowedApplication(it) } }
                 Split.ALL -> b.addDisallowedApplication(packageName)
             }
             val fd = b.establish() ?: throw IllegalStateException("the VPN permission was withdrawn")
+            // the new interface carries the traffic now; the old core and descriptor can go
+            stopCore(closeTun = false)
+            if (old != null) runCatching { old.close() }
             tun = fd
             Core.protector = protector
             Core.start(p.coreJson(), fd.fd, protector)
@@ -89,9 +108,14 @@ class PTunnelVpnService : VpnService() {
             watchNetwork()
             startTicker(p)
         } catch (e: Exception) {
-            Core.addLog("start failed: ${e.message}")
-            Core.setPhase(Phase.FAILED, p.id, e.message)
-            stopCore()
+            stopCore(closeTun = false)
+            // keep blocking: the interface that is up (the new one, or the old one if the new one never came) stays,
+            // with nothing reading it
+            val holding = tun ?: old
+            tun = holding
+            val msg = (e.message ?: "error") + if (holding != null) " · " + getString(R.string.vpn_blocking) else ""
+            Core.addLog("start failed: $msg")
+            Core.setPhase(Phase.FAILED, p.id, msg)
             update(p)
         }
     }
@@ -129,13 +153,15 @@ class PTunnelVpnService : VpnService() {
         netCallback = cb
     }
 
-    private fun stopCore() {
+    /** Stops the core; with [closeTun] also the interface (the VPN ends when it closes; the core never closes it). */
+    private fun stopCore(closeTun: Boolean = true) {
         ticker?.cancel()
         Core.protector = null
         runCatching { Core.stop() }
-        // the core does not close the TUN descriptor; the VPN ends when this closes
-        runCatching { tun?.close() }
-        tun = null
+        if (closeTun) {
+            runCatching { tun?.close() }
+            tun = null
+        }
         netCallback?.let { cb -> runCatching { (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(cb) } }
         netCallback = null
     }

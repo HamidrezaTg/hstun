@@ -56,6 +56,11 @@ func ptn_start_vpn(profile, options *C.char) *C.char {
 	return out(desktop.StartVPN(in(profile), in(options)))
 }
 
+// ptn_proxy_info: where the proxy mode listens, {"socks": "127.0.0.1:port", "http": "127.0.0.1:port"}.
+//
+//export ptn_proxy_info
+func ptn_proxy_info() *C.char { return out(desktop.ProxyInfo()) }
+
 //export ptn_stop
 func ptn_stop() { desktop.Stop() }
 

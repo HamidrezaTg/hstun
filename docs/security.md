@@ -170,10 +170,30 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
   datagrams sent per second (`max_udp_pps_per_key`, default 2000), at most 256 destinations per association, bandwidth
   in `max_mbit_per_key`. Frames are length-prefixed (u16) and parsed with caps (fuzz test `FuzzUDPFrame`); queues are
   bounded (64 datagrams / 64 KB per direction, the oldest is dropped), so a slow reader cannot grow memory or block the mux.
-  On the entry, the SOCKS5 UDP relay accepts datagrams only from the control connection's IP (and one port) and drops
-  fragments; it closes with the control connection.
-- **Local services:** SOCKS5 (no auth) and `/stats` only bind loopback unless
-  explicitly overridden. Key files must be 0600; keys are never printed or logged.
+  On the entry, the SOCKS5 UDP relay accepts datagrams only from the control connection's IP and the port the client named;
+  a client that named port 0 gets the first sender, and a second sender of that IP ends the association (on loopback every
+  local program has the IP). It drops fragments and closes with the control connection.
+- **Local services:** SOCKS5 and `/stats` only bind loopback unless explicitly overridden. `[socks]` `username`/`password`
+  make the SOCKS5 require RFC 1929 authentication. Key files must be 0600; keys are never printed or logged, and carrier
+  dial errors have the URL's path (the secret `ws_path`/`http_path`) replaced by `/…` before they reach a log.
+- **Device apps (PTunnel):**
+  - Proxy mode: a random port at every connect (unless the profile fixes one) and SOCKS5 username/password made per session
+    (shown in the app); without them any app on the phone, or any program of any user on the PC, can use the tunnel and learn
+    the exit's address through it. The desktop's HTTP proxy (for the Windows system proxy, which cannot hand browsers
+    credentials) has no authentication: it is on 127.0.0.1 and a per-session port only, so a local program that scans the
+    ports can still use it. "Use as the Windows system proxy" also turns WPAD auto-detect off while connected.
+  - Android VPN mode: a restart or profile switch establishes the new interface before the old one closes (no clear-text
+    gap); a failed start keeps the interface up with nothing behind it, so traffic is dropped, not sent in clear, until the
+    user connects again or disconnects. For full protection turn on Android's "Always-on VPN" and "Block connections without
+    VPN" for PTunnel (Settings › Network › VPN). "Only the chosen apps" with no installed app refuses to connect. The Quick
+    Settings tile needs the phone unlocked.
+  - Windows VPN mode: Windows Filtering Platform filters (dynamic session: gone when the app stops or crashes) block DNS
+    (UDP/TCP 53, DoT 853) on every interface except the Wintun adapter, loopback and PTunnel's own sockets; if they cannot
+    be set, the VPN mode does not start. DNS over HTTPS (443) of programs that bring their own resolver is not blocked,
+    it goes through the tunnel like other traffic. The packaged app loads its DLLs only from its install directory.
+  - Not done yet: filtering private/loopback answers from the exit's DNS (rebinding by a hostile exit), checking the
+    owner (Windows user) of connections to the local HTTP proxy, and the Android network callback following only the
+    default network.
 - **Not a goal:** hiding that tunnelling happens, or defeating traffic analysis.
   One shared key per peer pair: use a different key (several `secret_files`)
   per exit host so one compromised host does not share a key with the others.

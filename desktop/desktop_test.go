@@ -147,8 +147,14 @@ type fakeStore struct {
 }
 
 func (f *fakeStore) read() (proxyValues, error) { return f.v, nil }
-func (f *fakeStore) write(v proxyValues) error  { f.v = v; return nil }
-func (f *fakeStore) refresh()                   { f.refreshed++ }
+func (f *fakeStore) write(v proxyValues) error {
+	if v.AutoDetect == nil { // as the registry store: no value = the blob is left alone
+		v.AutoDetect = f.v.AutoDetect
+	}
+	f.v = v
+	return nil
+}
+func (f *fakeStore) refresh() { f.refreshed++ }
 
 func TestSysProxySetAndRestore(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "PTunnel", "sysproxy-backup.json")
@@ -156,13 +162,16 @@ func TestSysProxySetAndRestore(t *testing.T) {
 	backupPath = func() (string, error) { return p, nil }
 	defer func() { backupPath = old }()
 
-	zero, srv, pac := uint32(0), "corp:8080", "http://corp/pac"
-	st := &fakeStore{v: proxyValues{ProxyEnable: &zero, ProxyServer: &srv, AutoConfigURL: &pac}}
+	zero, srv, pac, on := uint32(0), "corp:8080", "http://corp/pac", true
+	st := &fakeStore{v: proxyValues{ProxyEnable: &zero, ProxyServer: &srv, AutoConfigURL: &pac, AutoDetect: &on}}
 	if err := setSysProxy(st, "127.0.0.1:10809", "127.0.0.1:10808"); err != nil {
 		t.Fatal(err)
 	}
 	if *st.v.ProxyEnable != 1 || *st.v.ProxyServer != "http=127.0.0.1:10809;https=127.0.0.1:10809;socks=127.0.0.1:10808" || st.v.AutoConfigURL != nil {
 		t.Fatalf("set: %+v", st.v)
+	}
+	if st.v.AutoDetect == nil || *st.v.AutoDetect {
+		t.Fatal("WPAD auto-detect left on while the system proxy is set (audit F3-06)")
 	}
 	if !sysProxyActive() {
 		t.Fatal("not active after set")
@@ -174,7 +183,7 @@ func TestSysProxySetAndRestore(t *testing.T) {
 	if err := restoreSysProxy(st); err != nil {
 		t.Fatal(err)
 	}
-	if *st.v.ProxyEnable != 0 || *st.v.ProxyServer != srv || *st.v.AutoConfigURL != pac || st.v.ProxyOverride != nil {
+	if *st.v.ProxyEnable != 0 || *st.v.ProxyServer != srv || *st.v.AutoConfigURL != pac || st.v.ProxyOverride != nil || !*st.v.AutoDetect {
 		t.Fatalf("restore: %+v", st.v)
 	}
 	if sysProxyActive() {
@@ -190,5 +199,76 @@ func TestSysProxySetAndRestore(t *testing.T) {
 	}
 	if !strings.Contains(proxyOverride, "<local>") {
 		t.Fatal("override lost <local>")
+	}
+}
+
+func TestConnectionBlobAutoDetect(t *testing.T) {
+	// version 0x46, counter 7, flags DIRECT|AUTO_DETECT, then empty strings
+	b := []byte{0x46, 0, 0, 0, 7, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	if on, ok := blobAutoDetect(b); !ok || !on {
+		t.Fatal("auto-detect not read")
+	}
+	off := setBlobAutoDetect(b, false)
+	if on, _ := blobAutoDetect(off); on || off[8] != 1 || off[4] != 8 {
+		t.Fatalf("clear: % x", off)
+	}
+	if b[8] != 9 {
+		t.Fatal("the input was changed")
+	}
+	if back := setBlobAutoDetect(off, true); back[8] != 9 || back[4] != 9 {
+		t.Fatalf("set: % x", back)
+	}
+	if setBlobAutoDetect(b[:10], false) != nil {
+		t.Fatal("a short blob was changed")
+	}
+}
+
+// Audit F3-02: the app's proxy mode on random ports with SOCKS5 credentials; the
+// HTTP proxy authenticates to the SOCKS5 itself.
+func TestProxyModeRandomPortsAndSocksAuth(t *testing.T) {
+	code, stop, err := localexit.Start(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	org := origin(t)
+	prof, _ := json.Marshal(map[string]any{"code": code, "proxy_listen": "127.0.0.1:0", "http_listen": "127.0.0.1:0",
+		"proxy_user": "ptunnel", "proxy_pass": "per-session-secret"})
+	if e := Start(string(prof)); e != "" {
+		t.Fatal(e)
+	}
+	defer Stop()
+	waitSessions(t)
+	var info map[string]string
+	if err := json.Unmarshal([]byte(ProxyInfo()), &info); err != nil || strings.HasSuffix(info["socks"], ":0") || strings.HasSuffix(info["http"], ":0") || info["socks"] == "" || info["http"] == "" {
+		t.Fatalf("proxy info: %v %v", info, err)
+	}
+	if c, err := dialSOCKS(info["socks"], org); err == nil {
+		c.Close()
+		t.Fatal("the SOCKS5 let a client without credentials in")
+	}
+	if c, err := dialSOCKSAuth(info["socks"], org, "ptunnel", "wrong"); err == nil {
+		c.Close()
+		t.Fatal("the SOCKS5 let a wrong password in")
+	}
+	c, err := dialSOCKSAuth(info["socks"], org, "ptunnel", "per-session-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	pu, _ := url.Parse("http://" + info["http"])
+	hc := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}, Timeout: 10 * time.Second}
+	r, err := hc.Get("http://" + org + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	if string(b) != "origin-ok" {
+		t.Fatalf("http proxy: %q", b)
+	}
+	Stop()
+	if ProxyInfo() != "{}" {
+		t.Fatalf("proxy info after Stop: %s", ProxyInfo())
 	}
 }

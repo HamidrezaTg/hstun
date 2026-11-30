@@ -114,13 +114,14 @@ private fun OpenImageButton(setCode: (String) -> Unit) {
 @Composable
 private fun DesktopModeExtras(p: Profile, set: (Profile) -> Unit) {
     if (p.mode == Mode.PROXY) {
-        Text(str("desktop_http_proxy", Tunnel.httpPort(p)), style = MaterialTheme.typography.bodySmall)
+        val http = Tunnel.httpPort(p)
+        Text(if (http == 0) str("desktop_http_proxy_random") else str("desktop_http_proxy", http), style = MaterialTheme.typography.bodySmall)
         if (NativeCore.isWindows) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = p.systemProxy, onCheckedChange = { set(p.copy(systemProxy = it)) })
                 Text(str("desktop_sysproxy"))
             }
-            Text(str("desktop_sysproxy_hint", Tunnel.httpPort(p), p.proxyPort), style = MaterialTheme.typography.bodySmall)
+            Text(str("desktop_sysproxy_hint"), style = MaterialTheme.typography.bodySmall)
         }
     } else {
         Text(str("desktop_vpn_hint"), style = MaterialTheme.typography.bodySmall)
@@ -131,8 +132,10 @@ private fun DesktopModeExtras(p: Profile, set: (Profile) -> Unit) {
 private fun DesktopHomeExtras(p: Profile) {
     val port by Tunnel.sysProxyPort.collectAsState()
     val alive by AppState.proxyAlive.collectAsState()
-    if (alive && p.mode == Mode.PROXY) {
-        Text(str("desktop_http_proxy", Tunnel.httpPort(p)), style = MaterialTheme.typography.bodyMedium)
+    val session by AppState.proxy.collectAsState()
+    val http = session?.httpPort ?: 0
+    if (alive && p.mode == Mode.PROXY && http > 0) {
+        Text(str("desktop_http_proxy", http), style = MaterialTheme.typography.bodyMedium)
     }
     port?.let { Text(str("desktop_sysproxy_on", it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
 }

@@ -7,7 +7,11 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-const internetSettings = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
+const (
+	internetSettings = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
+	connections      = internetSettings + `\Connections`
+	connBlob         = "DefaultConnectionSettings"
+)
 
 var (
 	wininet           = windows.NewLazySystemDLL("wininet.dll")
@@ -42,7 +46,43 @@ func (regStore) read() (proxyValues, error) {
 		return &s
 	}
 	v.ProxyServer, v.ProxyOverride, v.AutoConfigURL = str("ProxyServer"), str("ProxyOverride"), str("AutoConfigURL")
+	if b, err := readBlob(); err == nil {
+		if on, ok := blobAutoDetect(b); ok {
+			v.AutoDetect = &on
+		}
+	}
 	return v, nil
+}
+
+func readBlob() ([]byte, error) {
+	k, err := registry.OpenKey(registry.CURRENT_USER, connections, registry.QUERY_VALUE)
+	if err != nil {
+		return nil, err
+	}
+	defer k.Close()
+	b, _, err := k.GetBinaryValue(connBlob)
+	return b, err
+}
+
+// writeAutoDetect sets the WPAD flag in DefaultConnectionSettings; no blob = nothing to change.
+func writeAutoDetect(on bool) error {
+	b, err := readBlob()
+	if err != nil {
+		return nil
+	}
+	nb := setBlobAutoDetect(b, on)
+	if nb == nil {
+		return nil
+	}
+	if cur, _ := blobAutoDetect(b); cur == on {
+		return nil
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, connections, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+	return k.SetBinaryValue(connBlob, nb)
 }
 
 func (regStore) write(v proxyValues) error {
@@ -72,6 +112,9 @@ func (regStore) write(v proxyValues) error {
 		} else if err := k.SetStringValue(name, *s); err != nil {
 			return err
 		}
+	}
+	if v.AutoDetect != nil {
+		return writeAutoDetect(*v.AutoDetect)
 	}
 	return nil
 }
