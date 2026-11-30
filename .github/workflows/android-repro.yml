@@ -1,0 +1,78 @@
+name: android-repro
+# Reproducible-build check for PTunnel (what F-Droid needs to ship the maintainer's signature): build the AAR and
+# the unsigned release APKs twice, from two clean checkouts in different directories with different time zones,
+# umasks and locales, and compare them byte for byte. On a difference it lists the zip entries that differ.
+on:
+  push:
+    tags: ['ptunnel-*']
+  pull_request:
+    paths: ['android/**', 'mobile/**', 'scripts/build-aar.sh', 'go.mod', 'go.sum', '.github/workflows/android-repro.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  repro:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: a
+      - uses: actions/checkout@v4
+        with:
+          path: second/build/tree
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: a/android/.go-version
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-disabled: true
+      - name: NDK (the release version)
+        run: |
+          ndk=$(cat a/android/fdroid/NDK_VERSION)
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >>"$GITHUB_ENV"
+      - name: Build 1
+        run: |
+          cd a
+          export GOCACHE="$RUNNER_TEMP/gocache1" GOMODCACHE="$RUNNER_TEMP/gomod1"
+          scripts/build-aar.sh
+          gradle -p android --no-daemon --no-build-cache --gradle-user-home "$RUNNER_TEMP/gradle1" \
+            -Pptunnel.androidOnly=true :androidApp:assembleRelease
+      - name: Build 2 (other directory, caches, time zone, umask, locale)
+        run: |
+          umask 077
+          cd second/build/tree
+          export TZ=Asia/Tehran LC_ALL=C.UTF-8 GOCACHE="$RUNNER_TEMP/gocache2" GOMODCACHE="$RUNNER_TEMP/gomod2"
+          scripts/build-aar.sh
+          gradle -p android --no-daemon --no-build-cache --gradle-user-home "$RUNNER_TEMP/gradle2" \
+            -Pptunnel.androidOnly=true :androidApp:assembleRelease
+      - name: Compare
+        run: |
+          fail=0
+          cmp_zip() { # $1 $2: two zip files; print the entries whose CRC or size differ
+            diff <(unzip -v "$1" | awk 'NR>3 && $1 ~ /^[0-9]+$/ {print $7, $1, $8}' | sort) \
+                 <(unzip -v "$2" | awk 'NR>3 && $1 ~ /^[0-9]+$/ {print $7, $1, $8}' | sort) || true
+          }
+          one=a/android/androidApp; two=second/build/tree/android/androidApp
+          for f in libs/hstun-core.aar $(cd "$one" && ls build/outputs/apk/release/*.apk); do
+            h1=$(sha256sum "$one/$f" | cut -d' ' -f1); h2=$(sha256sum "$two/$f" | cut -d' ' -f1)
+            if [ "$h1" = "$h2" ]; then
+              echo "same      $h1  $f"
+            else
+              fail=1
+              echo "::error::$f differs ($h1 vs $h2); entries that differ (crc size name):"
+              cmp_zip "$one/$f" "$two/$f"
+            fi
+          done
+          if [ $fail = 1 ]; then
+            # inside the AAR, the native libraries are the usual suspects
+            mkdir -p x1 x2 && unzip -q -o "$one/libs/hstun-core.aar" -d x1 && unzip -q -o "$two/libs/hstun-core.aar" -d x2
+            for so in $(cd x1 && find . -name '*.so'); do cmp -s "x1/$so" "x2/$so" || echo "differs: AAR $so"; done
+            exit 1
+          fi
