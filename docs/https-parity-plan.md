@@ -15,12 +15,12 @@ Open:
 | Gap | Why it matters |
 |---|---|
 | ~~The hello copies Chrome 133 while Chrome is now 157: no ALPS, no `0xCA34`, a signature-algorithm list without Chrome's GREASE value and its three new entries~~ (closed 2026-11-29 for the ws carrier: Phase 1) | JA4_a reads `1515h1` against Chrome's `1517h2`, JA4_c is constant where Chrome's varies |
-| ALPN is `http/1.1` only | a browser fetch offers `h2, http/1.1` |
+| ~~ALPN is `http/1.1` only~~ (closed 2026-11-29 for the http and chunk carriers: Phase 2, `http2 = auto`) | a browser fetch offers `h2, http/1.1` |
 | The chunk carrier makes 13-31 short TLS connections per second | a browser reuses a few connections |
 | The decoy is a tiny page | a real site has assets, `robots.txt`, `favicon.ico` |
 | Port and IP of the exit are not a clean 443 website | operational |
 | TLS-in-TLS record pattern of carried HTTPS | visible to a size classifier |
-| HTTP/2 behaviour of the front is only checked with curl | no reference trace of a browser yet |
+| HTTP/2 behaviour of the front is only checked with curl | ~~no reference trace of a browser yet~~ Chrome's client side is captured (2026-11-29); the front's answers are not compared yet |
 
 ## Phase 0: ground truth and a repeatable benchmark (about 1 day, no product code)
 
@@ -35,7 +35,9 @@ Open:
 Status (2026-11-29): the hello part is done. `scripts/capture-chrome-hello.sh` captures 24 hellos per connection type from the local Chrome
 (headless, throwaway profile, a loopback capture server, every other name unresolvable); the samples are in `internal/carrier/profiles/chrome158/`.
 `go run ./cmd/hellotool diff REF.hex [OTHER.hex]` prints the structural table (parser and JA4 in `internal/tlshello`; it replaces the planned
-`wire-compare.py` for hellos), `go run ./cmd/hellotool hstun -fp chrome` dumps hstun's own hellos. Not done yet: (c) HTTP/2 SETTINGS and (e) the
+`wire-compare.py` for hellos), `go run ./cmd/hellotool hstun -fp chrome` dumps hstun's own hellos. (c) is done too:
+`scripts/capture-chrome-h2.sh` records what Chrome sends on HTTP/2 connections to a loopback h2-only server
+(`hellotool h2serve`) into `profiles/chrome158/h2.hex`; `go run ./cmd/hellotool h2show FILE` prints it. Not done yet: (e) the
 browsing trace.
 
 ### Measured: Chrome 158.0.8127.88, Linux x86_64, 2026-11-29
@@ -67,6 +69,23 @@ JA4_c is computed with the GREASE signature algorithm dropped; kept, it changes 
   WebSocket upgrade carries **no** `Sec-CH-UA*`, `Sec-Fetch-*` or `Accept` header, but `Origin`, `Cache-Control: no-cache`,
   `Pragma: no-cache`, `Accept-Encoding: gzip, deflate, br, zstd` and `Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits`;
   hstun's ws upgrade still sends the fetch-style set (Phase 2).
+- (c) **HTTP/2** (`profiles/chrome158/h2.hex`: 26 connections; a navigation, then fetch POST with a 1000-byte body, fetch GET and
+  fetch POST without a body, each as the first request of a new connection, and fetch/XHR requests on one kept connection):
+  - Preface: the client preface, then `SETTINGS HEADER_TABLE_SIZE=65536, ENABLE_PUSH=0, INITIAL_WINDOW_SIZE=6291456,
+    MAX_HEADER_LIST_SIZE=262144` (ids 1, 2, 4, 6 in that order; no MAX_CONCURRENT_STREAMS, no MAX_FRAME_SIZE, no
+    ENABLE_CONNECT_PROTOCOL / NO_RFC7540_PRIORITIES), then `WINDOW_UPDATE` on stream 0 with increment 15663105 (a 15 MB
+    connection window). No PRIORITY frames, no PRIORITY_UPDATE. Identical on all 26 connections.
+  - HEADERS always carry the RFC 7540 priority flag: exclusive, dependency 0, weight 256 for the navigation (`priority: u=0, i`)
+    and 220 for fetch and XHR (`priority: u=1, i`); a subresource opened while another stream is open (the favicon) depends on that
+    stream. Streams 1, 3, 5, ... on a connection. A body goes in one DATA frame with END_STREAM after HEADERS; a POST without a
+    body has `content-length: 0` and END_STREAM on HEADERS.
+  - Pseudo-headers `:method, :authority, :scheme, :path`. Regular header order of a fetch POST: `content-length,
+    sec-ch-ua-platform, user-agent, sec-ch-ua, content-type, sec-ch-ua-mobile, accept, origin, sec-fetch-site, sec-fetch-mode,
+    sec-fetch-dest, referer, accept-encoding, accept-language, cookie, priority`; a GET leaves out `content-length`,
+    `content-type` and `origin`; XHR is the same as fetch. `cache: "no-store"` adds `pragma, cache-control: no-cache` after
+    `content-length`. All cookies in one `cookie` field. `accept-encoding: gzip, deflate, br, zstd`, `referer` the page URL.
+  - HPACK: every field is indexed when the pair is in a table, otherwise a literal with incremental indexing, except `:path`,
+    which is a literal without indexing; Huffman coding when it is shorter. No dynamic table size update.
 - Limits of the measurement: headless Chrome with a fresh profile has no field-trial seed, so a desktop Chrome in an experiment group can
   differ; the certificate was accepted by SPKI hash (`--ignore-certificate-errors-spki-list`), which leaves the hello untouched.
 
@@ -96,6 +115,20 @@ bytes larger than before (1.9-2.0 KB, 2.05-2.15 KB resumed): run `hstun-ctl test
 path before relying on it.
 
 ## Phase 2: HTTP layer (3-4 days)
+
+Status (2026-11-29): HTTP/2 built for the http and chunk carriers (`http2 = auto`, the default; `off` returns to the old
+behaviour), not yet tried on real paths. The Chrome profiles send Chrome's fetch hello there (built from `fetch-spec.hex`, JA4
+`t13d1517h2_8daaf6152771_cb7bf5808d99`, equal to Chrome's fetch hello, resumed one too). If the server picks `h2`, a small
+dedicated client (`internal/carrier/h2`, on x/net's framer and HPACK; x/net's Transport cannot set SETTINGS order, pseudo-header
+order or HPACK choices) speaks HTTP/2 with everything in (c) above; `TestPrefaceAndHeadersMatchCapturedChrome` compares it with
+the sample. If the server picks `http/1.1` (exits up to 0.8.1, which offer only that), the same connection goes to the HTTP/1.1
+transport. The exit's TLS listener now offers `h2, http/1.1`; nginx and Cloudflare end HTTP/2 themselves. Chunk keeps the path's
+per-connection byte budget over all streams of a connection (uploads and polls on separate connections). The ws carrier is
+unchanged (Chrome's WebSocket uses http/1.1; no extended CONNECT). Open: the same-origin `Referer` and `accept-encoding` are sent
+over HTTP/2 only; the decoy cookie continuity (Phase 3); response-side behaviour (WINDOW_UPDATE timing on large downloads, PING).
+Risks to check on the live paths: one TCP connection for the whole http-carrier session instead of several (throughput on a lossy
+path), Cloudflare's ALPS (hstun sends Chrome's SETTINGS as its ALPS value if a server negotiates it), and whether the Iran to
+Cloudflare cut treats HTTP/2 connections differently.
 
 - If Chrome's WebSocket connections use `http/1.1` (Phase 0 decides), the ws carrier is already right. The http and chunk carriers are plain fetches, which a browser sends over
   HTTP/2: ALPN `h2, http/1.1`, Chrome's SETTINGS and WINDOW_UPDATE, pseudo-header and header order, HPACK behaviour (T16 of the stealth plan). `golang.org/x/net/http2` is not vendored
