@@ -30,7 +30,10 @@ https://gitlab.com/fdroid/fdroiddata. How to send it: [FDROID-SUBMIT.md](FDROID-
   versionCode read from `android/androidApp/build.gradle.kts`, `AutoUpdateMode: Version`.
 
 The first version F-Droid can build is the first tag that contains `scripts/build-aar.sh` (the `ptunnel-0.5.0` tag
-does not). The recipe is set to `ptunnel-0.5.1` (versionCode 6), the first such tag.
+does not). The recipe is set to `ptunnel-0.5.1` (versionCode 6), the first such tag, but 0.5.1's AAR still embeds the build
+directory in the Go build info (fixed after the tag: `scripts/build-aar.sh` now builds from `/tmp/hstun-aar-src`), so
+F-Droid's build of 0.5.1 will not match the signed APK. Submit with the next tag (0.5.2 or later) for a reproducible
+build that F-Droid can publish with our signature.
 With every release set `versionName`, `versionCode`, `commit`, `CurrentVersion` and `CurrentVersionCode` to the
 release tagged, and add its changelog (`fastlane/metadata/android/*/changelogs/<versionCode>.txt`).
 
