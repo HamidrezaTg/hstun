@@ -40,7 +40,9 @@ J=$("$T/bin/hstun-ctl" show-join 2>/dev/null)
 ./install.sh entry --yes --name e1 --join "$J" --forward-listen "127.0.0.1:$((base + 2))" >"$T/entry.log" 2>&1 || { cat "$T/entry.log"; fail "entry install"; }
 "$T/bin/hstun" client -config "$T/etc/hstun-e1/client.toml" >"$T/client.log" 2>&1 & cpid=$!; pids+=("$cpid")
 admin=$(sed -n 's/^admin_listen = "\(.*\)"/\1/p' "$T/etc/hstun-e1/client.toml")
-for _ in $(seq 1 20); do curl -s -m 2 "http://$admin/stats" 2>/dev/null | grep -q '"carrier"' && break; sleep 0.5; done
+# wait for a real session ("id" appears only in a session entry; "carrier" is always in the stats)
+for _ in $(seq 1 60); do curl -s -m 2 "http://$admin/stats" 2>/dev/null | grep -q '"id":' && break; sleep 0.5; done
+curl -s -m 2 "http://$admin/stats" 2>/dev/null | grep -q '"id":' || { tail -20 "$T/client.log" "$T/server.log"; fail "the entry got no session"; }
 ok "exit and entry running"
 
 # --- watch: --no-watch left it off; enable writes the timer, disable removes it ---
@@ -106,9 +108,9 @@ dead=$((base + 9))
 grep -q "^connect     = \[\"127.0.0.1:$base\", \"127.0.0.1:$dead\"\]$" "$T/etc/hstun-ch/client.toml" || { cat "$T/etc/hstun-ch/client.toml"; fail "the connect list is not a TOML array"; }
 "$T/bin/hstun" client -config "$T/etc/hstun-ch/client.toml" >"$T/ch-client.log" 2>&1 & chpid=$!; pids+=("$chpid")
 chadmin=$(sed -n 's/^admin_listen = "\(.*\)"/\1/p' "$T/etc/hstun-ch/client.toml")
-for _ in $(seq 1 30); do curl -s -m 2 "http://$chadmin/stats" 2>/dev/null | grep -q '"id":' && break; sleep 0.5; done
+for _ in $(seq 1 60); do curl -s -m 2 "http://$chadmin/stats" 2>/dev/null | grep -q '"id":' && break; sleep 0.5; done
 "$T/bin/hstun-ctl" --name ch status >"$T/chst.log" 2>&1 || { cat "$T/chst.log"; fail "status of the chunk entry"; }
-grep -Eq '^chunk +up 12288/12288 +down 32768/32768 bytes' "$T/chst.log" && grep -q "^edge       127.0.0.1:$base " "$T/chst.log" || { cat "$T/chst.log"; fail "status does not show the chunk sizes and the edge"; }
+grep -Eq '^chunk +up 12288/12288 +down 32768/32768 bytes' "$T/chst.log" && grep -q "^edge       127.0.0.1:$base " "$T/chst.log" || { cat "$T/chst.log"; tail -15 "$T/ch-client.log"; fail "status does not show the chunk sizes and the edge"; }
 cp "$T/etc/hstun-ch/client.toml" "$T/ch.toml.before"
 "$T/bin/hstun-ctl" --name ch scan-edges "127.0.0.1:$((base + 8))" --tries 2 >"$T/scan.log" 2>&1 || { cat "$T/scan.log"; fail "scan-edges"; }
 grep -q "connect = \[\"127.0.0.1:$base\"\]" "$T/scan.log" && grep -q "(in connect now)" "$T/scan.log" || { cat "$T/scan.log"; fail "scan-edges did not rank the working address first"; }
