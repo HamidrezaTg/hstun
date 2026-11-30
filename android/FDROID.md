@@ -30,9 +30,9 @@ https://gitlab.com/fdroid/fdroiddata. How to send it: [FDROID-SUBMIT.md](FDROID-
   versionCode read from `android/androidApp/build.gradle.kts`, `AutoUpdateMode: Version`.
 
 The first version F-Droid can build is the first tag that contains `scripts/build-aar.sh` (the `ptunnel-0.5.0` tag
-does not). The recipe names `0.5.1` / versionCode 6 as a placeholder: set `versionName`, `versionCode`, `commit`,
-`CurrentVersion` and `CurrentVersionCode` to the release actually tagged, and add its changelog
-(`fastlane/metadata/android/*/changelogs/<versionCode>.txt`).
+does not). The recipe is set to `ptunnel-0.5.1` (versionCode 6), the first such tag.
+With every release set `versionName`, `versionCode`, `commit`, `CurrentVersion` and `CurrentVersionCode` to the
+release tagged, and add its changelog (`fastlane/metadata/android/*/changelogs/<versionCode>.txt`).
 
 When Go, NDK or JDK change, change them together: `android/.go-version` and the `go@goX.Y.Z` srclib,
 `android/fdroid/NDK_VERSION` and `ndk:`, the JDK in the workflows. Otherwise F-Droid's build stops matching ours.

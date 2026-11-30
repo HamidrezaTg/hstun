@@ -1,0 +1,1 @@
+Security fixes from an independent review: the Windows VPN no longer leaks DNS, local proxies use a random port with a per-session password, no clear-text gap when switching tunnels on Android, the tile needs an unlocked phone, secret paths no longer in logs. Reproducible build for F-Droid.
