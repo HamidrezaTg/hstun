@@ -15,6 +15,7 @@ import (
 
 	"hstun/internal/auth"
 	"hstun/internal/decoy"
+	"hstun/internal/netx"
 	"hstun/internal/proto"
 )
 
@@ -44,9 +45,25 @@ type Server struct {
 }
 
 type pendingHS struct {
-	st  *proto.ServerState
-	ip  string
-	exp time.Time
+	st   *proto.ServerState
+	ip   string
+	src  string // ip grouped for the per-source cap (netx.IPKey)
+	wide string // the IPv6 /48 of ip, or ""
+	exp  time.Time
+}
+
+// sourceKeys groups a client address for the pending-handshake caps: src is the
+// address for IPv4 and the /64 for IPv6 (as the fail limiter counts), wide the
+// /48 for IPv6 ("" for IPv4). An address that does not parse is its own source.
+func sourceKeys(ip string) (src, wide string) {
+	a := net.ParseIP(ip)
+	if a == nil {
+		return ip, ""
+	}
+	if a.To4() == nil {
+		wide = a.Mask(net.CIDRMask(48, 128)).String() + "/48"
+	}
+	return netx.IPKey(a), wide
 }
 
 func NewServer(kr *auth.Keyring, h Hooks, log *slog.Logger) *Server {
@@ -108,30 +125,58 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	cid := make([]byte, 16)
 	_, _ = rand.Read(cid)
 	key := hex.EncodeToString(cid)
+	src, wide := sourceKeys(ip)
 	s.mu.Lock()
 	now := time.Now()
-	mine := 0
+	perSrc := map[string]int{}
+	mine, mineWide := 0, 0
 	for k, p := range s.pending {
 		if now.After(p.exp) {
 			delete(s.pending, k)
-		} else if p.ip == ip {
+			continue
+		}
+		perSrc[p.src]++
+		if p.src == src {
 			mine++
+		}
+		if wide != "" && p.wide == wide {
+			mineWide++
 		}
 	}
 	// A hello only needs a known key id (one byte, sent in clear), so without a
 	// per-source cap one client could hold every pending slot and lock out the
-	// real ones until the entries expire.
-	if mine >= maxPendingPerIP {
+	// real ones until the entries expire. A source is an IPv4 address or an IPv6
+	// /64 (one host can rotate through a whole /64), and a /48 has a cap of its own.
+	if mine >= maxPendingPerIP || (wide != "" && mineWide >= maxPendingPerWide) {
 		s.mu.Unlock()
 		decoy.Error(w, http.StatusTooManyRequests)
 		return
 	}
 	if len(s.pending) >= maxPending {
-		s.mu.Unlock()
-		decoy.Error(w, http.StatusServiceUnavailable)
-		return
+		// Full: make room by dropping the oldest entry of the source that holds the
+		// most, unless that is this source, so many sources together cannot keep a
+		// new one out either.
+		var victim string
+		var vexp time.Time
+		most := 0
+		for _, n := range perSrc {
+			most = max(most, n)
+		}
+		if most > mine {
+			for k, p := range s.pending {
+				if perSrc[p.src] == most && (victim == "" || p.exp.Before(vexp)) {
+					victim, vexp = k, p.exp
+				}
+			}
+		}
+		if victim == "" {
+			s.mu.Unlock()
+			decoy.Error(w, http.StatusServiceUnavailable)
+			return
+		}
+		delete(s.pending, victim)
 	}
-	s.pending[key] = &pendingHS{st: st, ip: ip, exp: now.Add(pendingTTL)}
+	s.pending[key] = &pendingHS{st: st, ip: ip, src: src, wide: wide, exp: now.Add(pendingTTL)}
 	s.mu.Unlock()
 	_, asCookie := cookieVal(r, s.names.id)
 	s.names.setID(w, asCookie, key)

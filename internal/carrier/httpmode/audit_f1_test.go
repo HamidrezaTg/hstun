@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -116,4 +117,87 @@ func TestAuditClientRecvBufBounded(t *testing.T) {
 			}
 		})
 	}
+}
+
+// pendingServer is a server whose client address comes from the X-Test-IP header.
+func pendingServer(t *testing.T, kr *auth.Keyring) http.Handler {
+	t.Helper()
+	return NewServer(kr, Hooks{
+		OnSession: func(c net.Conn, _ *proto.ServerResult, _ string) { c.Close() },
+		IP:        func(r *http.Request) string { return r.Header.Get("X-Test-IP") },
+		Allow:     func(string) bool { return true },
+		Fail:      func(string) {},
+		Path:      "/p",
+	}, slog.New(slog.NewTextHandler(io.Discard, nil))).Handler()
+}
+
+func sendHello(h http.Handler, ip string, body []byte) int {
+	r := httptest.NewRequest(http.MethodPost, pathHello, bytes.NewReader(body))
+	r.Header.Set("X-Test-IP", ip)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w.Code
+}
+
+// keyIDHello is what an attacker who found the 1-byte key id (but not the key) sends.
+func keyIDHello(t *testing.T, real []byte) []byte {
+	t.Helper()
+	_, hb, err := proto.ClientBegin(bytes.Repeat([]byte{9}, 32), proto.CarrierHTTP, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hb[6] = auth.KeyID(real)
+	return hb
+}
+
+// F1-02 / F2-02: the per-source pending cap compared full addresses, so hellos from
+// one IPv6 /64 (or from 32 IPv4 addresses) filled all 256 slots and every new hello
+// got 503. Now a /64 is one source, a /48 has its own cap, and a full table makes
+// room by dropping the oldest entry of the busiest source.
+func TestAuditPendingCapIPv6(t *testing.T) {
+	real := bytes.Repeat([]byte{7}, 32)
+	kr, _ := auth.NewKeyring(real)
+	bad := keyIDHello(t, real)
+	legit := func(h http.Handler, ip string) int {
+		_, good, _ := proto.ClientBegin(real, proto.CarrierHTTP, "legit")
+		return sendHello(h, ip, good)
+	}
+	t.Run("one /64", func(t *testing.T) {
+		h := pendingServer(t, kr)
+		ok := 0
+		for i := 0; i < 300; i++ {
+			if sendHello(h, fmt.Sprintf("2001:db8:1:2::%x", i+1), bad) == http.StatusOK {
+				ok++
+			}
+		}
+		if ok > maxPendingPerIP {
+			t.Fatalf("one /64 got %d pending slots, cap is %d", ok, maxPendingPerIP)
+		}
+		if c := legit(h, "198.51.100.7"); c != http.StatusOK {
+			t.Fatalf("legitimate hello after the /64 flood: %d", c)
+		}
+	})
+	t.Run("one /48", func(t *testing.T) {
+		h := pendingServer(t, kr)
+		ok := 0
+		for i := 0; i < 300; i++ {
+			if sendHello(h, fmt.Sprintf("2001:db8:1:%x::1", i+1), bad) == http.StatusOK {
+				ok++
+			}
+		}
+		if ok > maxPendingPerWide {
+			t.Fatalf("one /48 got %d pending slots, cap is %d", ok, maxPendingPerWide)
+		}
+	})
+	t.Run("many sources", func(t *testing.T) {
+		h := pendingServer(t, kr)
+		for i := 0; i < 64; i++ { // 64 IPv4 addresses x 8 = twice the table
+			for j := 0; j < maxPendingPerIP; j++ {
+				sendHello(h, fmt.Sprintf("203.0.113.%d", i+1), bad)
+			}
+		}
+		if c := legit(h, "198.51.100.7"); c != http.StatusOK {
+			t.Fatalf("legitimate hello with a full table: %d", c)
+		}
+	})
 }

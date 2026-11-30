@@ -57,10 +57,11 @@ const (
 	rto           = 3 * time.Second
 	sessIdle      = 90 * time.Second
 
-	maxPending      = 256 // pending handshakes
-	maxPendingPerIP = 8   // pending handshakes one source may hold
-	pendingTTL      = 10 * time.Second
-	tagLen          = 16
+	maxPending        = 256 // pending handshakes
+	maxPendingPerIP   = 8   // pending handshakes one source (IPv4 address, IPv6 /64) may hold
+	maxPendingPerWide = 32  // pending handshakes one IPv6 /48 may hold
+	pendingTTL        = 10 * time.Second
+	tagLen            = 16
 )
 
 // reqTag authenticates one request with the session key.
