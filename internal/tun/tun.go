@@ -55,7 +55,8 @@ type Config struct {
 	// background (the realtime session may take a moment to come up; the stack never
 	// waits for it), and every later flow from the same app socket (source address
 	// and port) is realtime too for realtimeSrcFor: a WebRTC socket sends to the STUN
-	// server first and then to the peer from the same port.
+	// server first and then to the peer from the same port. Every UDP association
+	// is opened in the background, realtime or not (see udpAsync).
 	IsRealtime func(dst proto.UDPDest) bool
 	// DNSServer is the resolver ("ip:port") DNS queries go to when they go as UDP.
 	DNSServer string
@@ -87,6 +88,8 @@ type Stack struct {
 	stop  context.CancelFunc
 	wg    sync.WaitGroup
 	Stats Stats
+
+	pending chan struct{} // one token per UDP association being opened (maxPendingUDP)
 
 	rtMu  sync.Mutex
 	rtSrc map[netip.AddrPort]time.Time // app sockets with a realtime flow, until
@@ -145,7 +148,7 @@ func NewWithEndpoint(ep stack.LinkEndpoint, cfg Config) (*Stack, error) {
 	})
 	// the handlers go in before the NIC exists: packets arrive as soon as it does
 	ctx, cancel := context.WithCancel(context.Background())
-	t := &Stack{s: s, cfg: cfg, ctx: ctx, stop: cancel}
+	t := &Stack{s: s, cfg: cfg, ctx: ctx, stop: cancel, pending: make(chan struct{}, maxPendingUDP)}
 	s.SetTransportProtocolHandler(tcp.ProtocolNumber, tcp.NewForwarder(s, 0, 1024, t.tcp).HandlePacket)
 	s.SetTransportProtocolHandler(udp.ProtocolNumber, udp.NewForwarder(s, t.udp).HandlePacket)
 	sack := tcpip.TCPSACKEnabled(true)
@@ -225,21 +228,39 @@ func (t *Stack) udpLevel() int {
 	return t.cfg.UDPLevel()
 }
 
-// udpRealtime takes a realtime flow at once and opens its association in the
-// background: the packet handler must not wait for the realtime session to come
-// up. Datagrams the app sends meanwhile wait in the endpoint's receive buffer.
-func (t *Stack) udpRealtime(r *udp.ForwarderRequest, dst proto.UDPDest) bool {
+// maxPendingUDP caps the UDP flows whose association is still being opened. A
+// new flow above it is refused (ICMP port unreachable), so a burst of new flows
+// on a slow tunnel cannot pile up goroutines without end.
+const maxPendingUDP = 128
+
+// udpAsync takes a flow at once and opens its association in the background:
+// gVisor calls the UDP handler inline in its packet processor (on Windows the
+// single goroutine that reads the adapter), so waiting here for the tunnel
+// would stall every other flow, TCP included. Datagrams the app sends
+// meanwhile wait in the endpoint's receive buffer (bounded by the stack); if
+// the open fails, the endpoint closes and they are dropped.
+func (t *Stack) udpAsync(r *udp.ForwarderRequest, dst proto.UDPDest, flags byte) bool {
+	select {
+	case t.pending <- struct{}{}:
+	default:
+		t.Stats.UDPDropped.Add(1)
+		return false
+	}
 	c := t.endpoint(r)
 	if c == nil {
+		<-t.pending
 		return true
 	}
-	t.Stats.UDPRealtime.Add(1)
+	if flags&proto.UDPFlagRealtime != 0 {
+		t.Stats.UDPRealtime.Add(1)
+	}
 	t.wg.Add(1)
 	go func() {
 		defer t.wg.Done()
 		octx, cancel := context.WithTimeout(t.ctx, 10*time.Second)
-		as, err := t.cfg.OpenUDP(octx, dst, proto.UDPFlagRealtime)
+		as, err := t.cfg.OpenUDP(octx, dst, flags)
 		cancel()
+		<-t.pending
 		if err != nil {
 			t.Stats.UDPDropped.Add(1)
 			_ = c.Close()
@@ -296,28 +317,10 @@ func (t *Stack) udp(r *udp.ForwarderRequest) bool {
 		src := netip.AddrPortFrom(netip.AddrFrom4(id.RemoteAddress.As4()), id.RemotePort)
 		if t.srcRealtime(src, false) || (t.cfg.IsRealtime != nil && t.cfg.IsRealtime(dst)) {
 			t.srcRealtime(src, true)
-			return t.udpRealtime(r, dst)
+			return t.udpAsync(r, dst, proto.UDPFlagRealtime)
 		}
 	}
-	octx, cancel := context.WithTimeout(t.ctx, 10*time.Second)
-	as, err := t.cfg.OpenUDP(octx, dst, 0)
-	cancel()
-	if err != nil {
-		t.Stats.UDPDropped.Add(1)
-		return false
-	}
-	c := t.endpoint(r)
-	if c == nil {
-		as.Close()
-		return true
-	}
-	t.Stats.UDPFlows.Add(1)
-	t.wg.Add(1)
-	go func() {
-		defer t.wg.Done()
-		t.serveUDP(c, as, dst)
-	}()
-	return true
+	return t.udpAsync(r, dst, 0)
 }
 
 func (t *Stack) endpoint(r *udp.ForwarderRequest) *gonet.UDPConn {
