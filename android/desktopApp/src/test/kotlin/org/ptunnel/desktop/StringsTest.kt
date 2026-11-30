@@ -53,3 +53,19 @@ class StringsTest {
         if (!NativeCore.isWindows) assertEquals("rw-------", Files.getPosixFilePermissions(File(dir, "profiles.json").toPath()).let { java.nio.file.attribute.PosixFilePermissions.toString(it) })
     }
 }
+
+class UnreadableStoreTest {
+    /** A profile list that cannot be read is set aside before the first save overwrites it. */
+    @Test
+    fun keepsTheUnreadableList() {
+        val dir = Files.createTempDirectory("ptunnel-unreadable").toFile()
+        val name = if (NativeCore.isWindows) "profiles.dpapi" else "profiles.json"
+        File(dir, name).writeText("not json at all")
+        val b = FileBackend(dir)
+        b.keepUnreadable()
+        b.writeProfiles("[]")
+        assertEquals("not json at all", File(dir, "$name.unreadable").readText())
+        b.keepUnreadable() // the oldest copy stays
+        assertEquals("not json at all", File(dir, "$name.unreadable").readText())
+    }
+}

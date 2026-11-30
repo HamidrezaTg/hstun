@@ -31,6 +31,13 @@ class KeystoreBackend(private val ctx: Context) : StoreBackend {
 
     override fun readSelected(): String? = prefs().getString("selected", null)
 
+    /** The oldest unreadable blob stays as profiles_unreadable (a later Keystore recovery could still open it). */
+    override fun keepUnreadable() {
+        val p = prefs()
+        val blob = p.getString("profiles", null) ?: return
+        if (!p.contains("profiles_unreadable")) p.edit().putString("profiles_unreadable", blob).commit()
+    }
+
     override fun writeSelected(id: String?) {
         prefs().edit().putString("selected", id).apply()
     }

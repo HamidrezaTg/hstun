@@ -10,6 +10,8 @@ import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,6 +22,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,7 +86,10 @@ class MainActivity : ComponentActivity() {
             licenses = "AndroidX, Jetpack Compose, Kotlin, kotlinx: Apache-2.0\nZXing, zxing-android-embedded: Apache-2.0",
             copyText = { label, text ->
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText(label, text))
+                val clip = ClipData.newPlainText(label, text)
+                // logs and proxy credentials: Android 13+ hides the content in its clipboard preview
+                clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                cm.setPrimaryClip(clip)
             },
             pasteText = {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -94,6 +100,12 @@ class MainActivity : ComponentActivity() {
             PTunnelTheme {
                 CompositionLocalProvider(LocalPlatform provides platform) {
                     BackHandler(enabled = screen != Screen.Home) { screen = backFrom(screen) }
+                    // the pair code (the user's key) shows on these: keep it out of screenshots and the Recents thumbnail
+                    val secret = screen is Screen.Import || screen is Screen.Edit
+                    LaunchedEffect(secret) {
+                        if (secret) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    }
                     PTunnelApp(screen, go = { screen = it }, onBack = { onBackPressedDispatcher.onBackPressed() }, slots = slots)
                 }
             }

@@ -149,8 +149,18 @@ func Bind(fd uintptr, idx uint32) bool {
 	h := windows.Handle(fd)
 	// IP_UNICAST_IF takes the index in network byte order, IPV6_UNICAST_IF in host order
 	be := int(idx>>24 | (idx>>8)&0xff00 | (idx<<8)&0xff0000 | idx<<24)
-	if windows.SetsockoptInt(h, windows.IPPROTO_IP, ipUnicastIf, be) == nil {
-		return true
+	v4 := windows.SetsockoptInt(h, windows.IPPROTO_IP, ipUnicastIf, be) == nil
+	if !isIPv6Socket(h) {
+		return v4
 	}
+	// An AF_INET6 socket (dual-stack, or an exit reached over IPv6) may accept
+	// IP_UNICAST_IF too, but that binds only its IPv4-mapped traffic: it needs
+	// IPV6_UNICAST_IF, or its IPv6 traffic would follow the adapter's routes.
 	return windows.SetsockoptInt(h, windows.IPPROTO_IPV6, ipv6UnicastIf, int(idx)) == nil
+}
+
+// isIPv6Socket says whether h is an AF_INET6 socket: only those have IPV6_V6ONLY.
+func isIPv6Socket(h windows.Handle) bool {
+	_, err := windows.GetsockoptInt(h, windows.IPPROTO_IPV6, windows.IPV6_V6ONLY)
+	return err == nil
 }
