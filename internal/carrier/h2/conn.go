@@ -190,11 +190,19 @@ func NewConn(nc net.Conn) (*Conn, error) {
 func (c *Conn) Wrote() int64 { return c.wrote.Load() }
 func (c *Conn) Read() int64  { return c.read.Load() }
 
-// Usable reports whether a new request may start on the connection.
+// Usable reports whether the connection can still take requests (it is not
+// closed or going away); Full says whether it can take one now.
 func (c *Conn) Usable() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return !c.goAway && !c.closed && uint32(len(c.streams)) < c.maxConc && c.nextID < 1<<31-1
+	return !c.goAway && !c.closed && c.nextID < 1<<31-1
+}
+
+// Full reports whether the server's MAX_CONCURRENT_STREAMS is reached.
+func (c *Conn) Full() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return uint32(len(c.streams)) >= c.maxConc
 }
 
 // Active is the number of streams in flight.
@@ -257,7 +265,7 @@ func (c *Conn) fail(err error) {
 	}
 	c.closed, c.err = true, err
 	for id, s := range c.streams {
-		if s.rerr == nil {
+		if s.rerr == nil && !s.ended { // a complete answer can still be read
 			s.rerr = err
 		}
 		s.finished = true
@@ -650,12 +658,12 @@ func (c *Conn) applySettings(f *http2.SettingsFrame) error {
 func (c *Conn) onHeaders(f *http2.MetaHeadersFrame) error {
 	c.mu.Lock()
 	s := c.streams[f.StreamID]
+	trailers := s != nil && s.gotResp
 	c.mu.Unlock()
 	if s == nil {
 		return nil // a stream we gave up
 	}
-	if s.gotResp {
-		// trailers: nothing to keep
+	if trailers {
 		if f.StreamEnded() {
 			c.bodyEnd(s, io.EOF)
 		}
@@ -683,14 +691,18 @@ func (c *Conn) onHeaders(f *http2.MetaHeadersFrame) error {
 			r.ContentLength = n
 		}
 	}
+	if f.StreamEnded() && r.ContentLength < 0 {
+		r.ContentLength = 0
+	}
 	c.mu.Lock()
+	if s.gotResp { // the stream ended meanwhile (signal)
+		c.mu.Unlock()
+		return nil
+	}
 	s.gotResp = true
+	s.resp <- r // buffered, and the only send: gotResp is set under mu
 	c.mu.Unlock()
-	s.resp <- r
 	if f.StreamEnded() {
-		if r.ContentLength < 0 {
-			r.ContentLength = 0
-		}
 		c.bodyEnd(s, io.EOF)
 	}
 	return nil
