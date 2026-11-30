@@ -152,20 +152,39 @@ gh_curl() {
   [ -n "$TOKEN" ] && a=(-H "Authorization: Bearer $TOKEN")
   curl -fsSL ${a[@]+"${a[@]}"} "$@"
 }
+# The Go toolchain for HSTUN_BUILD=1 is checked against the sha256 pinned here for the pinned version and against the one
+# go.dev publishes (https://go.dev/dl/?mode=json&include=all) before it is unpacked.
+GO_NEED=1.26.11
+go_pinned_sha() { case "$1" in amd64) echo 9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec ;; arm64) echo 6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e ;; esac; }
 ensure_go() {
-  local need=1.26.11 have_v
+  local need=$GO_NEED have_v
   have_v=$(go env GOVERSION 2>/dev/null | sed 's/^go//' || true)
   if [ -n "$have_v" ] && [ "$(printf '%s\n%s\n' "$have_v" "$need" | sort -V | head -1)" = "$need" ]; then return 0; fi
   info "Go >= $need is needed to build from source; fetching the official toolchain from go.dev"
-  local arch dir; arch=$(detect_arch); dir="$SHARE_DIR/go-toolchain"
-  mkdir -p "$dir"
-  curl -fsSL "https://go.dev/dl/go${need}.linux-${arch}.tar.gz" | tar -xz -C "$dir" --strip-components=1
+  ensure_cmds jq sha256sum
+  local arch dir file want pub got; arch=$(detect_arch); dir="$SHARE_DIR/go-toolchain"; file="go${need}.linux-${arch}.tar.gz"
+  curl -fsSL -o "$STAGE/$file" "https://go.dev/dl/$file" || die "cannot download $file from go.dev"
+  pub=$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' | jq -r --arg f "$file" '[.[].files[] | select(.filename == $f) | .sha256][0] // empty') || pub=""
+  want=$(go_pinned_sha "$arch")
+  got=$(sha256sum "$STAGE/$file" | cut -d' ' -f1)
+  [ -n "$pub" ] || die "go.dev publishes no sha256 for $file (could not read https://go.dev/dl/?mode=json&include=all); not using it"
+  [ "$got" = "$pub" ] || die "$file does not match the sha256 go.dev publishes ($got, want $pub); not using it"
+  [ -z "$want" ] || [ "$got" = "$want" ] || die "$file does not match the sha256 pinned in this installer ($got, want $want); not using it"
+  info "Go toolchain $file verified (sha256 $got)"
+  rm -rf "$dir"; mkdir -p "$dir"
+  tar -xzf "$STAGE/$file" -C "$dir" --strip-components=1
+  rm -f "$STAGE/$file"
   export PATH="$dir/bin:$PATH"
 }
 build_from_source() {
   ensure_cmds curl tar
   local ref=${WANT_VERSION:+v${WANT_VERSION#v}}; ref=${ref:-main}
   info "building from source ($REPO@$ref)"
+  if [ "$ref" = main ]; then
+    warn "UNVERIFIED: a build of the main branch is whatever was pushed last; no checksum, signature or attestation covers it. Prefer a release (unset HSTUN_BUILD), or HSTUN_VERSION=X.Y.Z for a tagged version"
+  else
+    warn "unverified: GitHub's source tarball of $ref carries no signature; only release assets are checked"
+  fi
   gh_curl -o "$STAGE/src.tgz" "https://api.github.com/repos/$REPO/tarball/$ref" || die "cannot download the source (private repository? set GITHUB_TOKEN)"
   mkdir "$STAGE/src"; tar -xzf "$STAGE/src.tgz" -C "$STAGE/src" --strip-components=1
   ensure_go
@@ -176,16 +195,53 @@ build_from_source() {
   cp -r "$STAGE/src/deploy" "$STAGE/share/deploy"
   cp -r "$STAGE/src/deploy/decoy-example" "$STAGE/share/decoy-example"
 }
+# Release signature (ssh-keygen -Y, namespace hstun-release): the release workflow signs SHA256SUMS into SHA256SUMS.sig when
+# the repository secret HSTUN_RELEASE_SIGNING_KEY exists (docs/operations.md). RELEASE_PUBKEY is its public half; once it is
+# set, every release from RELEASE_SIGNED_SINCE on must carry a valid signature. Empty: not set up yet.
+RELEASE_PUBKEY=""
+RELEASE_SIGNED_SINCE=""
+verify_release() { # DIR NAME VERSION: SHA256SUMS (and SHA256SUMS.sig) in DIR; dies when something does not match
+  local d=$1 name=$2 ver=$3 key=$RELEASE_PUBKEY since=$RELEASE_SIGNED_SINCE
+  if [ "$TEST" = 1 ] && [ -n "${HSTUN_TEST_RELEASE_PUBKEY:-}" ]; then key=$HSTUN_TEST_RELEASE_PUBKEY; since=${HSTUN_TEST_SIGNED_SINCE:-0}; fi
+  (cd "$d" && grep " ${name}\$" SHA256SUMS | sha256sum -c - >/dev/null 2>&1) || die "checksum mismatch for $name"
+  if [ -n "$key" ]; then
+    if [ -s "$d/SHA256SUMS.sig" ]; then
+      have ssh-keygen || die "ssh-keygen is needed to check the release signature (install openssh-client)"
+      printf 'hstun-release %s\n' "$key" >"$d/allowed_signers"
+      ssh-keygen -Y verify -f "$d/allowed_signers" -I hstun-release -n hstun-release -s "$d/SHA256SUMS.sig" <"$d/SHA256SUMS" >/dev/null 2>&1 ||
+        die "the release signature of $ver does not verify with the key pinned in this installer: not installing it"
+      VERIFIED="${VERIFIED:+$VERIFIED, }signature"
+    elif [ -n "$since" ] && [ "$(printf '%s\n%s\n' "$ver" "$since" | sort -V | head -1)" = "$since" ]; then
+      die "release $ver has no SHA256SUMS.sig, but releases from $since on are signed: not installing it"
+    fi
+  fi
+}
+attest_release() { # FILE: verify the build provenance with gh when it can; dies on a mismatch
+  [ "${HSTUN_NO_ATTESTATION:-0}" = 1 ] && { warn "HSTUN_NO_ATTESTATION=1: build provenance not checked"; return 0; }
+  have gh && gh attestation verify --help >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 || return 0
+  local out
+  if out=$(gh attestation verify "$1" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/release.yml" 2>&1); then
+    VERIFIED="${VERIFIED:+$VERIFIED, }build provenance"
+  else
+    die "the build provenance of $(basename "$1") does not verify (gh attestation verify: $(printf '%s' "$out" | tail -n1)). Not installing it. If gh cannot reach GitHub's attestation API from here, run again with HSTUN_NO_ATTESTATION=1"
+  fi
+}
 fetch_release() {
   STAGE=$(mktemp -d)
   if [ -n "${HSTUN_TARBALL:-}" ]; then
     info "using local release file $HSTUN_TARBALL"
+    local tdir; tdir=$(dirname "$HSTUN_TARBALL")
+    if [ -f "$tdir/SHA256SUMS" ]; then
+      VERIFIED=""
+      verify_release "$tdir" "$(basename "$HSTUN_TARBALL")" "$(basename "$HSTUN_TARBALL" | sed -n 's/^hstun_\([0-9][0-9.]*\)_linux_.*/\1/p')"
+      info "local release file checked against $tdir/SHA256SUMS${VERIFIED:+ ($VERIFIED)}"
+    fi
     tar -xzf "$HSTUN_TARBALL" -C "$STAGE"; return 0
   fi
   if [ "${HSTUN_BUILD:-0}" = 1 ]; then build_from_source; return 0; fi
   ensure_cmds curl tar jq openssl:openssl
   if [ -z "$TOKEN" ] && have gh && gh auth status >/dev/null 2>&1; then TOKEN=$(gh auth token 2>/dev/null || true); fi
-  local arch api json tag ver name url surl
+  local arch api json tag ver name url surl sigurl
   arch=$(detect_arch)
   if [ -n "$WANT_VERSION" ]; then api="https://api.github.com/repos/$REPO/releases/tags/v${WANT_VERSION#v}"; else api="https://api.github.com/repos/$REPO/releases/latest"; fi
   json=$(gh_curl -H "Accept: application/vnd.github+json" "$api") || die "cannot read the release at $api. For a private repository export GITHUB_TOKEN (Contents: read)."
@@ -198,11 +254,17 @@ fetch_release() {
   name="hstun_${ver}_linux_${arch}.tar.gz"
   url=$(jq -r --arg n "$name" '.assets[] | select(.name==$n) | .url' <<<"$json")
   surl=$(jq -r '.assets[] | select(.name=="SHA256SUMS") | .url' <<<"$json")
+  sigurl=$(jq -r '.assets[] | select(.name=="SHA256SUMS.sig") | .url' <<<"$json")
   [ -n "$url" ] && [ -n "$surl" ] || die "release $tag has no $name or no SHA256SUMS; try HSTUN_BUILD=1"
   info "downloading hstun $ver ($arch)"
   gh_curl -H "Accept: application/octet-stream" -o "$STAGE/$name" "$url"
   gh_curl -H "Accept: application/octet-stream" -o "$STAGE/SHA256SUMS" "$surl"
-  (cd "$STAGE" && grep " ${name}\$" SHA256SUMS | sha256sum -c - >/dev/null) || die "checksum mismatch for $name"
+  if [ -n "$sigurl" ]; then gh_curl -H "Accept: application/octet-stream" -o "$STAGE/SHA256SUMS.sig" "$sigurl"; fi
+  VERIFIED=""
+  verify_release "$STAGE" "$name" "$ver"
+  attest_release "$STAGE/$name"
+  if [ -n "$VERIFIED" ]; then info "hstun $ver verified: checksum, $VERIFIED"
+  else warn "hstun $ver checked against the SHA256SUMS of the same release only (no gh for the build provenance, no signing key pinned yet): that catches a broken download, not a forged release"; fi
   tar -xzf "$STAGE/$name" -C "$STAGE"
 }
 install_files() {
@@ -2721,6 +2783,9 @@ EOF
 }
 
 # ---------- main ----------
+if [ "${1:-}" = __verify-release ] && [ "$TEST" = 1 ]; then # staging tests only: verify_release DIR NAME VERSION
+  shift; VERIFIED=""; verify_release "$@"; echo "verified${VERIFIED:+: $VERIFIED}"; exit 0
+fi
 CMD=""
 while [ $# -gt 0 ]; do
   case "$1" in

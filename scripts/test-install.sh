@@ -146,6 +146,23 @@ grep -q 'listen       = "0.0.0.0:' "$T/etc/hstun-v4/server.toml" || fail "--no-i
 ./install.sh uninstall --yes --purge --name v6 >/dev/null 2>&1; ./install.sh uninstall --yes --purge --name v4 >/dev/null 2>&1
 ok "--ipv6 listens on [::], --no-ipv6 on 0.0.0.0"
 
+# --- release verification: checksum, and the ssh signature once a key is pinned (HSTUN_TEST_RELEASE_PUBKEY stands in for it) ---
+R="$T/rel"; mkdir -p "$R"; cp "$TARBALL" "$R/"; rn=$(basename "$TARBALL"); rv=$(echo "$rn" | sed -n 's/^hstun_\([0-9.]*\)_linux_.*/\1/p')
+(cd "$R" && sha256sum "$rn" >SHA256SUMS)
+ssh-keygen -q -t ed25519 -N '' -C hstun-test -f "$T/relkey" >/dev/null
+./install.sh __verify-release "$R" "$rn" "$rv" | grep -qx verified || fail "a release with a good checksum and no pinned key"
+HSTUN_TEST_RELEASE_PUBKEY="$(cat "$T/relkey.pub")" ./install.sh __verify-release "$R" "$rn" "$rv" >"$T/vr.log" 2>&1 && fail "an unsigned release passed although signing is required"
+grep -q "has no SHA256SUMS.sig" "$T/vr.log" || { cat "$T/vr.log"; fail "missing signature message"; }
+ssh-keygen -q -Y sign -f "$T/relkey" -n hstun-release "$R/SHA256SUMS" 2>/dev/null
+HSTUN_TEST_RELEASE_PUBKEY="$(cat "$T/relkey.pub")" ./install.sh __verify-release "$R" "$rn" "$rv" | grep -qx "verified: signature" || fail "a correctly signed release did not verify"
+ssh-keygen -q -t ed25519 -N '' -C other -f "$T/otherkey" >/dev/null
+HSTUN_TEST_RELEASE_PUBKEY="$(cat "$T/otherkey.pub")" ./install.sh __verify-release "$R" "$rn" "$rv" >/dev/null 2>&1 && fail "a release signed by another key passed"
+printf 'x' >>"$R/$rn"
+./install.sh __verify-release "$R" "$rn" "$rv" >/dev/null 2>&1 && fail "a changed tarball passed the checksum"
+cp "$TARBALL" "$R/"; sed -i 's/^\(.\)/0/' "$R/SHA256SUMS"
+HSTUN_TEST_RELEASE_PUBKEY="$(cat "$T/relkey.pub")" ./install.sh __verify-release "$R" "$rn" "$rv" >/dev/null 2>&1 && fail "a changed SHA256SUMS passed"
+ok "release verification: checksum always; with a pinned key a missing, foreign or broken signature is refused"
+
 # --- firewall (staging ufw: a stub command and rule files of our own, never the host's) ---
 mkdir -p "$T/ufw"
 for f in before before6; do

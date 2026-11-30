@@ -174,6 +174,11 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
   with a confirm, a `.prev` without the marker is moved aside instead of deleted, system directories are always refused.
   The nginx front no longer serves dot files (`location ~ /\.`), like the Go decoy (test `TestReplaceRefusesForeignDirs`,
   `scripts/test-adopt.sh` 3b).
+- **Updates (0.9.1):** downloads are checked against `SHA256SUMS`, against the build provenance with `gh attestation verify`
+  when `gh` is available, and against an ssh signature of `SHA256SUMS` once a release key is pinned in `install.sh`
+  ([operations](operations.md#how-a-download-is-verified)); the Go toolchain of `HSTUN_BUILD=1` against its pinned and published
+  sha256. Source builds are not verified, and a build of `main` says so. Until the signing key exists, a host without `gh`
+  trusts whoever can publish a release on the GitHub repository.
 - **Local services:** SOCKS5 (no auth) and `/stats` only bind loopback unless
   explicitly overridden. Key files must be 0600; keys are never printed or logged.
 - **Not a goal:** hiding that tunnelling happens, or defeating traffic analysis.
