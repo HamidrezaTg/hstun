@@ -23,10 +23,18 @@ want_go="$(cat android/.go-version)"
 [ -n "${ANDROID_NDK_HOME:-}" ] && [ -d "$ANDROID_NDK_HOME" ] || { echo "build-aar: set ANDROID_NDK_HOME to the NDK" >&2; exit 1; }
 
 version="${HSTUN_CORE_VERSION:-$(sed -n 's/^var version = "\(.*\)"$/\1/p' cmd/hstun/main.go)}"
+out="$PWD/android/androidApp/libs"
 
 # The tools: outside the source tree (F-Droid's scanner must not see binaries there).
 tools="$(mktemp -d)"
-trap 'rm -rf "$tools"' EXIT
+# gomobile's generated module replaces hstun (and third_party/yamux) with the source directory's absolute
+# path, and Go writes those replace paths into the binary's build info; -trimpath does not touch them. Build
+# from one fixed path (a symlink, the same on GitHub's runners, F-Droid's build server and a laptop) so every
+# build embeds the same string. cd through the link keeps $PWD on it, which is the directory Go uses.
+src=/tmp/hstun-aar-src
+ln -sfn "$PWD" "$src"
+trap 'rm -rf "$tools"; rm -f "$src"' EXIT
+cd "$src"
 go build -mod=vendor -trimpath -o "$tools/gomobile" golang.org/x/mobile/cmd/gomobile
 go build -mod=vendor -trimpath -o "$tools/gobind" golang.org/x/mobile/cmd/gobind
 export PATH="$tools:$PATH"
@@ -37,9 +45,9 @@ gomobile init
 # sorted order. -mod=mod because gomobile's generated module cannot use the vendor directory.
 export GOFLAGS="-mod=mod -buildvcs=false"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
-mkdir -p android/androidApp/libs
+mkdir -p "$out"
 gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 24 -javapkg org.hstun -trimpath \
   -ldflags "-s -w -buildid= -X hstun/mobile.version=${version}" \
-  -o android/androidApp/libs/hstun-core.aar ./mobile
-rm -f android/androidApp/libs/hstun-core-sources.jar
-sha256sum android/androidApp/libs/hstun-core.aar
+  -o "$out/hstun-core.aar" ./mobile
+rm -f "$out/hstun-core-sources.jar"
+sha256sum "$out/hstun-core.aar"
