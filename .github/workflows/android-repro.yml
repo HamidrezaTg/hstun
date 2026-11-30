@@ -73,7 +73,16 @@ jobs:
           if [ $fail = 1 ]; then
             # inside the AAR, the native libraries are the usual suspects
             mkdir -p x1 x2 && unzip -q -o "$one/libs/hstun-core.aar" -d x1 && unzip -q -o "$two/libs/hstun-core.aar" -d x2
-            for so in $(cd x1 && find . -name '*.so'); do cmp -s "x1/$so" "x2/$so" || echo "differs: AAR $so"; done
+            for so in $(cd x1 && find . -name '*.so'); do
+              cmp -s "x1/$so" "x2/$so" && continue
+              echo "differs: AAR $so; strings only in one of them:"
+              diff <(strings -n 6 "x1/$so" | sort -u) <(strings -n 6 "x2/$so" | sort -u) | head -40 || true
+              echo "sections that differ:"
+              for s in $(readelf -SW "x1/$so" | sed -n 's/^ *\[ *[0-9]*\] \(\.[^ ]*\).*/\1/p'); do
+                cmp -s <(objcopy -O binary --only-section="$s" "x1/$so" /dev/stdout 2>/dev/null) \
+                       <(objcopy -O binary --only-section="$s" "x2/$so" /dev/stdout 2>/dev/null) || echo "  $s"
+              done
+            done
             exit 1
           fi
       - uses: actions/upload-artifact@v4
