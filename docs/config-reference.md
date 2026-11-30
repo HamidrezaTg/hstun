@@ -26,7 +26,8 @@ only on an exit; SOCKS5 and admin listeners must be loopback (SOCKS only with
 `allow_public = true` otherwise).
 
 Server (`deploy/server.example.toml`): `role`, `listen`, `tls_cert`/`tls_key`, `carriers`,
-`ws_path`/`http_path` (set your own; anything else is answered by the decoy site), `decoy_dir`, `secret_files` (several
+`ws_path`/`http_path` (set your own; anything else is answered by the decoy site), `decoy_dir` (a static site, its `404.html`
+answers every missing path; empty = a site generated in memory from the host's name; `hstun decoy -out DIR` writes one), `secret_files` (several
 allowed for rotation), `trust_proxy = "cloudflare"` + `cf_ranges_file` (or `"loopback"` behind a local nginx, or `"cloudflared"` behind a local cloudflared, see below)
 (`CF-Connecting-IP` is trusted only from those ranges), connection and auth-failure
 limits (`max_conns`, `max_conns_per_ip`, `auth_fail_per_min_per_ip`,
@@ -46,11 +47,19 @@ Traffic shaping (see [security](security.md) and [stealth plan](stealth-plan.md)
 
 | key | default | meaning |
 |---|---|---|
-| `padding` | `light` | `off`, `light` (small records get 0-400 random bytes) or `strong` (the first 16 records look like 900-1400 byte ones, small ones get more). Used only when the peer announced that it reads padding, so a 0.4 or older peer sees no change; keepalives also carry a random-size filler |
+| `padding` | `light` | `off`, `light` (small records get 0-400 random bytes) or `strong` (the first 16 records look like 900-1400 byte ones, small ones get more). Used only when the peer announced that it reads padding, so a 0.4 or older peer sees no change; keepalives also carry a random-size filler. With `light` or `strong`, both ends also pad **the first 8 writes of every tunnelled stream** (`vpad1`, see below); `off` turns that off too |
 | `tls_fragment` | `off` | `tcp` (the first TLS record leaves as small TCP segments a few ms apart). Defeats filters that read only the first packet; adds a few ms per connection. `record` (re-framed as several TLS records) and `both` are still accepted in a config file, but the client logs a warning and the installer no longer offers them: **measured 2026-11-14 from an Iran-side host to an nginx exit, `tcp` worked, `record` and `both` broke the tunnel (the session came up, data did not flow)**. Check any mode with `hstun-ctl test --matrix` first |
 | `http2` | `auto` | client, http and chunk carriers (Chrome profiles: `chrome`, `chrome133`, `chrome_nopq`): `auto` sends Chrome's fetch ClientHello (ALPN `h2, http/1.1` with ALPS) and speaks HTTP/2 when the server or its front (nginx, Cloudflare) chooses `h2`, with Chrome's SETTINGS, WINDOW_UPDATE, priority and header order; if it chooses `http/1.1` (an exit of 0.8.1 or older, a front without HTTP/2) the session runs over HTTP/1.1 as before, on the same first connection. `off` sends the WebSocket-type hello (`http/1.1` only) and HTTP/1.1. The ws carrier and the other profiles always use `http/1.1`. See "HTTP/2" below. **New after 0.8.1, not yet measured on the Iran to Cloudflare path: if chunk or http stops working after the upgrade, set `http2 = "off"` and report it** |
 | `session_age` | `auto` | replace a carrier session on a timer: `auto` is a random 10-40 minutes, `off`, or a duration (varied by +-25 %, at least 1m). The old session takes no new streams, finishes its own (up to 2 minutes), then closes. Needs `conns` of 2 or more; ignored by the chunk carrier |
 | `disable_probe` | `false` | exit role: refuse the measuring streams `hstun probe` opens |
+
+**Stream padding (`vpad1`).** A stream that carries an inner TLS connection (a VLESS/TLS or HTTPS client in the tunnel)
+starts with the handshake's record sizes. Each end, while its `padding` is not `off`, announces `vpad1`, and pads its own first 8 data
+writes on every stream when the peer announced it too: the write leaves as one carrier record (yamux header and body together)
+whose size is drawn uniformly from 1000-2400 bytes when it is smaller (ClientHello, Finished, tickets and short requests all look
+alike), or gets a small 19-128 byte filler when it is larger. Band padding is capped at 4 KB per stream and direction: at most
+about 10 KB per stream, typically 4-6 KB for a TLS stream, nothing after its first 8 writes. The filler is the same authenticated
+padding frame as `padding` uses, so a peer that does not announce `vpad1` (0.8 and older) is never sent it and sees no change.
 
 The mux keepalive interval is varied by +-40 % (never above 55 s), and the http carrier sends its session id and sequence numbers in cookies named from the secret `http_path`, not in `X-Hs-*` headers (a client or server that predates this still works with a new one).
 
@@ -88,13 +97,10 @@ exit stays plain HTTP/1.1, so nothing changes on the server. What changes on the
 
 - **http carrier**: one HTTP/2 connection carries all requests of a session (uploads and long-polls as parallel streams), as a
   browser keeps one connection per site; before, it was several HTTP/1.1 connections.
-- **chunk carrier**: the path's cut counts bytes per TCP connection, so the byte budget is per connection over all its streams:
-  a connection takes another request only while what it has carried plus what its requests in flight may still carry stays under
-  `chunk_up_bytes` + 1 KB up and `chunk_down_bytes` + 2 KB down (the tuned sizes, see below); then a new connection is opened.
-  Uploads and polls use separate connections, so a cut is seen by the requests of the direction that caused it and the adaptive
-  sizes shrink the right direction. Small requests (interactive traffic, idle polls) share connections, so there are fewer TLS
-  handshakes; bulk transfers still use about one connection per full chunk. An upload connection whose request has not been
-  answered for 0.8 s takes no new request (hedged copies go elsewhere), and a connection idle for 5 s is not reused.
+- **chunk carrier**: HTTP/2 changes the protocol on each connection, not how many connections there are. With `chunk_reuse = "on"`
+  (the default) every pooled connection is HTTP/2 or HTTP/1.1, whichever the server chose, carries one request at a time and is
+  reused under the same per-connection byte budget (`conn_budget_up/down`, counted under TLS as the path counts, adapted by the
+  same evidence; see "Connection reuse" below). With `chunk_reuse = "off"` each request has its own connection, HTTP/2 or HTTP/1.1.
 
 `hstun-ctl test --matrix` runs on the same client code, so `http`/`chunk` rows test HTTP/2 where the path offers it.
 
@@ -118,6 +124,29 @@ sizes next to the configured ones. Every "session ended" log line has a `reason`
 `keepalive`, `rotated`, `carrier-switch`, `stopped`, `dial-failed`, `closed`), for a stuck chunk session the `cause` (`size`,
 `connection`, `unclear`) and whether it `shrunk`, the chunk sizes and the edge in use. `/stats` counts the reasons
 (`session_ends`) and shows the last one (`last_session_end`).
+
+### Connection reuse (chunk carrier, `chunk_reuse`)
+
+`chunk_reuse = "on"` (the default; `"off"` is the old behaviour, one TCP/TLS connection per request) lets a chunk connection carry
+several requests (HTTP/1.1 keep-alive) instead of one. The path cuts a connection after a number of bytes, not of requests, so each
+connection has a **byte budget per direction**, counted on the wire under TLS as the path counts it (handshake included): 16 KB up
+and 40 KB down by default, below the cut measured from Iran to Cloudflare (20-32 KB up, 48-128 KB down), and 85-100 % of that per
+connection. A request goes on a kept connection only if it fits in what that connection has left (a poll asks the server for at
+most that much); otherwise, and once a connection is 15-20 s old, a fresh one is dialed. The first request on a fresh connection
+always goes, sized by the chunk sizes as before. Measured on loopback through a 20/48 KB cut, the same transfer took 44 handshakes
+per second with reuse off and 12 with it on (`TestChunkReuseCutsHandshakeRate`).
+
+The budget adapts like the chunk sizes, on its own clocks: requests cut on kept connections (no answer in time, an answer that
+stopped, a hedge on a fresh connection answering first), at least two within a minute while a request on a fresh connection in
+the same direction passes, shrink it by a third and at least to what the cut connection had carried (at most once per 30 s per
+direction); a chunk-size shrink caps it at the old chunk size; it grows x1.5 every 3 minutes without trouble and resets after 30
+minutes. Cuts on kept connections never count as chunk-size evidence and never make a session stuck: the request is retried on a
+fresh connection. `/stats` shows the budgets in `chunk` (`conn_budget_up`, `conn_budget_down`, `conn_budget_shrinks`). The server
+needs no change (any version keeps connections alive); a server from this release on also keeps retransmitted chunks within a poll's budget.
+
+With `http2 = "auto"` the pool dials with Chrome's fetch hello; a connection on which the server chose h2 carries its requests
+over HTTP/2 (still one at a time, so the budget check is the same), the others over HTTP/1.1. There is one budget and one set of
+evidence for both.
 
 ### UDP (0.7.0)
 
@@ -211,4 +240,4 @@ the client dial arbitrary addresses unless `socks_exit` is enabled.
 | `server-cloudflared.example.toml` | exit behind a Cloudflare Tunnel |
 | `client-chunk.example.toml` | entry with the chunk carrier |
 | `server.example.toml` + `client.example.toml` | reverse arrangement (the entry listens, the exit dials) |
-| `decoy-example/` | static decoy site |
+| `decoy-example/` | the old static example decoy (the installer generates a site with `hstun decoy` instead and uses this only with a binary that cannot) |

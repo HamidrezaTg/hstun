@@ -1,0 +1,189 @@
+package org.ptunnel.android.ui
+
+import android.Manifest
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.core.content.ContextCompat
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.Dispatchers
+import org.ptunnel.android.BuildConfig
+import org.ptunnel.android.R
+import org.ptunnel.android.core.Core
+import org.ptunnel.android.data.load
+import org.ptunnel.android.vpn.Control
+import org.ptunnel.shared.core.AppState
+import org.ptunnel.shared.core.LocalPlatform
+import org.ptunnel.shared.core.Platform
+import org.ptunnel.shared.core.S
+import org.ptunnel.shared.core.Strings
+import org.ptunnel.shared.core.TunnelControl
+import org.ptunnel.shared.data.Mode
+import org.ptunnel.shared.data.Split
+import org.ptunnel.shared.data.Store
+import org.ptunnel.shared.ui.AppSlots
+import org.ptunnel.shared.ui.Choice
+import org.ptunnel.shared.ui.PTunnelApp
+import org.ptunnel.shared.ui.PTunnelTheme
+import org.ptunnel.shared.ui.Screen
+import org.ptunnel.shared.ui.backFrom
+
+/** The shared screens' strings are this app's string resources, looked up by name (see shared/README.md). */
+class ResourceStrings(private val ctx: Context) : Strings {
+    private val ids = HashMap<String, Int>()
+
+    override fun get(key: String, vararg args: Any): String {
+        val id = synchronized(ids) {
+            ids.getOrPut(key) {
+                @Suppress("DiscouragedApi")
+                ctx.resources.getIdentifier(key, "string", ctx.packageName)
+            }
+        }
+        if (id == 0) return key
+        return if (args.isEmpty()) ctx.getString(id) else ctx.getString(id, *args)
+    }
+}
+
+class MainActivity : ComponentActivity() {
+    private var screen by mutableStateOf<Screen>(Screen.Home)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        S.impl = ResourceStrings(this)
+        Store.load(this)
+        handle(intent)
+        val platform = Platform(
+            core = Core,
+            io = Dispatchers.IO,
+            appVersion = BuildConfig.VERSION_NAME,
+            licenses = "AndroidX, Jetpack Compose, Kotlin, kotlinx: Apache-2.0\nZXing, zxing-android-embedded: Apache-2.0",
+            copyText = { label, text ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText(label, text))
+            },
+            pasteText = {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+            },
+        )
+        setContent {
+            PTunnelTheme {
+                CompositionLocalProvider(LocalPlatform provides platform) {
+                    BackHandler(enabled = screen != Screen.Home) { screen = backFrom(screen) }
+                    PTunnelApp(screen, go = { screen = it }, onBack = { onBackPressedDispatcher.onBackPressed() }, slots = slots)
+                }
+            }
+        }
+    }
+
+    // the services poll the core every second only while this is on screen (see vpn/StatsTicker.kt)
+    override fun onStart() {
+        super.onStart()
+        AppState.uiVisible.value = true
+    }
+
+    override fun onStop() {
+        AppState.uiVisible.value = false
+        super.onStop()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    /** A tapped hstun-pair: link or a shared text with a code opens the import screen with it filled in. */
+    private fun handle(i: Intent?) {
+        val text = when (i?.action) {
+            Intent.ACTION_VIEW -> i.dataString
+            Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)
+            else -> null
+        } ?: return
+        val code = Regex("hstun-pair:[A-Za-z0-9+/=]+").find(text)?.value ?: return
+        screen = Screen.Import(code)
+    }
+
+    private val slots = AppSlots(
+        control = { rememberControl() },
+        importSources = { setCode -> ScanButton(setCode) },
+        modeExtras = { p, set, go -> SplitChoice(p, set, go) },
+        appsScreen = { m, id -> AppsScreen(m, id) },
+    )
+}
+
+/** Connect: ask for the notification permission (Android 13+) and, for the VPN mode, the VPN consent first. */
+@Composable
+private fun rememberControl(): TunnelControl {
+    val ctx = LocalContext.current
+    var pending by remember { mutableStateOf<org.ptunnel.shared.data.Profile?>(null) }
+    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val vpnConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val p = pending
+        if (r.resultCode == Activity.RESULT_OK && p != null) Control.start(ctx, p)
+    }
+    return remember(ctx) {
+        TunnelControl(
+            start = { p ->
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+                var consent: Intent? = null
+                if (p.mode == Mode.VPN) consent = VpnService.prepare(ctx)
+                if (consent != null) {
+                    pending = p
+                    vpnConsent.launch(consent)
+                } else {
+                    Control.start(ctx, p)
+                }
+            },
+            stop = { Control.stop(ctx) },
+        )
+    }
+}
+
+@Composable
+private fun ScanButton(setCode: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val scan = rememberLauncherForActivityResult(ScanContract()) { r -> r.contents?.let { setCode(it.trim()) } }
+    OutlinedButton(onClick = {
+        scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt(ctx.getString(R.string.scan_prompt)).setBeepEnabled(false).setOrientationLocked(false))
+    }) { Text(stringResource(R.string.scan_qr)) }
+}
+
+/** VPN mode: which apps use the tunnel. */
+@Composable
+private fun SplitChoice(p: org.ptunnel.shared.data.Profile, set: (org.ptunnel.shared.data.Profile) -> Unit, go: (Screen) -> Unit) {
+    if (p.mode != Mode.VPN) return
+    Choice(stringResource(R.string.split), p.split.name, listOf(
+        Split.ALL.name to stringResource(R.string.split_all),
+        Split.ONLY_SELECTED.name to stringResource(R.string.split_only),
+        Split.ALL_EXCEPT_SELECTED.name to stringResource(R.string.split_except),
+    )) { set(p.copy(split = Split.valueOf(it))) }
+    if (p.split != Split.ALL) {
+        OutlinedButton(onClick = { Store.upsert(p); go(Screen.Apps(p.id)) }) { Text(stringResource(R.string.choose_apps, p.apps.size)) }
+    }
+}

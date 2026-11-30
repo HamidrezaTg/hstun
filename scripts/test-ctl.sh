@@ -33,15 +33,29 @@ asyncio.run(main())
 PY
 python3 "$T/echo.py" & echo_pid=$!; pids+=("$echo_pid")
 
-./install.sh exit --yes --mode direct --forward-target "127.0.0.1:$((base + 1))" --port "$base" --backend-port "$((base + 5))" >"$T/exit.log" 2>&1 || { cat "$T/exit.log"; fail "exit install"; }
+./install.sh exit --yes --no-watch --mode direct --forward-target "127.0.0.1:$((base + 1))" --port "$base" --backend-port "$((base + 5))" >"$T/exit.log" 2>&1 || { cat "$T/exit.log"; fail "exit install"; }
 "$T/bin/hstun" server -config "$T/etc/hstun/server.toml" >"$T/server.log" 2>&1 & spid=$!; pids+=("$spid")
 sleep 1
 J=$("$T/bin/hstun-ctl" show-join 2>/dev/null)
 ./install.sh entry --yes --name e1 --join "$J" --forward-listen "127.0.0.1:$((base + 2))" >"$T/entry.log" 2>&1 || { cat "$T/entry.log"; fail "entry install"; }
 "$T/bin/hstun" client -config "$T/etc/hstun-e1/client.toml" >"$T/client.log" 2>&1 & cpid=$!; pids+=("$cpid")
 admin=$(sed -n 's/^admin_listen = "\(.*\)"/\1/p' "$T/etc/hstun-e1/client.toml")
-for _ in $(seq 1 20); do curl -s -m 2 "http://$admin/stats" 2>/dev/null | grep -q '"carrier"' && break; sleep 0.5; done
+# wait for a real session ("id" appears only in a session entry; "carrier" is always in the stats)
+for _ in $(seq 1 60); do curl -s -m 2 "http://$admin/stats" 2>/dev/null | grep -q '"id":' && break; sleep 0.5; done
+curl -s -m 2 "http://$admin/stats" 2>/dev/null | grep -q '"id":' || { tail -20 "$T/client.log" "$T/server.log"; fail "the entry got no session"; }
 ok "exit and entry running"
+
+# --- watch: --no-watch left it off; enable writes the timer, disable removes it ---
+[ ! -e "$T/systemd/hstun-watch.timer" ] && [ ! -e "$T/systemd/hstun-watch.service" ] || fail "--no-watch still installed the watch timer"
+grep -q '^watch      off' <("$T/bin/hstun-ctl" status 2>&1) || fail "status does not say watch is off"
+"$T/bin/hstun-ctl" watch --enable >"$T/wen.log" 2>&1 || { cat "$T/wen.log"; fail "watch --enable"; }
+grep -q "^ExecStart=$T/bin/hstun-ctl watch --quiet$" "$T/systemd/hstun-watch.service" && grep -q '^OnUnitActiveSec=5min$' "$T/systemd/hstun-watch.timer" && grep -q '^RandomizedDelaySec=' "$T/systemd/hstun-watch.timer" || fail "watch unit files"
+grep -q "watch is on" <("$T/bin/hstun-ctl" watch --status 2>&1) || fail "watch --status"
+"$T/bin/hstun-ctl" watch --disable >/dev/null 2>&1 || fail "watch --disable"
+[ ! -e "$T/systemd/hstun-watch.timer" ] || fail "watch --disable left the timer"
+"$T/bin/hstun-ctl" watch --enable >/dev/null 2>&1 || fail "watch --enable again"
+if "$T/bin/hstun-ctl" watch --fails 0 >/dev/null 2>&1; then fail "watch accepted --fails 0"; fi
+ok "watch: --no-watch installs no timer, --enable writes hstun-watch.service/.timer, --disable removes them"
 
 # --- test ---
 "$T/bin/hstun-ctl" --name e1 test >"$T/test.log" 2>&1 || { cat "$T/test.log"; fail "test on a working tunnel"; }
@@ -51,7 +65,34 @@ kill "$echo_pid"; sleep 0.5
 if "$T/bin/hstun-ctl" --name e1 test >"$T/test2.log" 2>&1; then cat "$T/test2.log"; fail "test passed although the exit's target is gone"; fi
 grep -q "closed the stream" "$T/test2.log" || { cat "$T/test2.log"; fail "test did not explain the closed stream"; }
 ok "test fails and explains it when the exit's target is down"
-python3 "$T/echo.py" & pids+=($!); sleep 0.5
+python3 "$T/echo.py" & echo_pid=$!; pids+=("$echo_pid"); sleep 0.5
+
+# --- watch: state per instance, ONE journal line after 3 failures in a row, ONE when it recovers ---
+export HSTUN_TEST_WATCH_LOG="$T/watch.log"; : >"$HSTUN_TEST_WATCH_LOG"
+"$T/bin/hstun-ctl" watch >"$T/w0.log" 2>&1 || { cat "$T/w0.log"; fail "watch"; }
+grep -q '^default: ok$' "$T/w0.log" && grep -q '^e1: ok$' "$T/w0.log" || { cat "$T/w0.log"; fail "watch on a working tunnel"; }
+grep -q '^FAILS=0$' "$T/etc/hstun-e1/watch.state" && grep -q '^LAST_OK=[0-9]' "$T/etc/hstun-e1/watch.state" || fail "watch state after a pass"
+[ ! -s "$HSTUN_TEST_WATCH_LOG" ] || fail "watch logged something while everything works"
+kill "$echo_pid"; sleep 0.5
+for i in 1 2; do "$T/bin/hstun-ctl" watch --quiet >/dev/null 2>&1 || fail "watch run $i"; done
+[ ! -s "$HSTUN_TEST_WATCH_LOG" ] || { cat "$HSTUN_TEST_WATCH_LOG"; fail "watch warned before 3 failures in a row"; }
+grep -q '^FAILS=2$' "$T/etc/hstun-e1/watch.state" && grep -q '^DOWN=0$' "$T/etc/hstun-e1/watch.state" || fail "watch state after 2 failures"
+"$T/bin/hstun-ctl" watch --quiet >/dev/null 2>&1 || fail "watch run 3"
+grep -Eq '^instance e1 down since [0-9-]+ [0-9:]+ UTC: the exit closed the stream at once' "$HSTUN_TEST_WATCH_LOG" && grep -Eq '^instance default down since .*: forward target .* does not accept connections' "$HSTUN_TEST_WATCH_LOG" || { cat "$HSTUN_TEST_WATCH_LOG"; fail "no down line after 3 failures"; }
+"$T/bin/hstun-ctl" watch --quiet >/dev/null 2>&1 || fail "watch run 4"
+[ "$(grep -c 'down since' "$HSTUN_TEST_WATCH_LOG")" = 2 ] || { cat "$HSTUN_TEST_WATCH_LOG"; fail "watch warned more than once per instance"; }
+grep -q '^watch      DOWN since .*: the exit closed the stream' <("$T/bin/hstun-ctl" --name e1 status 2>&1) || fail "status does not show the down state"
+printf '0\n' >"$T/menuw.ans"
+HSTUN_TTY="$T/menuw.ans" "$T/bin/hstun-ctl" >"$T/menuw.log" 2>&1 || fail "menu with a down instance"
+grep -q 'e1 is down since' "$T/menuw.log" || { cat "$T/menuw.log"; fail "the menu does not show the down line"; }
+ok "watch: no line before 3 failures, then one 'down since' line per instance (not repeated), status and menu show it"
+python3 "$T/echo.py" & echo_pid=$!; pids+=("$echo_pid"); sleep 0.5
+"$T/bin/hstun-ctl" watch --quiet >/dev/null 2>&1 || fail "watch after the target is back"
+grep -Eq '^instance e1 recovered after [0-9]+s \(down since ' "$HSTUN_TEST_WATCH_LOG" && grep -q '^instance default recovered after ' "$HSTUN_TEST_WATCH_LOG" || { cat "$HSTUN_TEST_WATCH_LOG"; fail "no recovered line"; }
+grep -q '^DOWN=0$' "$T/etc/hstun-e1/watch.state" && grep -q '^watch      ok (last ok ' <("$T/bin/hstun-ctl" --name e1 status 2>&1) || fail "state after recovery"
+"$T/bin/hstun-ctl" watch --quiet >/dev/null 2>&1; [ "$(grep -c 'recovered' "$HSTUN_TEST_WATCH_LOG")" = 2 ] || fail "recovered logged twice"
+unset HSTUN_TEST_WATCH_LOG
+ok "watch: one 'recovered after' line per instance, state back to ok"
 
 # --- test --matrix: every row is measured with hstun probe and gets a verdict ---
 HSTUN_MATRIX_CARRIERS="ws" HSTUN_MATRIX_FPS="go chrome" "$T/bin/hstun-ctl" --name e1 test --matrix --quick >"$T/matrix.log" 2>&1 || { cat "$T/matrix.log"; fail "test --matrix"; }
@@ -67,9 +108,9 @@ dead=$((base + 9))
 grep -q "^connect     = \[\"127.0.0.1:$base\", \"127.0.0.1:$dead\"\]$" "$T/etc/hstun-ch/client.toml" || { cat "$T/etc/hstun-ch/client.toml"; fail "the connect list is not a TOML array"; }
 "$T/bin/hstun" client -config "$T/etc/hstun-ch/client.toml" >"$T/ch-client.log" 2>&1 & chpid=$!; pids+=("$chpid")
 chadmin=$(sed -n 's/^admin_listen = "\(.*\)"/\1/p' "$T/etc/hstun-ch/client.toml")
-for _ in $(seq 1 30); do curl -s -m 2 "http://$chadmin/stats" 2>/dev/null | grep -q '"id":' && break; sleep 0.5; done
+for _ in $(seq 1 60); do curl -s -m 2 "http://$chadmin/stats" 2>/dev/null | grep -q '"id":' && break; sleep 0.5; done
 "$T/bin/hstun-ctl" --name ch status >"$T/chst.log" 2>&1 || { cat "$T/chst.log"; fail "status of the chunk entry"; }
-grep -Eq '^chunk +up 12288/12288 +down 32768/32768 bytes' "$T/chst.log" && grep -q "^edge       127.0.0.1:$base " "$T/chst.log" || { cat "$T/chst.log"; fail "status does not show the chunk sizes and the edge"; }
+grep -Eq '^chunk +up 12288/12288 +down 32768/32768 bytes' "$T/chst.log" && grep -q "^edge       127.0.0.1:$base " "$T/chst.log" || { cat "$T/chst.log"; tail -15 "$T/ch-client.log"; fail "status does not show the chunk sizes and the edge"; }
 cp "$T/etc/hstun-ch/client.toml" "$T/ch.toml.before"
 "$T/bin/hstun-ctl" --name ch scan-edges "127.0.0.1:$((base + 8))" --tries 2 >"$T/scan.log" 2>&1 || { cat "$T/scan.log"; fail "scan-edges"; }
 grep -q "connect = \[\"127.0.0.1:$base\"\]" "$T/scan.log" && grep -q "(in connect now)" "$T/scan.log" || { cat "$T/scan.log"; fail "scan-edges did not rank the working address first"; }

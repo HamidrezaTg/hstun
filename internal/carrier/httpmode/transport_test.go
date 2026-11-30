@@ -133,9 +133,9 @@ func TestHTTPCarrierFallsBackWithoutAnExtraConnection(t *testing.T) {
 	}
 }
 
-// Chunk mode over HTTP/2: requests share connections while the budget allows,
-// uploads and polls on separate connections, and no connection carries more
-// than the budget (checked by the budget proxy in internal/e2e).
+// Chunk mode over HTTP/2 (chunk_reuse on): the pool's connections are HTTP/2
+// and carry requests while the per-connection budget allows; that no connection
+// carries more than the budget is checked by the budget proxy in internal/e2e.
 func TestChunkOverHTTP2ReusesConnectionsWithinTheBudget(t *testing.T) {
 	r := newH2Rig(t, "h2", "http/1.1")
 	o := r.opts
@@ -172,33 +172,31 @@ func TestChunkOverHTTP2ReusesConnectionsWithinTheBudget(t *testing.T) {
 	t.Logf("chunk over h2: %d requests on %d connections", reqs, conns)
 }
 
-func TestBudgetAccounting(t *testing.T) {
-	tr := &h2Transport{chunk: true, defUp: 12 << 10, defDn: 32 << 10}
-	req := httptest.NewRequest("POST", "https://x"+pathDown, nil)
-	if tr.class(req) != 1 {
-		t.Fatal("a poll is not in the poll class")
+// chunk_reuse = off with HTTP/2: one request per connection, as over HTTP/1.1.
+func TestChunkWithoutReuseOverHTTP2UsesOneConnectionPerRequest(t *testing.T) {
+	r := newH2Rig(t, "h2", "http/1.1")
+	o := r.opts
+	o.Chunk, o.ChunkNoReuse = true, true
+	r.echo(t, o, 64<<10)
+	if r.h1.Load() != 0 || r.h2.Load() == 0 {
+		t.Fatalf("%d HTTP/1.1 and %d HTTP/2 requests", r.h1.Load(), r.h2.Load())
 	}
-	up, down := tr.need(req, 1)
-	if up != reqHeaderCost || down != 32<<10+respCost {
-		t.Fatalf("poll needs %d/%d", up, down)
+	if c, q := r.conns.Load(), r.h2.Load(); c < q {
+		t.Fatalf("%d connections for %d requests, want one each", c, q)
 	}
-	bu, bd := tr.budgets()
-	if 2*down <= bd {
-		t.Fatalf("two full polls (%d each) fit in one connection's budget %d", down, bd)
+}
+
+// With chunk_reuse on and a server that offers only http/1.1, the pool's
+// connections fall back and are still reused.
+func TestChunkReuseFallsBackToHTTP1(t *testing.T) {
+	r := newH2Rig(t, "http/1.1")
+	o := r.opts
+	o.Chunk = true
+	r.echo(t, o, 128<<10)
+	if r.h2.Load() != 0 || r.h1.Load() == 0 {
+		t.Fatalf("%d HTTP/1.1 and %d HTTP/2 requests", r.h1.Load(), r.h2.Load())
 	}
-	tr.setBudget(func() (int, int) { return 4 << 10, 8 << 10 })
-	if bu2, bd2 := tr.budgets(); bu2 >= bu || bd2 >= bd {
-		t.Fatalf("budgets do not follow the tuned sizes: %d/%d", bu2, bd2)
-	}
-	body := httptest.NewRequest("POST", "https://x"+pathUp, strings.NewReader(strings.Repeat("a", 4000)))
-	if tr.class(body) != 0 {
-		t.Fatal("an upload is not in the upload class")
-	}
-	if up, _ := tr.need(body, 0); up != reqHeaderCost+4000 {
-		t.Fatalf("upload needs %d", up)
-	}
-	plain := &h2Transport{}
-	if u, d := plain.need(body, 0); u != 0 || d != 0 {
-		t.Fatal("the http carrier has no budget")
+	if c, q := r.conns.Load(), r.h1.Load(); c >= q {
+		t.Fatalf("%d connections for %d requests: no reuse", c, q)
 	}
 }

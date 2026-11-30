@@ -10,6 +10,10 @@
 //	                                     WINDOW_UPDATE, header order); driven by
 //	                                     scripts/capture-chrome-h2.sh
 //	hellotool h2show FILE                the readable form of an h2 sample file
+//	hellotool upgrade -out FILE          a loopback HTTPS server whose page opens a
+//	                                     same-origin WebSocket; writes the raw upgrade
+//	                                     request (header order kept) to FILE; driven by
+//	                                     scripts/capture-chrome-hello.sh -u
 //
 // It is a development tool: it is not part of the release and never dials
 // anything but loopback.
@@ -60,6 +64,8 @@ func main() {
 		err = h2serve(os.Args[2:])
 	case "h2show":
 		err = h2show(os.Args[2:])
+	case "upgrade":
+		err = upgrade(os.Args[2:])
 	default:
 		usage()
 	}
@@ -70,7 +76,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: hellotool serve|hstun|diff|h2serve|h2show ... (see the package comment)")
+	fmt.Fprintln(os.Stderr, "usage: hellotool serve|hstun|diff|upgrade|h2serve|h2show ... (see the package comment)")
 	os.Exit(2)
 }
 
@@ -351,4 +357,78 @@ func selfSigned() (tls.Certificate, string, error) {
 	leaf, _ := x509.ParseCertificate(der)
 	sum := sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}, base64.StdEncoding.EncodeToString(sum[:]), nil
+}
+
+const upgradePage = `<!doctype html><meta charset="utf-8"><title>capture</title><script>
+const w = new WebSocket("wss://" + location.host + "/ws");
+w.onerror = w.onclose = () => fetch("/done").catch(() => {});
+</script>`
+
+// upgrade captures the raw WebSocket upgrade request of a browser, byte for byte
+// (net/http would lose the header order), from a page on the same origin.
+func upgrade(args []string) error {
+	fs := flag.NewFlagSet("upgrade", flag.ExitOnError)
+	out := fs.String("out", "ws-upgrade.txt", "file for the raw request")
+	timeout := fs.Duration("timeout", time.Minute, "give up after")
+	header := fs.String("header", "", "comment line written at the top of the file")
+	_ = fs.Parse(args)
+	cert, spki, err := selfSigned()
+	if err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	fmt.Printf("PORT=%d\nSPKI=%s\n", ln.Addr().(*net.TCPAddr).Port, spki)
+	conf := &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"http/1.1"}}
+	got := make(chan []byte, 1)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				tc := tls.Server(c, conf)
+				_ = tc.SetDeadline(time.Now().Add(10 * time.Second))
+				var raw []byte
+				buf := make([]byte, 4096)
+				for !strings.Contains(string(raw), "\r\n\r\n") {
+					n, err := tc.Read(buf)
+					raw = append(raw, buf[:n]...)
+					if err != nil {
+						return
+					}
+				}
+				req := string(raw[:strings.Index(string(raw), "\r\n\r\n")+4])
+				switch {
+				case strings.HasPrefix(req, "GET /ws "):
+					select {
+					case got <- []byte(req):
+					default:
+					}
+					_, _ = io.WriteString(tc, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+				case strings.HasPrefix(req, "GET / "):
+					_, _ = fmt.Fprintf(tc, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(upgradePage), upgradePage)
+				default:
+					_, _ = io.WriteString(tc, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+				}
+			}(c)
+		}
+	}()
+	select {
+	case req := <-got:
+		body := ""
+		if *header != "" {
+			body = "# " + *header + "\n"
+		}
+		body += "# the raw WebSocket upgrade request (same-origin page), CRLF line ends kept\n" + string(req)
+		fmt.Print(string(req))
+		return os.WriteFile(*out, []byte(body), 0o644)
+	case <-time.After(*timeout):
+		return fmt.Errorf("no upgrade request within %s", *timeout)
+	}
 }

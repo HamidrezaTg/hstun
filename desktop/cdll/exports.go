@@ -1,0 +1,100 @@
+//go:build cgo
+
+// Command cdll is the PTunnel desktop core as a C library:
+//
+//	go build -buildmode=c-shared -o ptunnel-core.dll ./desktop/cdll   (Windows)
+//	go build -buildmode=c-shared -o libptunnel-core.so ./desktop/cdll (Linux, for development)
+//
+// Every function is ptn_*; strings are UTF-8 and NUL-terminated. A returned
+// char* belongs to the caller, who gives it back with ptn_free. The app
+// (desktopApp, through JNA) calls these from its own threads; the blocking
+// ones (probe, scan, exit IP, start) must not run on the UI thread.
+package main
+
+/*
+#include <stdlib.h>
+*/
+import "C"
+
+import (
+	"unsafe"
+
+	"hstun/desktop"
+)
+
+func out(s string) *C.char { return C.CString(s) }
+
+func in(p *C.char) string {
+	if p == nil {
+		return ""
+	}
+	return C.GoString(p)
+}
+
+func b2i(b bool) C.int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+//export ptn_free
+func ptn_free(p *C.char) { C.free(unsafe.Pointer(p)) }
+
+//export ptn_version
+func ptn_version() *C.char { return out(desktop.Version()) }
+
+// ptn_start: proxy mode. Returns "" or the error.
+//
+//export ptn_start
+func ptn_start(profile *C.char) *C.char { return out(desktop.Start(in(profile))) }
+
+// ptn_start_vpn: Wintun VPN mode (Windows, administrator). Returns "" or the error.
+//
+//export ptn_start_vpn
+func ptn_start_vpn(profile, options *C.char) *C.char {
+	return out(desktop.StartVPN(in(profile), in(options)))
+}
+
+//export ptn_stop
+func ptn_stop() { desktop.Stop() }
+
+//export ptn_running
+func ptn_running() C.int { return b2i(desktop.Running()) }
+
+//export ptn_reconnect
+func ptn_reconnect() { desktop.Reconnect() }
+
+//export ptn_stats
+func ptn_stats() *C.char { return out(desktop.Stats()) }
+
+//export ptn_probe
+func ptn_probe(profile, carrier *C.char) *C.char { return out(desktop.Probe(in(profile), in(carrier))) }
+
+//export ptn_probe_summary
+func ptn_probe_summary(probe *C.char) *C.char { return out(desktop.ProbeSummary(in(probe))) }
+
+//export ptn_exit_ip
+func ptn_exit_ip() *C.char { return out(desktop.ExitIP()) }
+
+//export ptn_parse_pair
+func ptn_parse_pair(code *C.char) *C.char { return out(desktop.ParsePair(in(code))) }
+
+//export ptn_scan_edges
+func ptn_scan_edges(profile, addrs *C.char) *C.char {
+	return out(desktop.ScanEdges(in(profile), in(addrs)))
+}
+
+//export ptn_log_poll
+func ptn_log_poll() *C.char { return out(desktop.LogPoll()) }
+
+//export ptn_sysproxy_set
+func ptn_sysproxy_set(httpAddr, socksAddr *C.char) *C.char {
+	return out(desktop.SysProxySet(in(httpAddr), in(socksAddr)))
+}
+
+//export ptn_sysproxy_restore
+func ptn_sysproxy_restore() *C.char { return out(desktop.SysProxyRestore()) }
+
+//export ptn_sysproxy_active
+func ptn_sysproxy_active() C.int { return b2i(desktop.SysProxyActive()) }

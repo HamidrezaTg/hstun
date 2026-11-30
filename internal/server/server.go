@@ -226,9 +226,14 @@ func (s *Server) Serve(ctx context.Context) error {
 		}, s.log)
 		mux.Handle(s.cfg.Server.HTTPPath+"/", http.StripPrefix(s.cfg.Server.HTTPPath, s.httpSrv.Handler()))
 	}
-	mux.Handle("/", decoy.Handler(s.cfg.Server.DecoyDir))
+	site, err := decoy.New(s.cfg.Server.DecoyDir, "")
+	if err != nil {
+		return fmt.Errorf("decoy: %w", err)
+	}
+	mux.Handle("/", site)
 	srv := &http.Server{
-		Handler:           mux,
+		// every NotFound below (rejected tunnel requests too) answers with the site's own 404 page
+		Handler:           site.Wrap(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		// ReadTimeout also bounds the TLS handshake (net/http applies it there);
 		// without it a silent TCP connection could hold a slot forever. A
@@ -451,12 +456,15 @@ func (s *Server) runSession(c net.Conn, res *proto.ServerResult, ip string) {
 	var sessRef atomic.Pointer[entry.Session]
 	// Writes pass straight through unless the entry announces a realtime session:
 	// then they are coalesced as on the entry's side (mux.CoalesceWindow).
-	co := mux.NewCoalescer(sealed, 0)
+	shaper := mux.NewShaper(sealed) // pads the first records of each stream once the peer agrees
+	co := mux.NewCoalescer(shaper, 0)
+	padding := orDefault(s.cfg.Server.Padding, seal.PadLight)
 	onCaps := func(p string) {
 		if proto.HasCap(p, proto.CapPadding) { // the peer announced that it reads padding
 			sealed.SetPeerPadding(true)
 			padSeen.Store(true)
 		}
+		shaper.SetActive(mux.VPadOn(p, padding))
 		udpLevel.Store(int32(proto.UDPLevel(p)))
 		if s.exit != nil && proto.HasCap(p, proto.CapRealtime) {
 			co.SetWindow(mux.CoalesceWindow)
@@ -489,9 +497,9 @@ func (s *Server) runSession(c net.Conn, res *proto.ServerResult, ip string) {
 	s.hsOK.Add(1)
 	s.log.Info("session up", "name", res.Name, "ip", ip, "role", s.cfg.Server.Role, "sessions", s.hub.Count())
 	if s.exit != nil {
-		mux.AnnounceCaps(ms, s.exit.Caps())
+		mux.AnnounceCaps(ms, mux.WithVPad(s.exit.Caps(), padding))
 	} else {
-		mux.Announce(ms)
+		mux.AnnounceCaps(ms, mux.WithVPad(proto.CapPadding, padding))
 	}
 	if s.exit != nil {
 		go func() {

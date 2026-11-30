@@ -17,6 +17,7 @@ conns       = 1                          # one session already runs chunk_parall
 chunk_parallel   = 8                     # uploads and downloads in flight each (1..32); more did not measure faster
 # chunk_up_bytes   = 12288               # upstream body per connection (default 12288; the path passed ~20 KB)
 # chunk_down_bytes = 32768               # downstream payload per connection (default 32768; the path passed ~48 KB)
+# chunk_reuse      = "on"                # one connection carries several requests up to a 16/40 KB byte budget (default on; "off" = one per request)
 secret_file = "/etc/hstun/secret"
 name        = "client"
 tls_verify  = "system"

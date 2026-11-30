@@ -16,6 +16,7 @@ export HSTUN_TEST=1 HSTUN_ETC_BASE="$T/etc" HSTUN_BIN_DIR="$T/bin" HSTUN_SHARE_D
 mkdir -p "$T/systemd" "$T/etc"
 ok() { echo "ok   $*"; }
 fail() { echo "FAIL $*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
 
 cat >"$T/echo.py" <<PY
 import asyncio
@@ -34,7 +35,8 @@ PY
 python3 "$T/echo.py" & pids+=($!)
 
 ./install.sh exit --yes --mode direct --forward-target "127.0.0.1:$((base + 1))" --port "$base" --backend-port "$((base + 5))" >"$T/exit.log" 2>&1 || { cat "$T/exit.log"; fail "exit install"; }
-ok "exit installed (direct, self-signed)"
+[ -f "$T/systemd/hstun-watch.timer" ] && [ -f "$T/systemd/hstun-watch.service" ] || fail "the first install did not turn on the watch timer"
+ok "exit installed (direct, self-signed); the first install turned on the watch timer"
 J=$("$T/bin/hstun-ctl" show-join 2>/dev/null); [ "${J#hstun-pair:}" != "$J" ] || fail "show-join prints a pair code"
 echo "${J#hstun-pair:}" | base64 -d | grep -q '^secret=' || fail "pair code lacks the secret"
 JN=$("$T/bin/hstun-ctl" show-join --no-secret 2>/dev/null); [ "${JN#hstun-join:}" != "$JN" ] || fail "show-join --no-secret"
@@ -65,6 +67,47 @@ while len(got) < n:
 sys.exit(0 if got == want else 1)
 PY
 ok "2 MB echoed through the tunnel"
+
+# --- the generated decoy site: served by the exit, its 404 page for missing and tunnel paths, regenerate swaps it ---
+D="$T/www/hstun-decoy"
+for f in index.html 404.html robots.txt favicon.ico favicon.svg; do [ -s "$D/$f" ] || fail "the generated decoy lacks $f"; done
+npages=$(find "$D" -name '*.html' | wc -l); [ "$npages" -ge 8 ] && [ "$npages" -le 12 ] || fail "the generated decoy has $npages pages"
+curl -sk -m 5 "https://127.0.0.1:$base/" | cmp -s - "$D/index.html" || fail "the exit does not serve the generated home page"
+code=$(curl -sk -m 5 -o "$T/nf1.html" -w '%{http_code}' "https://127.0.0.1:$base/no/such/page"); [ "$code" = 404 ] && cmp -s "$T/nf1.html" "$D/404.html" || fail "missing path: $code, not the site's 404 page"
+wsp=$(sed -n 's/^ws_path *= *"\(.*\)"/\1/p' "$T/etc/hstun/server.toml")
+code=$(curl -sk -m 5 -o "$T/nf2.html" -w '%{http_code}' "https://127.0.0.1:$base$wsp"); [ "$code" = 404 ] && cmp -s "$T/nf2.html" "$D/404.html" || fail "tunnel path without an upgrade: $code, not the site's 404 page"
+ok "the exit serves a generated decoy ($npages pages); missing paths and the tunnel path get its own 404 page"
+home_before=$(sha256sum <"$D/index.html")
+"$T/bin/hstun-ctl" decoy regenerate --kind docs --seed other-look >"$T/regen.log" 2>&1 || { cat "$T/regen.log"; fail "decoy regenerate"; }
+[ -d "$D.prev" ] && [ "$(sha256sum <"$D.prev/index.html")" = "$home_before" ] || fail "regenerate did not keep the old site as .prev"
+[ "$(sha256sum <"$D/index.html")" != "$home_before" ] && grep -rqi changelog "$D" || fail "regenerate --kind docs did not write a new docs site"
+curl -sk -m 5 "https://127.0.0.1:$base/" | cmp -s - "$D/index.html" || fail "the running exit does not serve the new site at once"
+if "$T/bin/hstun-ctl" decoy regenerate --kind shop >/dev/null 2>&1; then fail "regenerate accepted --kind shop"; fi
+if "$T/bin/hstun-ctl" --name e1 decoy regenerate >/dev/null 2>&1; then fail "regenerate ran on an entry"; fi
+ok "decoy regenerate swaps in a new site (served at once, old one kept as .prev); bad kinds and entries are refused"
+
+# --- clean exit profile: nginx config only (nginx is not started in the staging test) ---
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$T/clean-key.pem" -out "$T/clean-cert.pem" -days 30 -subj "/CN=clean.localhost" 2>/dev/null
+cleanflags=(--yes --name cl --mode nginx --clean --domain clean.localhost --cert "$T/clean-cert.pem" --key "$T/clean-key.pem" --forward-target "127.0.0.1:$((base + 1))" --backend-port "$((base + 82))")
+HSTUN_CLEAN_HTTP_PORT=$((base + 81)) ./install.sh exit "${cleanflags[@]}" --port "$((base + 80))" >"$T/clean.log" 2>&1 || { cat "$T/clean.log"; fail "clean exit install"; }
+C="$T/etc/hstun-cl/nginx.conf"
+for want in "listen 0.0.0.0:$((base + 80)) ssl http2 default_server;" "ssl_session_tickets on;" "Strict-Transport-Security" "listen 0.0.0.0:$((base + 81)) default_server;" \
+  "return 301 https://clean.localhost:$((base + 80))" "error_page 404 /404.html;" "ssl_certificate     $T/etc/hstun-cl/default-cert.pem;" "gzip on;" "server_tokens off;"; do
+  grep -qF -- "$want" "$C" || { cat "$C"; fail "clean nginx.conf lacks: $want"; }
+done
+openssl x509 -in "$T/etc/hstun-cl/default-cert.pem" -noout -subject | grep -q localhost || fail "the default certificate names something"
+grep -q "a website lives on 443" "$T/clean.log" || fail "--clean on another port did not warn"
+grep -q '^CLEAN=1' "$T/etc/hstun-cl/install.conf" || fail "--clean is not saved"
+if have nginx; then grep -c 'server {' "$C" | grep -qx 4 || fail "clean nginx.conf should have 4 server blocks"; fi
+ok "--clean: decoy default server with its own certificate, tickets on, HSTS, port 80 redirect and decoy"
+printf 'LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*\nLISTEN 0 511 0.0.0.0:%s 0.0.0.0:*\nLISTEN 0 511 0.0.0.0:443 0.0.0.0:*\nLISTEN 0 4096 127.0.0.1:9109 0.0.0.0:*\nLISTEN 0 4096 *:8443 *:*\nLISTEN 0 4096 [::]:2096 [::]:*\nLISTEN 0 4096 100.80.1.2:39064 0.0.0.0:*\nLISTEN 0 4096 [::1]:5000 [::]:*\nLISTEN 0 511 0.0.0.0:%s 0.0.0.0:*\n' "$((base + 80))" "$((base + 81))" >"$T/ss.txt"
+HSTUN_TEST_SS="$T/ss.txt" HSTUN_TEST_ADDRS="203.0.113.7" HSTUN_CLEAN_HTTP_PORT=$((base + 81)) "$T/bin/hstun-ctl" --name cl doctor >"$T/cdoc.log" 2>&1 || true
+grep -qF "clean exit: other public listeners: 0.0.0.0:443 *:8443 [::]:2096  (" "$T/cdoc.log" || { cat "$T/cdoc.log"; fail "doctor did not list exactly the other public listeners"; }
+grep -q "clean exit: the public port is $((base + 80)), not 443" "$T/cdoc.log" && grep -q "clean exit: the certificate is not from a CA" "$T/cdoc.log" && grep -q "clean exit: nginx answers unknown names" "$T/cdoc.log" || { cat "$T/cdoc.log"; fail "doctor clean exit checks"; }
+grep -Eq "clean exit: clean.localhost (does not resolve|resolves to .*not to this host)" "$T/cdoc.log" || { cat "$T/cdoc.log"; fail "doctor did not check where the domain points"; }
+if ./install.sh exit --yes --name cl2 --mode direct --clean --forward-target "127.0.0.1:$((base + 1))" --port "$((base + 83))" >/dev/null 2>&1; then fail "--clean accepted direct mode"; fi
+./install.sh uninstall --yes --purge --name cl >/dev/null 2>&1; rm -rf "${T:?}/etc/hstun-cl2"
+ok "doctor --clean lists other public listeners (loopback, Tailscale and ssh aside) and checks port, certificate and DNS"
 # --- re-running an exit must not break paired entries ---
 cert_before=$(sha256sum "$T/etc/hstun/cert.pem" | cut -d' ' -f1); secret_before=$(sha256sum "$T/etc/hstun/secret" | cut -d' ' -f1)
 ./install.sh exit --yes >/dev/null 2>&1 || fail "exit re-run"
@@ -113,6 +156,12 @@ grep -q '^carrier     = "auto"$' "$T/etc/hstun-au/client.toml" && grep -q '^drai
 ./install.sh entry --yes --name fp --join "$J" --tls-fingerprint firefox --tls-fragment tcp --padding strong --session-age 30m --conns 2 --forward-listen "127.0.0.1:$((base + 58))" >"$T/fp.log" 2>&1 || { cat "$T/fp.log"; fail "entry with --tls-fingerprint"; }
 grep -q '^tls_fingerprint = "firefox"$' "$T/etc/hstun-fp/client.toml" || fail "tls_fingerprint is not in client.toml"
 grep -q '^tls_fragment = "tcp"$' "$T/etc/hstun-fp/client.toml" && grep -q '^padding = "strong"$' "$T/etc/hstun-fp/client.toml" && grep -q '^session_age = "30m"$' "$T/etc/hstun-fp/client.toml" || fail "tls_fragment, padding or session_age are missing from client.toml"
+./install.sh entry --yes --name cr --join "$J" --carrier chunk --chunk-reuse off --forward-listen "127.0.0.1:$((base + 76))" >"$T/cr.log" 2>&1 || { cat "$T/cr.log"; fail "entry with --chunk-reuse off"; }
+grep -q '^chunk_reuse = "off"$' "$T/etc/hstun-cr/client.toml" || fail "chunk_reuse is not in client.toml"
+"$T/bin/hstun" check -config "$T/etc/hstun-cr/client.toml" -mode client >/dev/null || fail "client.toml with chunk_reuse is invalid"
+grep -q 'chunk_reuse' "$T/etc/hstun-fp/client.toml" && fail "chunk_reuse written although not set"
+./install.sh uninstall --yes --purge --name cr >/dev/null 2>&1
+if ./install.sh entry --yes --name fp3 --join "$J" --chunk-reuse maybe --forward-listen "127.0.0.1:$((base + 61))" >/dev/null 2>&1; then fail "--chunk-reuse accepted maybe"; fi
 if ./install.sh entry --yes --name fp3 --join "$J" --padding loud --forward-listen "127.0.0.1:$((base + 61))" >/dev/null 2>&1; then fail "--padding accepted loud"; fi
 if ./install.sh entry --yes --name fp3 --join "$J" --tls-fragment sideways --forward-listen "127.0.0.1:$((base + 61))" >/dev/null 2>&1; then fail "--tls-fragment accepted sideways"; fi
 if ./install.sh entry --yes --name fp3 --join "$J" --tls-fragment record --forward-listen "127.0.0.1:$((base + 61))" >/dev/null 2>&1; then fail "--tls-fragment accepted record (it broke a real path; only off and tcp are offered)"; fi
@@ -139,7 +188,7 @@ grep -q "Install an exit" "$T/menu.log" && fail "menu offers a first install alt
 ok "menu shows the installed instances and only the relevant items"
 
 for n in e1 ""; do ./install.sh uninstall --yes --purge ${n:+--name "$n"} >/dev/null 2>&1 || fail "uninstall ${n:-default}"; done
-[ -z "$(ls -A "$T/etc" 2>/dev/null)" ] && [ ! -e "$T/bin/hstun" ] && [ -z "$(ls -A "$T/systemd")" ] || fail "files left after --purge"
+[ -z "$(ls -A "$T/etc" 2>/dev/null)" ] && [ ! -e "$T/bin/hstun" ] && [ -z "$(ls -A "$T/systemd")" ] || { ls -A "$T/etc" "$T/systemd"; fail "files left after --purge (the watch timer goes with the last instance)"; }
 [ -x "$T/bin/hstun-ctl" ] || fail "hstun-ctl was removed with the last instance"
 ok "uninstall --purge leaves nothing but hstun-ctl (kept so you can install again)"
 

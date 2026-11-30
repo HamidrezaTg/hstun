@@ -67,8 +67,10 @@ JA4_c is computed with the GREASE signature algorithm dropped; kept, it changes 
   No padding extension (the hello is far over 512 bytes). Extension order is a new permutation on every connection, GREASE first and last.
 - Headers (from the same capture): Sec-CH-UA is `"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"` on fetches. The
   WebSocket upgrade carries **no** `Sec-CH-UA*`, `Sec-Fetch-*` or `Accept` header, but `Origin`, `Cache-Control: no-cache`,
-  `Pragma: no-cache`, `Accept-Encoding: gzip, deflate, br, zstd` and `Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits`;
-  hstun's ws upgrade still sends the fetch-style set (Phase 2).
+  `Pragma: no-cache`, `Accept-Encoding: gzip, deflate, br, zstd` and `Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits`.
+  Status (2026-11-29): the raw request is in `profiles/chrome158/ws-upgrade.txt` (`scripts/capture-chrome-hello.sh -u`), and the ws
+  carrier sends exactly that set in Chrome's order for the Chrome profiles (`TestUpgradeMatchesCapturedChrome`); compression offered,
+  never negotiated.
 - (c) **HTTP/2** (`profiles/chrome158/h2.hex`: 26 connections; a navigation, then fetch POST with a 1000-byte body, fetch GET and
   fetch POST without a body, each as the first request of a new connection, and fetch/XHR requests on one kept connection):
   - Preface: the client preface, then `SETTINGS HEADER_TABLE_SIZE=65536, ENABLE_PUSH=0, INITIAL_WINDOW_SIZE=6291456,
@@ -122,8 +124,8 @@ behaviour), not yet tried on real paths. The Chrome profiles send Chrome's fetch
 dedicated client (`internal/carrier/h2`, on x/net's framer and HPACK; x/net's Transport cannot set SETTINGS order, pseudo-header
 order or HPACK choices) speaks HTTP/2 with everything in (c) above; `TestPrefaceAndHeadersMatchCapturedChrome` compares it with
 the sample. If the server picks `http/1.1` (exits up to 0.8.1, which offer only that), the same connection goes to the HTTP/1.1
-transport. The exit's TLS listener now offers `h2, http/1.1`; nginx and Cloudflare end HTTP/2 themselves. Chunk keeps the path's
-per-connection byte budget over all streams of a connection (uploads and polls on separate connections). The ws carrier is
+transport. The exit's TLS listener now offers `h2, http/1.1`; nginx and Cloudflare end HTTP/2 themselves. Chunk uses the same per-connection
+byte budget as `chunk_reuse` (one request at a time per connection, HTTP/2 or HTTP/1.1). The ws carrier is
 unchanged (Chrome's WebSocket uses http/1.1; no extended CONNECT). Open: the same-origin `Referer` and `accept-encoding` are sent
 over HTTP/2 only; the decoy cookie continuity (Phase 3); response-side behaviour (WINDOW_UPDATE timing on large downloads, PING).
 Risks to check on the live paths: one TCP connection for the whole http-carrier session instead of several (throughput on a lossy
@@ -146,14 +148,22 @@ kept, same SNI (over h2 once Phase 2 exists). Tunnel connections then look like 
 ## Phase 4: traffic shape (3 days)
 
 - Vision-style padding of the first records of each tunnelled stream (T12): hides the inner TLS handshake pattern; measured with the TLS-in-TLS metric.
+  Status (2026-11-29): built (`vpad1`, `internal/mux/shape.go`), loopback test `TestShaperHidesTLSHandshakeRecordSizes`; the metric on a real path is not run.
 - Tune `padding = strong` against the Phase 0 browsing reference (size histogram, inter-arrival), reporting a distance score per setting, not by feel.
 - Chunk: a larger per-connection budget wherever the path allows it (adaptive tuning exists, T11), fewer and longer connections; report handshakes per second before and after.
+  Status (2026-11-29): `chunk_reuse` built, default on; loopback through a 20/48 KB cut: 44 handshakes/s off, 12 on. Not yet measured from Iran.
 - Ceiling: a long-lived bidirectional tunnel never matches browsing statistically. This narrows the gap; REALITY-style direct mode (T17) is a separate experiment.
 
 ## Phase 5: server and deployment parity (operational, needs decisions)
 
 - Exit on port 443, with its own domain, on a clean IP that serves a real site: several pages and assets, `robots.txt`, `favicon.ico`, consistent headers; T20 TLS hygiene
   (unknown SNI gets the default decoy, session tickets on, no distinct default server).
+  **Status (built, not deployed):** `hstun decoy` generates a per-host site (8-12 pages, dated articles, CSS, SVG, favicon.ico,
+  robots.txt, sitemap.xml); the installer writes it for new exits and `hstun-ctl decoy regenerate` refreshes it; the Go server
+  serves it with nginx-like headers and its own 404 page for every refused request, and generates one in memory when there is
+  no `decoy_dir`. `--clean` (nginx mode) adds the decoy default server with a self-made certificate, session tickets, HSTS and
+  port 80; `doctor` checks port, other public listeners, CA certificate and DNS. Steps in [clean-exit.md](clean-exit.md).
+  Open: deploy on a fresh VPS, measure JARM for nginx and direct mode.
 - Direct mode (hstun's own TLS server answers): documented as weaker, since JARM and header order differ from nginx; nginx stays the recommended mode. Measure JARM for both.
 
 ## Phase 6: prove it

@@ -27,12 +27,23 @@ What is done (each has a test):
   of the pinned uTLS snapshot, so they age: a browser profile that is years old is itself a tell, so update the
   library with the releases.
 
-- **Decoy site.** Every request that is not a valid tunnel request gets what a small web server gives:
-  `decoy_dir` (a static site, no directory listings, dot files hidden) or a built-in one-page site, and
-  one standard HTML 404 for everything else. That includes the websocket path without an upgrade, wrong
-  methods on the http carrier endpoints, malformed session ids and rejected handshakes, so the status
-  code and body never confirm that a path is the tunnel. No `Server` header, no Go or hstun text.
-  (`TestServerLooksLikeAWebsite`)
+- **Decoy site.** Every request that is not a valid tunnel request gets what a small web server gives.
+  What a prober sees now:
+  - `GET /` and the site's other files: a generated website that looks maintained (8-12 pages: home, about, contact or
+    the kind's equivalents, dated articles, a stylesheet, SVG images, `favicon.ico`, `robots.txt`, `sitemap.xml` when the
+    domain is known). Its kind (blog, docs, portfolio, small business), names, text, colours, fonts, layout and class and
+    file names come from a per-host seed, so two exits do not look alike. The installer writes it to `decoy_dir`
+    (`hstun decoy`); an exit without `decoy_dir` generates one in memory from the host's name and machine id.
+  - Headers as nginx serving static files: nginx's content types (with `charset=utf-8` where nginx adds it), an ETag of
+    modification time and size, `Last-Modified` (both stable across restarts), conditional and range requests, `HEAD`,
+    gzip for text types of 256 bytes or more (weak ETag, `Vary: Accept-Encoding`), no `Server` header, no listings, dot files hidden.
+  - Any missing path, any method other than GET/HEAD, the websocket path without an upgrade, wrong methods on the http
+    carrier endpoints, malformed session ids and rejected handshakes: the site's own `404.html`, byte for byte the same,
+    so the status code and body never confirm that a path is the tunnel (a `decoy_dir` without a `404.html` gives a plain HTML 404).
+  - Behind the nginx front (nginx mode), nginx itself serves the same files and the same 404 page, including for refused
+    tunnel requests (`error_page 404 /404.html`). With `--clean`, a client that does not send the exit's name gets the same
+    decoy with a self-made certificate, and port 80 serves it too ([clean-exit.md](clean-exit.md)).
+  (`TestServerLooksLikeAWebsite`, `TestGeneratedSiteProbes`, `internal/decoy` tests)
 - **ALPN `http/1.1` in the ClientHello**, as a browser sends for a websocket. net/http silently drops
   it for upgrade requests, so the websocket carrier does its own TLS dial. (`TestDialLooksLikeOrdinaryHTTPSClient`)
 - **HTTP/2 as Chrome speaks it** on the http and chunk carriers (Chrome profiles, `http2 = "auto"`): hstun's own
@@ -60,16 +71,27 @@ What is done (each has a test):
 - **Connection lifetimes.** `session_age` replaces carrier sessions on a random timer, gracefully, so no connection lives for days.
 - **Metadata of the http carrier** travels in cookies named from the secret path, not in `X-Hs-*` headers, and its error
   answers are HTML pages in the decoy's style, not plain-text words. A test checks both.
-- **Browser-like headers** on the http and WebSocket requests follow the chosen profile (User-Agent, Accept-Language,
-  Sec-CH-UA and Sec-Fetch-* for Chrome profiles). Over HTTP/1.1 (the ws carrier, `http2 = "off"`, a server without h2)
-  Go's HTTP client sends headers in alphabetical order, which a browser does not; that is only visible after TLS ends
-  (a CDN). Over HTTP/2 the order is Chrome's (above).
+- **Browser-like headers** on the http requests follow the chosen profile (User-Agent, Accept-Language,
+  Sec-CH-UA and Sec-Fetch-* for Chrome profiles). Over HTTP/1.1 (`http2 = "off"`, a server without h2) Go's HTTP client
+  sends headers in alphabetical order, which a browser does not; that is only visible after TLS ends (a CDN). Over HTTP/2
+  the order is Chrome's (above).
+- **The WebSocket upgrade is Chrome's**, for the Chrome profiles: the 13 header lines Chrome 158 sends, in its order, written by hstun
+  itself on the TLS connection (`internal/carrier/ws/upgrade.go`, golden test against `profiles/chrome158/ws-upgrade.txt`). It offers
+  `permessage-deflate` as Chrome does, but compression is never used: hstun servers decline it, and a server that accepted it makes
+  the dial fail (compressing attacker-influenced data next to secrets leaks lengths, CRIME-style; and ciphertext does not compress).
+  `Origin` is the host name without the port, which a server that checks Origin against an nginx-forwarded Host accepts.
+- **Stream padding** (`vpad1`): the first 8 writes of every tunnelled stream leave as records of drawn sizes, so an inner TLS
+  handshake does not show its ClientHello/ServerHello/Finished pattern in the outer record sizes (see config-reference, `padding`).
+- **Fewer chunk handshakes** (`chunk_reuse`): a chunk connection carries requests up to a byte budget below the path's cut instead of
+  one each, about a quarter of the handshakes per second in the loopback measurement. The same budget applies whether the
+  connection is HTTP/2 or HTTP/1.1.
 - **Failover by soak.** `carrier = "auto"` counts a carrier as working only after its session stayed up for 20 seconds, so a path
   that lets a few packets through and then drops the flow is left, not kept.
 
 What you should do when deploying: use a real domain with a CA-issued certificate (Let's Encrypt)
-instead of a self-signed one, put real content in `decoy_dir`, use your own `ws_path`/`http_path`,
-and use a normal HTTPS port (443 or a port that site would plausibly use). A self-signed
+instead of a self-signed one, keep the generated site in `decoy_dir` (or your own real content), use your own `ws_path`/`http_path`,
+and use a normal HTTPS port (443 or a port that site would plausibly use). The best case is a clean exit: a fresh IP
+with nothing but this website on 443 ([clean-exit.md](clean-exit.md)). A self-signed
 certificate is visible to anyone who connects and does not hold the pin.
 
 What is **not** done, on purpose or for lack of a way to do it cleanly:
@@ -77,10 +99,11 @@ What is **not** done, on purpose or for lack of a way to do it cleanly:
 - With `tls_fingerprint = "go"` the ClientHello is Go's own, so a JA3/JA4 fingerprint identifies "a Go program".
   The default is a browser profile instead (see below). Only the ClientHello is a browser's: after it the
   handshake and the sealed stream are hstun's, and the server side is Go's `crypto/tls` (or nginx).
-- Shaping is light. Padding covers small records and the start of a session (`strong`), not bulk transfers; the inner
-  traffic's own shape (an inner TLS handshake in the first records, many parallel streams) still shows through. A sophisticated
-  classifier could still separate this from web browsing by volume and timing. What would help further is listed in
-  [stealth-plan.md](stealth-plan.md) (Vision-style padding of the first packets of each stream, ECH, pinning).
+- Shaping is light. Padding covers small records, the start of a session (`strong`) and the first 8 writes of each stream
+  (`vpad1`), not bulk transfers; the inner traffic's timing and volume (many parallel streams, request/response rhythm) still show
+  through, and a handshake split over more than 8 writes or one that is padded past its 4 KB budget keeps part of its shape. A
+  sophisticated classifier could still separate this from web browsing by volume and timing. What would help further is listed in
+  [stealth-plan.md](stealth-plan.md) (ECH, pinning).
 - The SNI is sent in clear (TLS 1.3 without ECH); choose a hostname you control.
 
 

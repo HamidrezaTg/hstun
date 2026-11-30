@@ -194,16 +194,23 @@ func (e *Edges) Stats() (list []EdgeStat, switches int64) {
 // result. A dial abandoned by its caller (context cancelled, not timed out)
 // does not count against the address.
 func (o Options) DialTLS(ctx context.Context, network, addr string, d net.Dialer, tlsTimeout time.Duration) (net.Conn, error) {
-	return o.dialTLS(ctx, network, addr, d, tlsTimeout, false)
+	return o.dialTLS(ctx, network, addr, d, tlsTimeout, nil, false)
 }
 
-// DialTLSFetch is DialTLS with the fetch hello (HandshakeFetch): it offers h2
+// DialTLSWrap is DialTLS with wrap (if not nil) put around the TCP connection
+// under TLS, so it sees the bytes as the path does (the chunk carrier counts them
+// for its per-connection budget).
+func (o Options) DialTLSWrap(ctx context.Context, network, addr string, d net.Dialer, tlsTimeout time.Duration, wrap func(net.Conn) net.Conn) (net.Conn, error) {
+	return o.dialTLS(ctx, network, addr, d, tlsTimeout, wrap, false)
+}
+
+// DialTLSFetch is DialTLSWrap with the fetch hello (HandshakeFetch): it offers h2
 // for the profiles that have one; ALPN tells what the server chose.
-func (o Options) DialTLSFetch(ctx context.Context, network, addr string, d net.Dialer, tlsTimeout time.Duration) (net.Conn, error) {
-	return o.dialTLS(ctx, network, addr, d, tlsTimeout, true)
+func (o Options) DialTLSFetch(ctx context.Context, network, addr string, d net.Dialer, tlsTimeout time.Duration, wrap func(net.Conn) net.Conn) (net.Conn, error) {
+	return o.dialTLS(ctx, network, addr, d, tlsTimeout, wrap, true)
 }
 
-func (o Options) dialTLS(ctx context.Context, network, addr string, d net.Dialer, tlsTimeout time.Duration, fetch bool) (net.Conn, error) {
+func (o Options) dialTLS(ctx context.Context, network, addr string, d net.Dialer, tlsTimeout time.Duration, wrap func(net.Conn) net.Conn, fetch bool) (net.Conn, error) {
 	target := addr
 	if o.Edges != nil {
 		target = o.Edges.Pick()
@@ -221,6 +228,9 @@ func (o Options) dialTLS(ctx context.Context, network, addr string, d net.Dialer
 		return nil, err
 	}
 	netx.Tune(c)
+	if wrap != nil {
+		c = wrap(c)
+	}
 	hctx, cancel := context.WithTimeout(ctx, tlsTimeout)
 	defer cancel()
 	tc, err := o.handshake(hctx, c, fetch && FetchHello(o.Fingerprint))

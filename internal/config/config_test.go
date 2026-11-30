@@ -90,6 +90,11 @@ func TestChunkCarrierConfig(t *testing.T) {
 	if _, err := LoadClient(write(t, base+"chunk_up_bytes=12288\nchunk_down_bytes=32768\nchunk_parallel=8\n")); err != nil {
 		t.Errorf("valid chunk config rejected: %v", err)
 	}
+	for _, v := range []string{"on", "off"} {
+		if _, err := LoadClient(write(t, base+"chunk_reuse=\""+v+"\"\n")); err != nil {
+			t.Errorf("chunk_reuse=%s rejected: %v", v, err)
+		}
+	}
 	if _, err := LoadClient(write(t, base)); err != nil {
 		t.Errorf("chunk with defaults rejected: %v", err)
 	}
@@ -100,6 +105,7 @@ func TestChunkCarrierConfig(t *testing.T) {
 		"down too big":      "chunk_down_bytes=200000\n",
 		"parallel too many": "chunk_parallel=99\n",
 		"parallel negative": "chunk_parallel=-1\n",
+		"reuse unknown":     "chunk_reuse=\"yes\"\n",
 	} {
 		if _, err := LoadClient(write(t, base+extra)); err == nil {
 			t.Errorf("%s: accepted", name)

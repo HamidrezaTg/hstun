@@ -95,9 +95,9 @@ func TestDialLooksLikeOrdinaryHTTPSClient(t *testing.T) {
 	}
 	for i, o := range s.origin {
 		// A WebSocket server that checks Origin against the Host it sees (and nginx hands it a Host
-		// without the port) answers 403 to a browser-style Origin: clients send none on the upgrade.
-		if o != "" {
-			t.Errorf("conn %d: the upgrade carries Origin %q", i, o)
+		// without the port) answers 403 to an Origin with a port: the Origin is the bare host name.
+		if o != "https://127.0.0.1" {
+			t.Errorf("conn %d: the upgrade carries Origin %q, want https://127.0.0.1", i, o)
 		}
 	}
 	if s.resume[0] || !s.resume[1] {

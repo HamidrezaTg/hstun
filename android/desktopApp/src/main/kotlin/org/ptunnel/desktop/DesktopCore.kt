@@ -1,0 +1,80 @@
+package org.ptunnel.desktop
+
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.Json
+import org.ptunnel.shared.core.CoreApi
+import org.ptunnel.shared.core.CoreState
+import org.ptunnel.shared.data.errorObject
+import org.ptunnel.shared.data.requireObject
+import org.ptunnel.shared.data.str
+import org.ptunnel.shared.data.with
+
+/** The shared screens' core, on ptunnel-core.dll. */
+object DesktopCore : CoreApi {
+    private val lib get() = NativeCore.lib
+    private fun s(p: com.sun.jna.Pointer) = NativeCore.take(p)
+
+    override fun version(): String = s(lib.ptn_version())
+
+    override fun parsePair(code: String): JsonObject {
+        val o = requireObject(s(lib.ptn_parse_pair(code)))
+        o.str("error").takeIf { it.isNotEmpty() }?.let { throw IllegalArgumentException(it) }
+        return o
+    }
+
+    override fun probeSummary(profileJson: String, carrier: String): JsonObject {
+        val raw = runCatching { s(lib.ptn_probe(profileJson, carrier)) }
+            .getOrElse { errorObject(it.message ?: "probe failed").toString() }
+        return runCatching { requireObject(s(lib.ptn_probe_summary(raw))) }
+            .getOrElse { JsonObject(mapOf("state" to JsonPrimitive("error"), "hint" to JsonPrimitive("none"), "error" to JsonPrimitive(it.message))) }
+    }
+
+    override fun exitIp(): String {
+        val o = requireObject(s(lib.ptn_exit_ip()))
+        o.str("error").takeIf { it.isNotEmpty() }?.let { throw IllegalStateException(it) }
+        return o.str("ip")
+    }
+
+    override fun scanEdges(profileJson: String): JsonObject =
+        runCatching { requireObject(s(lib.ptn_scan_edges(profileJson, ""))) }.getOrElse { errorObject(it.message) }
+
+    /** Proxy mode: SOCKS5 on the profile's port and the HTTP proxy on [httpPort]. Throws with the core's message. */
+    fun startProxy(profileJson: String, httpPort: Int) {
+        val withHttp = requireObject(profileJson).with("http_listen", JsonPrimitive("127.0.0.1:$httpPort")).toString()
+        check(s(lib.ptn_start(withHttp)))
+    }
+
+    /** VPN mode (Windows, administrator). Throws with the core's message. */
+    fun startVpn(profileJson: String) {
+        val opts = buildJsonObject {
+            NativeCore.wintunPath?.let { put("wintun", it) }
+            put("adapter", "PTunnel")
+        }.toString()
+        check(s(lib.ptn_start_vpn(profileJson, opts)))
+    }
+
+    fun stop() = lib.ptn_stop()
+
+    fun refresh() = CoreState.applyStats(s(lib.ptn_stats()))
+
+    /** Moves the core's new log lines into [CoreState]. */
+    fun pollLog() {
+        val arr = runCatching { Json.parseToJsonElement(s(lib.ptn_log_poll())).jsonArray }.getOrNull() ?: return
+        arr.forEach { CoreState.addLog(it.jsonPrimitive.content) }
+    }
+
+    fun sysProxySet(httpPort: Int, socksPort: Int) = check(s(lib.ptn_sysproxy_set("127.0.0.1:$httpPort", "127.0.0.1:$socksPort")))
+
+    fun sysProxyRestore() = check(s(lib.ptn_sysproxy_restore()))
+
+    fun sysProxyActive(): Boolean = lib.ptn_sysproxy_active() != 0
+
+    private fun check(err: String) {
+        if (err.isNotEmpty()) throw IllegalStateException(err)
+    }
+}

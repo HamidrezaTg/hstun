@@ -58,13 +58,13 @@ Each item has an id used by the benchmark. "Effort" is a rough estimate for one 
 | T8 | probe-resistance audit: a stranger gets bytes and timing identical to the decoy on every path (wrong path, wrong method, bad hello, half-open) | GhostWire review, Xray fallback | 1 d | closes active-probing tells | none | **done for bodies and headers (the http carrier errors were plain text and are now HTML pages, tested); timing of rejected handshakes not compared yet** |
 | T9 | `hstun-ctl test --matrix` and `hstun probe`: carrier x fingerprint (and fragment) with size escalation, idle gap, soak, per-direction speed, stranger check, JSON | BackPack, C-Tunnel | 2 d | the measuring tool for everything else | none | **built (direct mode; the port and direction axes are not in it)** |
 | T10 | `carrier = "auto"` decides by soak (a session must stay up 20 s), not only by dial success | BackPack | 1 d | a carrier that connects and then stalls counts as failed | probe traffic | **built; tested with a path that cuts websockets** |
-| T11 | adaptive chunk budget: a stuck session shrinks the next one by a third, a session that ran 3 minutes grows it by a tenth | NipoVPN review | 1 d | survives changing per-connection cuts | none | **built, between sessions (an already numbered chunk cannot be cut smaller, so shrinking inside a session would never unstick it)** |
+| T11 | adaptive chunk budget: a stuck session shrinks the next one by a third, a session that ran 3 minutes grows it by a tenth | NipoVPN review | 1 d | survives changing per-connection cuts | none | **built, between sessions (an already numbered chunk cannot be cut smaller, so shrinking inside a session would never unstick it); `chunk_reuse` (2026-11-29) adds, a per-connection byte budget (16/40 KB) adapted the same way, 44 -> 12 handshakes per second on loopback through a 20/48 KB cut; not yet measured on the real path** |
 
 ### P2: medium (several days each)
 
 | id | item | from | expected effect | cost |
 |---|---|---|---|---|
-| T12 | Vision-style padding of the first 8 packets of every tunnelled stream | Xray Vision | hides the TLS-in-TLS record pattern of an inner VLESS/TLS | a few KB per stream |
+| T12 | Vision-style padding of the first 8 packets of every tunnelled stream | Xray Vision | hides the TLS-in-TLS record pattern of an inner VLESS/TLS | a few KB per stream (**built 2026-11-29, `vpad1`: drawn 1000-2400 B records, 4 KB band budget per direction; loopback test only, B5 not run**) |
 | T13 | pinned certificate plus verify-by-name, SNI and Host decoupled, clean-IP list | Xray, GhostWire | prerequisite for fronting through a CDN path | none |
 | T14 | ECH on the client (needs a DoH lookup of the ECH config) | Xray | hides the SNI, if the path does not block ECH | one DoH query |
 | T15 | forward-secret handshake (X25519 plus a pinned Ed25519 server key) instead of a static secret only | GhostWire review | a leaked secret no longer decrypts past traffic | one more round of crypto |
@@ -74,7 +74,7 @@ Two more from the panel study:
 
 | id | item | from | expected effect | cost |
 |---|---|---|---|---|
-| T20 | server TLS hygiene in the nginx front and the direct listener: unknown SNI rejected, session tickets on, one default server that behaves like the decoy | 3x-ui, Xray | strangers and scanners that do not know the name get nothing distinctive | none |
+| T20 | server TLS hygiene in the nginx front and the direct listener: unknown SNI rejected, session tickets on, one default server that behaves like the decoy | 3x-ui, Xray | strangers and scanners that do not know the name get nothing distinctive | none; nginx part built as `--clean` ([clean-exit.md](clean-exit.md)) |
 | T21 | optional pools for the client: several SNI names and several resolved IPs of the front, picked per connection from the operator's own list (not random strings) | 3x-ui hosts | spreads blocking by name or address | config only |
 
 ### P3: experiments, separate arms, not defaults

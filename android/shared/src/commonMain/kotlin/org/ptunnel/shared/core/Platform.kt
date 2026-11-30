@@ -1,0 +1,62 @@
+package org.ptunnel.shared.core
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.serialization.json.JsonObject
+import org.ptunnel.shared.data.Profile
+
+/** The Go core as the shared screens use it (Android: gomobile binding; desktop: ptunnel-core.dll through JNA). */
+interface CoreApi {
+    fun version(): String
+
+    /** Checks a code; returns the server, or throws with the reason. */
+    fun parsePair(code: String): JsonObject
+
+    /**
+     * Path test turned into a verdict for people (blocking, up to about a minute): JSON with state (works, slow, unstable,
+     * blocked, error), hint (none, try_chunk, try_other_network, check_code), carrier, connect_ms, down_mbit, up_mbit, error.
+     */
+    fun probeSummary(profileJson: String, carrier: String): JsonObject
+
+    /** The exit's public IP, looked up through the running tunnel (blocking, up to 10 s). Throws with the reason. */
+    fun exitIp(): String
+
+    /** Ranks CDN edge addresses from this device (blocking, up to about 45 s): {"results": [...], "suggest": "a:443,b:443"}. */
+    fun scanEdges(profileJson: String): JsonObject
+}
+
+/** UI strings by their Android resource name (Android: the app's strings.xml; desktop: the same files, read at start). */
+interface Strings {
+    fun get(key: String, vararg args: Any): String
+}
+
+/** The string table for code that is not composable; set by each app before its UI starts. */
+object S {
+    lateinit var impl: Strings
+    fun get(key: String, vararg args: Any): String = impl.get(key, *args)
+}
+
+/** A UI string (see [Strings]). */
+@Composable
+fun str(key: String, vararg args: Any): String = S.get(key, *args)
+
+/** Connect and disconnect, as the app does it (Android: permission dialogs and services). */
+class TunnelControl(val start: (Profile) -> Unit, val stop: () -> Unit)
+
+/** What the shared screens need from the app around them. */
+class Platform(
+    val core: CoreApi,
+    /** For the blocking core calls (probe, scan, exit IP). */
+    val io: CoroutineDispatcher,
+    val appVersion: String,
+    /** The licence lines of the app's own dependencies (the About screen adds the core's). */
+    val licenses: String,
+    val copyText: (label: String, text: String) -> Unit,
+    val pasteText: () -> String?,
+)
+
+val LocalPlatform = staticCompositionLocalOf<Platform> { error("no Platform provided") }
+
+/** Keeps an address like 1.2.3.4:443 left-to-right inside Persian text (Unicode LRI ... PDI). */
+fun ltr(s: String) = "⁦$s⁩"

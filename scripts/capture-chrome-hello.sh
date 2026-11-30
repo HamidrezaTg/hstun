@@ -2,7 +2,10 @@
 # Capture real Chrome ClientHellos on loopback, per connection type: a fetch, a
 # WebSocket, and both again resumed with a session ticket.
 #
-#   scripts/capture-chrome-hello.sh [-n 24] [-o DIR] [-b /usr/bin/google-chrome-stable]
+#   scripts/capture-chrome-hello.sh [-n 24] [-o DIR] [-b /usr/bin/google-chrome-stable] [-u]
+#
+# -u captures the raw WebSocket upgrade request instead (header order kept) into
+# DIR/ws-upgrade.txt (cmd/hellotool upgrade); the ws carrier's golden test reads it.
 #
 # Chrome runs headless with a throwaway profile. Every *.test name resolves to the
 # loopback capture server (cmd/hellotool serve) and every other name fails to
@@ -20,12 +23,14 @@ export GOTOOLCHAIN=local
 n=24
 out=""
 browser="${CHROME:-/usr/bin/google-chrome-stable}"
-while getopts "n:o:b:" opt; do
+upgrade=""
+while getopts "n:o:b:u" opt; do
   case "$opt" in
     n) n="$OPTARG" ;;
     o) out="$OPTARG" ;;
     b) browser="$OPTARG" ;;
-    *) echo "usage: $0 [-n count] [-o dir] [-b browser]" >&2; exit 2 ;;
+    u) upgrade=1 ;;
+    *) echo "usage: $0 [-n count] [-o dir] [-b browser] [-u]" >&2; exit 2 ;;
   esac
 done
 [ -x "$browser" ] || { echo "capture: no browser at $browser" >&2; exit 1; }
@@ -48,7 +53,11 @@ trap cleanup EXIT
 
 go build -mod=vendor -o "$work/hellotool" ./cmd/hellotool
 header="$("$browser" --version | tr -s ' ' | sed 's/ *$//') ($(uname -sm)), captured $(date -u +%Y-%m-%d) by scripts/capture-chrome-hello.sh"
-"$work/hellotool" serve -n "$n" -out "$out" -header "$header" >"$work/serve.log" 2>"$work/serve.err" &
+if [ -n "$upgrade" ]; then
+  "$work/hellotool" upgrade -out "$out/ws-upgrade.txt" -header "$header" >"$work/serve.log" 2>"$work/serve.err" &
+else
+  "$work/hellotool" serve -n "$n" -out "$out" -header "$header" >"$work/serve.log" 2>"$work/serve.err" &
+fi
 srv_pid=$!
 for _ in $(seq 50); do
   grep -q '^SPKI=' "$work/serve.log" 2>/dev/null && break
@@ -73,6 +82,10 @@ if ! wait "$srv_pid"; then
 fi
 srv_pid=""
 grep -v '^PORT=\|^SPKI=' "$work/serve.log"
+if [ -n "$upgrade" ]; then
+  echo "Chrome $version: upgrade request in $out/ws-upgrade.txt"
+  exit 0
+fi
 # The chrome profile is built from one WebSocket hello (see internal/carrier/fingerprint.go).
 {
   echo "# $header"

@@ -1,0 +1,59 @@
+package org.ptunnel.desktop
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.use
+import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.ptunnel.shared.core.CoreApi
+import org.ptunnel.shared.core.LocalPlatform
+import org.ptunnel.shared.core.Platform
+import org.ptunnel.shared.core.S
+import org.ptunnel.shared.core.TunnelControl
+import org.ptunnel.shared.data.Mode
+import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.data.Store
+import org.ptunnel.shared.ui.AppSlots
+import org.ptunnel.shared.ui.PTunnelApp
+import org.ptunnel.shared.ui.PTunnelTheme
+import org.ptunnel.shared.ui.Screen
+import java.nio.file.Files
+import java.util.Locale
+import kotlin.test.Test
+
+/** Draws every shared screen off screen (no window, no core library): catches crashes in composition. */
+class RenderTest {
+    private object FakeCore : CoreApi {
+        override fun version() = "test"
+        override fun parsePair(code: String) = JsonObject(mapOf("server" to JsonPrimitive("a.example:443"), "has_secret" to JsonPrimitive(true)))
+        override fun probeSummary(profileJson: String, carrier: String) = JsonObject(mapOf("state" to JsonPrimitive("works")))
+        override fun exitIp() = "192.0.2.1"
+        override fun scanEdges(profileJson: String) = JsonObject(emptyMap())
+    }
+
+    @Test
+    fun everyScreenDraws() {
+        for (lang in listOf("en", "fa")) {
+            S.impl = XmlStrings(Locale.forLanguageTag(lang))
+            Store.load(FileBackend(Files.createTempDirectory("ptunnel-render").toFile()))
+            val p = Profile(name = "test", code = "hstun-pair:x", server = "a.example:443", mode = Mode.PROXY)
+            Store.upsert(p)
+            Store.select(p.id)
+            val pf = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null })
+            val slots = AppSlots(
+                control = { TunnelControl({}, {}) },
+                vpnLabel = { "VPN" },
+            )
+            for (s in listOf(Screen.Home, Screen.Profiles, Screen.Import("hstun-pair:x"), Screen.Edit(p.id), Screen.Logs, Screen.About)) {
+                ImageComposeScene(460, 820) {
+                    PTunnelTheme {
+                        CompositionLocalProvider(LocalPlatform provides pf) {
+                            PTunnelApp(s, go = {}, onBack = {}, slots = slots)
+                        }
+                    }
+                }.use { it.render() }
+            }
+        }
+    }
+}

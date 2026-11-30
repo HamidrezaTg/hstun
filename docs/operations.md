@@ -12,6 +12,7 @@
 | `hstun-ctl restart` | restart the instance's units |
 | `hstun-ctl edit` | change settings (interactive or with flags such as `--port`); undone automatically if the tunnel does not come back healthy |
 | `hstun-ctl update [--all] [--force]` | download the latest release, check it accepts every instance's config, replace the binary (previous one kept as `hstun.prev`), restart, roll back by itself if the tunnel does not come back; does nothing when already current |
+| `hstun-ctl watch [--enable\|--disable\|--status]` | down alerts in the journal: every 5 minutes `test` for every instance, one warning when one stays down, one line when it recovers (see below) |
 | `hstun-ctl rollback` | go back to the previous binary (run again to return) |
 | `hstun-ctl pin VERSION` / `pin --clear` | make `update` install exactly one release, so every host stays on the same one |
 | `hstun-ctl rotate-secret` | new secret without downtime, see below |
@@ -130,8 +131,42 @@ restarts the exit once; entries reconnect by themselves. Each code carries only 
 change its expiry or limit. Give each code to one person over a private channel. `--socks-exit` on `install.sh exit` turns the SOCKS exit on
 without users. The menu has "Add a device user" and "Users". An entry installed from a user's code (`install.sh entry --join`) works too.
 
+On an **adopted** exit (a hand-made `server.toml`) the same commands work, but the config is never re-rendered. The first `user add`
+makes targeted edits only: `user_master_files = ["/etc/hstun/user-master"]` and `users_revoked_file = "/etc/hstun/users-revoked"` are added
+to `[server]` when they are missing, and `[socks_exit]` gets `enabled = true` (the section is added when there is none; `deny_private` and
+`allow_ports` stay as they are, `udp = "dns"` is added only when there is no `udp` line). It keeps a timestamped copy
+(`server.toml.bak-YYYYmmdd-HHMMSS`), runs `hstun check` with the instance's own binary, restarts the hstun unit, checks it is healthy, and
+puts the previous config back (and restarts again) if any step fails. A `users.tsv`, `user-master` and `users-revoked` you made by hand
+(tab-separated: id, name, created, expires, mbit) are used as they are, so `user list` and `user revoke` work on those entries too; if the
+config already names other files, those are used. A new `user-master` is owned by the unit's `User=` and mode 0600.
+
 Before you hand codes to people you do not know: the exit's IP then carries their traffic (abuse reports, blocklists, the law where the exit
 runs), and the speed limit per user is the only fairness control. Keep the per-user `--mbit` and `--expires` short at first.
+
+## Down alerts: `watch`
+
+`hstun-ctl watch` runs the `test` checks of every managed instance (quietly, one process each with a 60 s limit; no `--matrix`, no bulk
+transfer: an entry opens one stream through the tunnel, an exit checks its port and forward target) and keeps a small state file per
+instance (`/etc/hstun[-NAME]/watch.state`: failures in a row, since when, last ok). After 3 failures in a row (`--fails N`) it writes **one**
+warning to the journal, and one line when the instance passes again:
+
+```
+hstun-watch: instance e1 down since 2026-11-29 21:05 UTC: the exit closed the stream at once
+hstun-watch: instance e1 recovered after 14m 10s (down since 2026-11-29 21:05 UTC)
+```
+
+```bash
+journalctl -t hstun-watch          # the alerts
+hstun-ctl watch --status           # on or off, and the state of each instance
+hstun-ctl watch --disable          # remove the timer (and the state files)
+hstun-ctl watch --enable           # install it again
+```
+
+The timer (`hstun-watch.timer` + `hstun-watch.service`, every 5 minutes with up to a minute of random delay) is installed by the first
+install on a host (not with `--no-watch`) and removed with the last uninstall. `update`, `adopt` and the install of a second instance never
+add it, so hosts installed before it existed stay as they are until you run `watch --enable`. `hstun-ctl status` shows a `watch` line
+(red `DOWN since ...` while an instance is down, or `off`), and the menu header shows a red line for a down instance and `watch: off` when
+the timer is not installed. Nothing leaves the host: forward the journal yourself if you want the alerts elsewhere.
 
 ## Rotating the secret
 
@@ -162,7 +197,7 @@ config, reads role, ports, paths and carrier from the config (and the nginx unit
 exit), and writes one file, `/etc/hstun[-NAME]/install.conf`. Your units, configs, binaries and firewall rules are not touched. The config
 directory must be `/etc/hstun` (default instance) or `/etc/hstun-NAME` with `server.toml` or `client.toml` inside; anything else is
 skipped with a message. Unit and binary names may be custom (`hstun-chunk.service`, `/usr/local/bin/hstun-chunk`): they are recorded.
-Afterwards `status`, `logs`, `restart`, `show-join`, `update` and `uninstall` work as for installed instances.
+Afterwards `status`, `logs`, `restart`, `show-join`, `update`, `user` (see "Device users") and `uninstall` work as for installed instances.
 `update` first runs `hstun check` with the new binary on every config and stops before replacing anything if one is rejected; it replaces
 the shared binary and any custom binary of an adopted instance and keeps the old ones as `*.prev`.
 `install.sh exit|entry` refuses to run over an adopted or otherwise unmanaged `/etc/hstun[-NAME]` (it would rewrite your files): adopt it

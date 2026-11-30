@@ -53,9 +53,31 @@ hstun-ctl exit --yes --mode direct --port 2083 --allow-from 203.0.113.7/32 --for
 
 # behind a Cloudflare Tunnel
 hstun-ctl exit --yes --mode cloudflared --domain tunnel.example.org --backend-port 18444 --forward-target 127.0.0.1:19990
+
+# a clean exit: nginx on 443 and 80, the decoy for unknown names (own certificate), HSTS (see clean-exit.md)
+hstun-ctl exit --yes --mode nginx --port 443 --domain www.example.org --acme --email you@example.org --clean --forward-target 127.0.0.1:19990
 ```
 
 It prints one ready-to-run command for the other host. The `hstun-pair:...` code in it holds everything the entry needs, including the secret, so send it only over a private channel. `hstun-ctl show-join` prints it again; `show-join --no-secret` prints the `hstun-join:...` form without the secret.
+
+
+### The decoy site
+
+Every exit shows strangers a website. The installer generates one per host into `/var/www/hstun[-NAME]-decoy`
+(`hstun decoy`): 8-12 pages with dated articles, a stylesheet, SVG images, `favicon.ico`, `robots.txt`, and
+`sitemap.xml` when the domain is known; the kind (`--decoy-kind blog|docs|portfolio|smallbiz`) and the look are picked
+from the host. hstun and the nginx front serve it with its own 404 page for every missing path and refused tunnel request.
+
+```bash
+hstun-ctl decoy regenerate                  # write it again: the same site with newer articles (old one kept as .prev)
+hstun-ctl decoy regenerate --kind docs --seed something-else   # a different site
+hstun decoy -out /tmp/site -kind blog -domain www.example.org -list   # try one anywhere
+```
+
+Regenerate swaps the directory in one step, so nginx and hstun serve the new site at once, without a restart. On an
+adopted exit it only writes into an existing `decoy_dir` and never edits the configuration; an exit without `decoy_dir`
+serves a site that hstun generates in memory from the host's name (hstun 0.9 and later), so `hstun-ctl update` is all it needs.
+`--decoy-dir DIR` at install time uses your own site instead (add a `404.html` to it to get the same 404 behaviour).
 
 
 ## The entry (the restricted host)
@@ -84,6 +106,8 @@ Useful flags: `--carrier ws|http|chunk` (`chunk` for a path that cuts long conne
 | `--cert FILE --key FILE`, `--acme [--email E]` | exit | your own certificate files, or a Let's Encrypt certificate through certbot |
 | `--allow-from CIDR[,CIDR]` | exit (direct) | only these source addresses may connect |
 | `--decoy-dir DIR`, `--public-addr ADDR` | exit | your own decoy site; the address printed in the pair code |
+| `--decoy-kind blog\|docs\|portfolio\|smallbiz` | exit | the kind of generated decoy site (default: picked per host); `decoy regenerate` takes `--kind` and `--seed` |
+| `--clean` | exit (nginx) | clean exit: decoy default server with a self-made certificate for unknown names, session tickets, HSTS, port 80 redirect; see [clean-exit.md](clean-exit.md) |
 | `--ws-path P`, `--http-path P` | exit | secret paths (random by default) |
 | `--join STRING` | entry | the pair code (or secret-less join string) printed by the exit |
 | `--server HOST:PORT`, `--carrier ws\|http\|chunk\|auto`, `--tls-verify system\|spki`, `--spki HEX` | entry | only needed without a pair code |
@@ -106,4 +130,4 @@ Environment: `GITHUB_TOKEN` (private fork), `HSTUN_TARBALL=FILE` (offline), `HST
 ## Files the installer creates
 
 `/usr/local/bin/{hstun,hstun-ctl}`, `/usr/share/hstun/` (examples, decoy, licenses), `/etc/hstun[-NAME]/` (config, secret, certificate, `install.conf`),
-`/var/www/hstun[-NAME]-decoy`, units `hstun[-NAME]-{server,client,nginx,nginx-reload}`, service account `hstunsvc`.
+`/var/www/hstun[-NAME]-decoy` (and `.prev` after a regenerate), units `hstun[-NAME]-{server,client,nginx,nginx-reload}`, service account `hstunsvc`.

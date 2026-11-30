@@ -1,0 +1,194 @@
+package desktop
+
+import (
+	"bufio"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"hstun/desktop/localexit"
+)
+
+func freeAddr(t *testing.T) string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().String()
+}
+
+func origin(t *testing.T) string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "origin-ok") })}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { srv.Close() })
+	return l.Addr().String()
+}
+
+func waitSessions(t *testing.T) {
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		var s map[string]any
+		_ = json.Unmarshal([]byte(Stats()), &s)
+		if n, _ := s["sessions"].(float64); n > 0 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("no session: %s", Stats())
+}
+
+func TestProxyModeWithHTTPProxy(t *testing.T) {
+	code, stop, err := localexit.Start(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	socks, httpAddr, org := freeAddr(t), freeAddr(t), origin(t)
+	prof, _ := json.Marshal(map[string]any{"code": code, "proxy_listen": socks, "http_listen": httpAddr})
+	if e := Start(string(prof)); e != "" {
+		t.Fatal(e)
+	}
+	defer Stop()
+	if !Running() {
+		t.Fatal("not running")
+	}
+	waitSessions(t)
+
+	// through SOCKS5
+	c, err := dialSOCKS(socks, org)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.WriteString(c, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	c.Close()
+	if string(b) != "origin-ok" {
+		t.Fatalf("socks: %q", b)
+	}
+
+	// through the HTTP proxy: a plain request and a CONNECT
+	pu, _ := url.Parse("http://" + httpAddr)
+	hc := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}, Timeout: 10 * time.Second}
+	r, err := hc.Get("http://" + org + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ = io.ReadAll(r.Body)
+	r.Body.Close()
+	if string(b) != "origin-ok" {
+		t.Fatalf("http proxy: %q", b)
+	}
+	pc, err := net.Dial("tcp", httpAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	_, _ = io.WriteString(pc, "CONNECT "+org+" HTTP/1.1\r\nHost: "+org+"\r\n\r\n")
+	br := bufio.NewReader(pc)
+	cr, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
+	if err != nil || cr.StatusCode != 200 {
+		t.Fatalf("connect: %v %v", err, cr)
+	}
+	_, _ = io.WriteString(pc, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+	resp, err = http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ = io.ReadAll(resp.Body)
+	if string(b) != "origin-ok" {
+		t.Fatalf("connect tunnel: %q", b)
+	}
+
+	var lines []string
+	if err := json.Unmarshal([]byte(LogPoll()), &lines); err != nil || len(lines) == 0 {
+		t.Fatalf("log: %v %v", err, lines)
+	}
+	Stop()
+	if Running() {
+		t.Fatal("still running after Stop")
+	}
+	if _, err := net.Dial("tcp", httpAddr); err == nil {
+		t.Fatal("http proxy still listening after Stop")
+	}
+}
+
+func TestErrorsAreJSON(t *testing.T) {
+	var m map[string]string
+	if err := json.Unmarshal([]byte(ParsePair("nonsense")), &m); err != nil || m["error"] == "" {
+		t.Fatalf("parse pair: %v %v", err, m)
+	}
+	if e := Start(`{"code":"nonsense"}`); e == "" {
+		t.Fatal("a bad code started")
+	}
+	if err := json.Unmarshal([]byte(ExitIP()), &m); err != nil || m["error"] == "" {
+		t.Fatalf("exit ip: %v %v", err, m)
+	}
+}
+
+type fakeStore struct {
+	v         proxyValues
+	refreshed int
+}
+
+func (f *fakeStore) read() (proxyValues, error) { return f.v, nil }
+func (f *fakeStore) write(v proxyValues) error  { f.v = v; return nil }
+func (f *fakeStore) refresh()                   { f.refreshed++ }
+
+func TestSysProxySetAndRestore(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "PTunnel", "sysproxy-backup.json")
+	old := backupPath
+	backupPath = func() (string, error) { return p, nil }
+	defer func() { backupPath = old }()
+
+	zero, srv, pac := uint32(0), "corp:8080", "http://corp/pac"
+	st := &fakeStore{v: proxyValues{ProxyEnable: &zero, ProxyServer: &srv, AutoConfigURL: &pac}}
+	if err := setSysProxy(st, "127.0.0.1:10809", "127.0.0.1:10808"); err != nil {
+		t.Fatal(err)
+	}
+	if *st.v.ProxyEnable != 1 || *st.v.ProxyServer != "http=127.0.0.1:10809;https=127.0.0.1:10809;socks=127.0.0.1:10808" || st.v.AutoConfigURL != nil {
+		t.Fatalf("set: %+v", st.v)
+	}
+	if !sysProxyActive() {
+		t.Fatal("not active after set")
+	}
+	// a second set (reconnect) keeps the user's original values in the backup
+	if err := setSysProxy(st, "127.0.0.1:1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreSysProxy(st); err != nil {
+		t.Fatal(err)
+	}
+	if *st.v.ProxyEnable != 0 || *st.v.ProxyServer != srv || *st.v.AutoConfigURL != pac || st.v.ProxyOverride != nil {
+		t.Fatalf("restore: %+v", st.v)
+	}
+	if sysProxyActive() {
+		t.Fatal("still active after restore")
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatal("backup left behind")
+	}
+	// restore without a backup changes nothing (the app calls it at every start)
+	before := st.refreshed
+	if err := restoreSysProxy(st); err != nil || st.refreshed != before {
+		t.Fatal("restore without backup did something")
+	}
+	if !strings.Contains(proxyOverride, "<local>") {
+		t.Fatal("override lost <local>")
+	}
+}

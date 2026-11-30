@@ -13,6 +13,7 @@ import (
 
 	"hstun/internal/netx"
 	"hstun/internal/proto"
+	"hstun/internal/seal"
 )
 
 // ReadIdle is how long a session may receive nothing at all before it is
@@ -125,6 +126,21 @@ func AnnounceCaps(s *yamux.Session, caps string) {
 			_, _ = proto.ReadReply(st)
 		}
 	}()
+}
+
+// WithVPad adds CapVPad to a capability announcement when the local padding
+// mode (seal.PadOff, PadLight, PadStrong; "" is light) is not off.
+func WithVPad(caps, padding string) string {
+	if padding == seal.PadOff {
+		return caps
+	}
+	return caps + " " + proto.CapVPad
+}
+
+// VPadOn says whether to shape a session's streams: the peer announced CapVPad
+// and the local padding is not off.
+func VPadOn(peerCaps, padding string) bool {
+	return padding != seal.PadOff && proto.HasCap(peerCaps, proto.CapVPad)
 }
 
 // HandleCaps answers a KindCaps stream whose header was already read. onCaps

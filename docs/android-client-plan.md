@@ -85,9 +85,18 @@ One Go core for Android now and Windows later (Wintun + the same core as a DLL);
   fingerprint matrix. This is the first device-to-exit test from Iran ever; until now traffic always went through a server inside Iran.
 - Battery (Doze, idle keepalives), reconnect after Wi-Fi/mobile switch, long-run memory.
 
-## Later: Windows
-Same Go core as a DLL, Wintun TUN (driver bundled, admin needed) plus a no-admin system-proxy mode; UI choice decided after the Android app (Compose
-Multiplatform would let it reuse the Kotlin UI; Wails or WinUI otherwise).
+## Windows (first build, 2026-11)
+Same Go core as a DLL, Wintun TUN (driver bundled, admin needed) plus a no-admin system-proxy mode; UI on Compose Multiplatform so it reuses
+the Kotlin screens. Status:
+- Done: the Gradle project is now `shared` (screens, profile model, store logic, core interface), `androidApp` (unchanged behaviour) and
+  `desktopApp`; the core as `ptunnel-core.dll` (`desktop/`, `desktop/cdll`, C API `ptn_*`, called through JNA); proxy mode with SOCKS5 and
+  an HTTP proxy, optional Windows system proxy with crash-safe restore; VPN mode on Wintun (`internal/wintun`, `mobile.StartVPN`;
+  routes 0/1 and 128/1, DNS on the adapter, tunnel sockets kept off it with `IP_UNICAST_IF`); DPAPI-encrypted profiles; QR from a picture
+  file; MSI from CI (job `windows`, also attached by `android-release.yml`), with a smoke test of the DLL against a local exit.
+- Proved by CI only (no Windows here): that the DLL loads and carries traffic on Windows, the MSI. Not tested anywhere yet: the VPN mode
+  (Wintun, routes, DNS, `IP_UNICAST_IF`), the system proxy switch in real browsers, the UI on Windows.
+- Open: code signing (SmartScreen warns), reconnect on a network change in VPN mode, DNS leaks to the LAN resolver in VPN mode,
+  per-app split, an installer option to start with Windows, ARM64.
 
 ## Limits stated to users
 TCP only: voice/video calls, games and other UDP traffic do not pass (QUIC falls back to TCP; DNS is carried over TCP); IPv6 is blocked to avoid leaks;

@@ -39,6 +39,10 @@ admin_listen = "127.0.0.1:9199"
 [[forward]]
 name   = "x1"
 target = "127.0.0.1:19990"
+
+[socks_exit]
+enabled = false   # made by hand: user add must switch it on and keep the rest
+allow_ports = [8443]
 EOF
 cat >"$T/etc/hstun/nginx.conf" <<EOF
 events {}
@@ -115,6 +119,34 @@ J=$("$T/bin/hstun-ctl" show-join --no-secret); [ "${J#hstun-join:}" != "$J" ] ||
 echo "${J#hstun-join:}" | base64 -d | grep -q "server=hel.example.org:2083" || fail "join content"
 ok "status and show-join work on adopted instances"
 
+# 3b. decoy regenerate on adopted exits: only into an existing decoy_dir, never editing their config
+echo "old page" >"$T/www/decoy/index.html"
+cp "$T/etc/hstun/server.toml" "$T/server.mid"
+"$T/bin/hstun-ctl" decoy regenerate --kind blog >"$T/regen.log" 2>&1 || { cat "$T/regen.log"; fail "regenerate on the adopted exit"; }
+[ -s "$T/www/decoy/404.html" ] && [ "$(cat "$T/www/decoy.prev/index.html")" = "old page" ] || fail "regenerate did not write the new site or keep the old one as .prev"
+cmp -s "$T/etc/hstun/server.toml" "$T/server.mid" || fail "regenerate changed the adopted config"
+cp -p "$T/bin/hstun" "$T/bin.real"
+printf '#!/bin/sh\n[ "$1" = decoy ] && { echo "usage: hstun keygen ..." >&2; exit 2; }\nexec %s "$@"\n' "$T/bin.real" >"$T/bin/hstun"
+"$T/bin/hstun-ctl" decoy regenerate >"$T/regen-old.log" 2>&1 || { cat "$T/regen-old.log"; fail "regenerate with a binary that has no generator"; }
+has "$T/regen-old.log" "using the one in the release"
+grep -q 'exec ' "$T/bin/hstun" || fail "regenerate replaced the binary the units run"
+cp -p "$T/bin.real" "$T/bin/hstun"
+mv "$T/www/decoy" "$T/www/decoy.away"
+if "$T/bin/hstun-ctl" decoy regenerate >"$T/regen2.log" 2>&1; then fail "regenerate created a missing decoy_dir of an adopted exit"; fi
+has "$T/regen2.log" "only regenerates into an existing directory"
+[ ! -e "$T/www/decoy" ] || fail "regenerate created the directory anyway"
+mv "$T/www/decoy.away" "$T/www/decoy"
+mkdir -p "$T/etc/hstun-nd"; "$T/old/hstun" keygen -out "$T/etc/hstun-nd/secret" >/dev/null
+sed -e '/^decoy_dir/d' -e "s#$T/etc/hstun/secret#$T/etc/hstun-nd/secret#" -e 's/24083/24084/' -e 's/9199/9197/' "$T/etc/hstun/server.toml" >"$T/etc/hstun-nd/server.toml"
+printf '[Service]\nExecStart=%s/bin/hstun server -config %s/etc/hstun-nd/server.toml\n' "$T" "$T" >"$T/systemd/hstun-nd-server.service"
+./install.sh adopt --unit hstun-nd-server.service >/dev/null 2>&1 || fail "adopt of the exit without decoy_dir"
+cp "$T/etc/hstun-nd/server.toml" "$T/nd.before"
+if "$T/bin/hstun-ctl" --name nd decoy regenerate >"$T/regen3.log" 2>&1; then fail "regenerate ran on an exit without decoy_dir"; fi
+has "$T/regen3.log" "no decoy_dir"
+cmp -s "$T/etc/hstun-nd/server.toml" "$T/nd.before" || fail "regenerate edited the config of an exit without decoy_dir"
+"$T/bin/hstun-ctl" --name nd forget --yes >/dev/null 2>&1; rm -rf "$T/etc/hstun-nd" "$T/systemd/hstun-nd-server.service"
+ok "decoy regenerate on adopted exits: into the existing decoy_dir with .prev; no decoy_dir or a missing one is refused, configs untouched"
+
 # 4. an install must never overwrite an adopted or unmanaged setup
 if ./install.sh exit --yes --forward-target 127.0.0.1:1 >"$T/guard.log" 2>&1; then fail "install over adopted succeeded"; fi
 has "$T/guard.log" "was adopted"
@@ -140,7 +172,40 @@ cmp -s "$T/bin/hstun" "$T/old/hstun" && cmp -s "$T/bin/hstun-chunk" "$T/old/hstu
 cmp -s "$T/bin/hstun.prev" "$T/bin.hstun.before" && cmp -s "$T/bin/hstun-chunk.prev" "$T/chunk.before" || fail ".prev copies wrong"
 ok "update replaced shared and custom binaries, kept .prev"
 
-# 6. forget, then purge
+# 6. device users on the adopted exit: targeted edits of the hand-made server.toml (never re-rendered), the
+# hand-made users.tsv and user-master are used as they are, a broken edit is undone
+"$T/bin/hstun" keygen -out "$T/etc/hstun/user-master" >/dev/null; chmod 0600 "$T/etc/hstun/user-master"
+hand=$("$T/bin/hstun" userkey -master "$T/etc/hstun/user-master" -expires 30d | sed -n 's/^id=//p')
+[ -n "$hand" ] || fail "userkey gave no id"
+printf '%s\told-phone\t2026-11-01T10:00:00Z\t2030-01-01T00:00:00Z\t0\n' "$hand" >"$T/etc/hstun/users.tsv"
+cp "$T/etc/hstun/server.toml" "$T/server.users.before"; master=$(sha256sum "$T/etc/hstun/user-master" | cut -d' ' -f1)
+if HSTUN_TEST_FAIL_AT=user-edit "$T/bin/hstun-ctl" user add new-phone --yes >"$T/ubad.log" 2>&1; then fail "user add passed with an edit the binary rejects"; fi
+grep -q "rejected the edited config" "$T/ubad.log" || { cat "$T/ubad.log"; fail "no message for the rejected edit"; }
+cmp -s "$T/etc/hstun/server.toml" "$T/server.users.before" && [ ! -e "$T/etc/hstun/users-revoked" ] || fail "the rejected edit was not undone"
+if HSTUN_TEST_HEALTH=fail "$T/bin/hstun-ctl" user add new-phone --yes >"$T/ubad2.log" 2>&1; then fail "user add passed with an unhealthy exit"; fi
+grep -q "previous .* restored" "$T/ubad2.log" || { cat "$T/ubad2.log"; fail "no message for the undone edit"; }
+cmp -s "$T/etc/hstun/server.toml" "$T/server.users.before" || fail "the edit was not undone after a failed health check"
+ls "$T/etc/hstun"/server.toml.bak-* >/dev/null 2>&1 || fail "no timestamped backup of server.toml"
+ok "user add on an adopted exit: an edit hstun check rejects, or an exit that does not come back, is undone"
+"$T/bin/hstun-ctl" user add new-phone --mbit 10 --yes >"$T/uok.log" 2>&1 || { cat "$T/uok.log"; fail "user add on the adopted exit"; }
+grep -q 'hstun-pair:' "$T/uok.log" || fail "no pair code"
+cfg="$T/etc/hstun/server.toml"
+grep -q "^user_master_files = \[\"$T/etc/hstun/user-master\"\]" "$cfg" && grep -q "^users_revoked_file = \"$T/etc/hstun/users-revoked\"" "$cfg" || { cat "$cfg"; fail "user key lines missing"; }
+grep -q '^enabled = true' "$cfg" && grep -q '^allow_ports = \[8443\]' "$cfg" && grep -q '^udp = "dns"' "$cfg" && ! grep -q '^enabled = false' "$cfg" || { cat "$cfg"; fail "[socks_exit] not edited as expected"; }
+[ "$(grep -c '^\[socks_exit\]' "$cfg")" = 1 ] && grep -q '^ws_path      = "/aa11/bb22"' "$cfg" && grep -q '^trust_proxy  = "loopback"' "$cfg" || fail "the hand-made config was rewritten, not edited"
+"$T/bin/hstun" check -config "$cfg" -mode server >/dev/null || fail "edited config is invalid"
+[ "$(sha256sum "$T/etc/hstun/user-master" | cut -d' ' -f1)" = "$master" ] || fail "the hand-made user-master was replaced"
+grep -q '^USERS=1' "$T/etc/hstun/install.conf" || fail "install.conf does not record USERS=1"
+"$T/bin/hstun-ctl" user list >"$T/ul.log" 2>&1 || fail "user list"
+grep -Eq "^$hand +old-phone .* active$" "$T/ul.log" && grep -Eq '^[0-9a-f]{12} +new-phone .* 10 +active$' "$T/ul.log" || { cat "$T/ul.log"; fail "user list does not show both users"; }
+cp "$cfg" "$T/server.users.after"
+"$T/bin/hstun-ctl" user add third --yes >/dev/null 2>&1 || fail "a second user add"
+cmp -s "$cfg" "$T/server.users.after" || fail "a second user add edited the config again"
+"$T/bin/hstun-ctl" user revoke old-phone >"$T/ur.log" 2>&1 || { cat "$T/ur.log"; fail "revoke the hand-made user"; }
+grep -q "^$hand " "$T/etc/hstun/users-revoked" && grep -Eq "^$hand +old-phone .* revoked$" <("$T/bin/hstun-ctl" user list 2>&1) || fail "revoke of the hand-made user"
+ok "user add, list, revoke on an adopted exit: targeted edits, hand-made users.tsv and user-master used as they are"
+
+# 7. forget, then purge
 "$T/bin/hstun-ctl" --name cf forget --yes >/dev/null 2>&1 || fail "forget"
 [ ! -e "$T/etc/hstun-cf/install.conf" ] && [ -e "$T/etc/hstun-cf/client.toml" ] && [ -e "$T/systemd/hstun-chunk.service" ] || fail "forget removed too much"
 ok "forget removes only the registration"
