@@ -32,6 +32,11 @@ kotlin {
             api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
             api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
         }
+        // plain-JVM code (the updater's HTTPS client) compiled into both targets
+        val desktopMain by getting { kotlin.srcDir("src/jvmCommon/kotlin") }
+        if (withAndroid) {
+            val androidMain by getting { kotlin.srcDir("src/jvmCommon/kotlin") }
+        }
         val desktopTest by getting {
             dependencies {
                 implementation(kotlin("test"))

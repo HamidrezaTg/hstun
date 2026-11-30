@@ -19,6 +19,7 @@ fun AboutScreen(modifier: Modifier) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(str("app_name") + " " + pf.appVersion, style = MaterialTheme.typography.titleLarge)
         Text(str("core_version", pf.core.version()))
+        UpdateSection()
         Text(str("about_text"))
         Text(str("licenses_title"), style = MaterialTheme.typography.titleMedium)
         Text(

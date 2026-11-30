@@ -61,7 +61,11 @@ object Tunnel {
                 if (p.mode == Mode.VPN) AppState.vpnAlive.value = true else AppState.proxyAlive.value = true
                 try {
                     if (p.mode == Mode.VPN) {
-                        DesktopCore.startVpn(p.coreJson())
+                        // the core also serves a SOCKS5 for this app alone: the update check goes through the tunnel with it
+                        val creds = ProxyCredentials.random()
+                        DesktopCore.startVpn(p.coreJson(creds))
+                        val port = runCatching { DesktopCore.socksPort() }.getOrDefault(0)
+                        AppState.internalSocks.value = if (port > 0) ProxySession(port, user = creds.user, pass = creds.pass) else null
                         CoreState.addLog("vpn up: ${p.name}")
                     } else {
                         // new credentials for every session: other programs cannot use the SOCKS5 (audit F3-02)
@@ -113,5 +117,6 @@ object Tunnel {
         AppState.vpnAlive.value = false
         AppState.proxyAlive.value = false
         AppState.proxy.value = null
+        AppState.internalSocks.value = null
     }
 }

@@ -21,8 +21,15 @@ https://gitlab.com/fdroid/fdroiddata. How to send it: [FDROID-SUBMIT.md](FDROID-
   `.aar` in the tree (checked: the source tree itself scans clean with fdroidserver 2.4.6).
 - **Gradle:** `gradle: [yes]` (assembleRelease), Gradle 8.11.1 from `android/gradle/wrapper/gradle-wrapper.properties`
   (no wrapper jar is committed; F-Droid's `gradlew-fdroid` reads the version from there). `gradleprops:
-  ptunnel.androidOnly=true` leaves out the desktop module (Compose for Desktop, JNA). JDK: the build server's default
+  ptunnel.androidOnly=true` leaves out the desktop module (Compose for Desktop, JNA); `ptunnel.fdroid=true` turns the in-app
+  updater off (next bullet). JDK: the build server's default
   (21); CI and the release workflow use JDK 21 too.
+- **No self-updating:** F-Droid forbids apps that update themselves, so `-Pptunnel.fdroid=true` (`gradleprops`) sets
+  `BuildConfig.FDROID`: `MainActivity` gives the UI no updater (`Platform.updates = null`, so the About screen only shows the
+  version), the core's internal SOCKS5 for the update check is not started in VPN mode, the update FileProvider is disabled, and the
+  manifest's `REQUEST_INSTALL_PACKAGES` is replaced by a permission AndroidX Core adds anyway (the merged manifest has no such
+  permission; check with `aapt2 dump permissions` on the built APK). The GitHub APK has the updater; F-Droid updates the F-Droid
+  build.
 - **Output:** `androidApp/build/outputs/apk/release/androidApp-universal-release-unsigned.apk` (the universal APK of the
   ABI splits; all splits have the same versionCode). Unsigned: without the `PTUNNEL_KEYSTORE` environment variable the
   release build type has no signing config.
@@ -53,7 +60,7 @@ None expected. Checked for this branch:
 - **Go dependencies** (the core): gVisor netstack, uTLS, yamux (patched), coder/websocket, klauspost/compress,
   andybalholm/brotli, BurntSushi/toml, golang.org/x/{crypto,sys,net,text,time,exp,mobile}: MIT, BSD, ISC, MPL-2.0 or
   Apache-2.0 (`../THIRD_PARTY_NOTICES.md`), all vendored in `../vendor`.
-- **Manifest:** INTERNET, ACCESS_NETWORK_STATE, FOREGROUND_SERVICE (+ SYSTEM_EXEMPTED for the VpnService,
+- **Manifest** (F-Droid build, `ptunnel.fdroid=true`): INTERNET, ACCESS_NETWORK_STATE, FOREGROUND_SERVICE (+ SYSTEM_EXEMPTED for the VpnService,
   SPECIAL_USE for the proxy service), POST_NOTIFICATIONS; a `<queries>` for launcher apps only (no
   QUERY_ALL_PACKAGES); `allowBackup="false"`; the VpnService supports always-on. No trackers, no ads.
 - **Network services:** the app talks only to the exit the user's pair code names (the user's own hstun server,
@@ -65,6 +72,10 @@ None expected. Checked for this branch:
   way. The app does not depend on Cloudflare; no anti-feature.
 - **VPN apps:** accepted by F-Droid; the full description says what the VPN does and that there is no server of
   ours (users bring their own exit).
+
+The GitHub release APKs (not F-Droid's) have the updater: the About screen's "Check for updates" and a once-a-day check read
+`api.github.com/repos/HamidrezaTg/hstun/releases`, download the APK for the device's ABI and `SHA256SUMS` from the release,
+and install only an APK whose SHA-256 matches and whose signing certificate equals the installed app's.
 
 ## Reproducible builds
 
