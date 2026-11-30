@@ -25,3 +25,13 @@ class NativeCoreTest {
         assertEquals("error", DesktopCore.probeSummary("{}", "").str("state"))
     }
 }
+
+class NativeDirTest {
+    /** Audit F3-07: the packaged app ignores -Dptunnel.native and PTUNNEL_NATIVE. */
+    @Test
+    fun packagedAppIgnoresTheOverride() {
+        assertEquals("C:\\Program Files\\PTunnel\\app", NativeCore.nativeDir("C:\\Program Files\\PTunnel\\app", "C:\\Users\\x\\evil")?.path)
+        assertEquals("dev", NativeCore.nativeDir(null, "dev")?.path)
+        assertEquals(null, NativeCore.nativeDir(null, null))
+    }
+}

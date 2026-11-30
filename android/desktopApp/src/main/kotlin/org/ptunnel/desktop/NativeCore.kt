@@ -40,8 +40,17 @@ object NativeCore {
      * Where the packaged app keeps its DLLs (Compose's app resources: ptunnel-core.dll, wintun.dll); for development
      * -Dptunnel.native=DIR or PTUNNEL_NATIVE=DIR.
      */
-    val nativeDir: File? = (System.getProperty("ptunnel.native") ?: System.getenv("PTUNNEL_NATIVE")
-        ?: System.getProperty("compose.application.resources.dir"))?.let { File(it) }
+    val nativeDir: File? = nativeDir(
+        System.getProperty("compose.application.resources.dir"),
+        System.getProperty("ptunnel.native") ?: System.getenv("PTUNNEL_NATIVE"),
+    )
+
+    /**
+     * The packaged app (installed per machine under Program Files) only ever loads its own DLLs: the overrides are for
+     * development runs. Otherwise malware running as the user could set PTUNNEL_NATIVE (HKCU\Environment) and have
+     * its DLL loaded by the elevated app the VPN mode needs ("Run as administrator"), gaining admin rights (audit F3-07).
+     */
+    fun nativeDir(packaged: String?, override: String?): File? = (packaged ?: override)?.let { File(it) }
 
     val lib: CoreLib by lazy {
         val f = nativeDir?.let { File(it, libName) }
