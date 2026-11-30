@@ -84,7 +84,12 @@ home_before=$(sha256sum <"$D/index.html")
 curl -sk -m 5 "https://127.0.0.1:$base/" | cmp -s - "$D/index.html" || fail "the running exit does not serve the new site at once"
 if "$T/bin/hstun-ctl" decoy regenerate --kind shop >/dev/null 2>&1; then fail "regenerate accepted --kind shop"; fi
 if "$T/bin/hstun-ctl" --name e1 decoy regenerate >/dev/null 2>&1; then fail "regenerate ran on an entry"; fi
-ok "decoy regenerate swaps in a new site (served at once, old one kept as .prev); bad kinds and entries are refused"
+[ -f "$D/.hstun-decoy" ] && [ -f "$D.prev/.hstun-decoy" ] || fail "generated sites carry no .hstun-decoy marker"
+[ "$(curl -sk -m 5 -o /dev/null -w '%{http_code}' "https://127.0.0.1:$base/.hstun-decoy")" = 404 ] || fail "the marker is served"
+rm "$D/.hstun-decoy"
+if "$T/bin/hstun-ctl" decoy regenerate >"$T/regen-nm.log" 2>&1; then :; else cat "$T/regen-nm.log"; fail "the instance's own site of an older release (no marker) was not regenerated"; fi
+[ -f "$D/.hstun-decoy" ] || fail "the instance's own unmarked site was not marked"
+ok "decoy regenerate swaps in a new site (served at once, old one kept as .prev, marked, marker not served); bad kinds and entries are refused"
 
 # --- clean exit profile: nginx config only (nginx is not started in the staging test) ---
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$T/clean-key.pem" -out "$T/clean-cert.pem" -days 30 -subj "/CN=clean.localhost" 2>/dev/null
@@ -99,6 +104,7 @@ openssl x509 -in "$T/etc/hstun-cl/default-cert.pem" -noout -subject | grep -q lo
 grep -q "a website lives on 443" "$T/clean.log" || fail "--clean on another port did not warn"
 grep -q '^CLEAN=1' "$T/etc/hstun-cl/install.conf" || fail "--clean is not saved"
 if have nginx; then grep -c 'server {' "$C" | grep -qx 4 || fail "clean nginx.conf should have 4 server blocks"; fi
+grep -qF 'location ~ /\. { return 404; }' "$C" || { cat "$C"; fail "nginx.conf serves dot files"; }
 grep -qF 'map $remote_addr $hstun_src {' "$C" && grep -qF 'limit_conn_zone $hstun_src zone=perip:2m;' "$C" && grep -qF 'worker_connections 4096;' "$C" || { cat "$C"; fail "nginx.conf lacks the per-/64 limit_conn key or the larger worker_connections"; }
 ok "--clean: decoy default server with its own certificate, tickets on, HSTS, port 80 redirect and decoy"
 printf 'LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*\nLISTEN 0 511 0.0.0.0:%s 0.0.0.0:*\nLISTEN 0 511 0.0.0.0:443 0.0.0.0:*\nLISTEN 0 4096 127.0.0.1:9109 0.0.0.0:*\nLISTEN 0 4096 *:8443 *:*\nLISTEN 0 4096 [::]:2096 [::]:*\nLISTEN 0 4096 100.80.1.2:39064 0.0.0.0:*\nLISTEN 0 4096 [::1]:5000 [::]:*\nLISTEN 0 511 0.0.0.0:%s 0.0.0.0:*\n' "$((base + 80))" "$((base + 81))" >"$T/ss.txt"

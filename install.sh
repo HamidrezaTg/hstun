@@ -1084,12 +1084,13 @@ decoy_find_bin() { # [fetch]: sets DECOY_BIN to an hstun that has the decoy comm
   local b
   DECOY_BIN=""
   for b in "$BIN_DIR/hstun" "$(inst_bin)"; do
-    if [ -x "$b" ] && "$b" decoy -h 2>&1 | grep -q -- '-kind'; then DECOY_BIN=$b; return 0; fi
+    # -mark: a generator that writes the .hstun-decoy marker and refuses foreign directories (0.9.1 and later)
+    if [ -x "$b" ] && "$b" decoy -h 2>&1 | grep -q -- '-mark'; then DECOY_BIN=$b; return 0; fi
   done
   [ "${1:-}" = fetch ] || return 1
-  info "the installed hstun has no decoy generator; using the one in the release (the binary your units run is not replaced)"
+  info "the installed hstun has no (current) decoy generator; using the one in the release (the binary your units run is not replaced)"
   fetch_release
-  [ -x "$STAGE/hstun" ] && "$STAGE/hstun" decoy -h 2>&1 | grep -q -- '-kind' || return 1
+  [ -x "$STAGE/hstun" ] && "$STAGE/hstun" decoy -h 2>&1 | grep -q -- '-mark' || return 1
   DECOY_BIN="$STAGE/hstun"
 }
 decoy_generate() { # DIR SEED [replace]: write a generated site to DIR
@@ -1099,6 +1100,7 @@ decoy_generate() { # DIR SEED [replace]: write a generated site to DIR
   [ -n "$DECOY_KIND" ] && args+=(-kind "$DECOY_KIND")
   case "$DOMAIN" in "" | *[!A-Za-z0-9.-]*) ;; *) args+=(-domain "$DOMAIN") ;; esac
   [ -n "${3:-}" ] && args+=(-replace)
+  [ -n "${DECOY_FORCE:-}" ] && args+=(-force)
   install -d -m 0755 "${dir%/*}"
   "$DECOY_BIN" decoy -out "$dir" -seed "$seed" "${args[@]}" >/dev/null || return 1
   chmod -R u=rwX,go=rX "$dir"
@@ -1116,7 +1118,7 @@ decoy_copy_example() { # the old static example, for a release without the gener
 cmd_decoy() {
   case "$DECOY_SUB" in
     regenerate) ;;
-    *) die "usage: hstun-ctl [--name NAME] decoy regenerate [--kind blog|docs|portfolio|smallbiz] [--seed TEXT]" ;;
+    *) die "usage: hstun-ctl [--name NAME] decoy regenerate [--kind blog|docs|portfolio|smallbiz] [--seed TEXT] [--force]" ;;
   esac
   need_root; set_paths; need_installed
   [ "$ROLE" = exit ] || die "the decoy site belongs to an exit; ${NAME:-default} is an entry"
@@ -1125,18 +1127,44 @@ cmd_decoy() {
   if [ -z "$dir" ]; then
     die "$ETC/server.toml has no decoy_dir: this exit serves the site hstun generates in memory (hstun 0.9 and later; older binaries show a one-page site, so 'hstun-ctl${NAME:+ --name $NAME} update' is all it needs). To serve files instead, write them with '$BIN_DIR/hstun decoy -out $WWW_DIR/hstun${NAME:+-$NAME}-decoy${DOMAIN:+ -domain $DOMAIN}', set decoy_dir in $ETC/server.toml yourself and restart; hstun-ctl does not edit that file here."
   fi
-  case "$dir" in / | /etc | /etc/* | /usr | /usr/* | /bin | /sbin | /root | /home) die "decoy_dir $dir is not a directory hstun-ctl will replace" ;; esac
+  # never: system directories, whatever --force says
+  dir=${dir%/}
+  case "$dir" in
+    "" | / | /etc | /etc/* | /usr | /usr/* | /bin | /bin/* | /sbin | /sbin/* | /lib | /lib/* | /lib64 | /lib64/* | /boot | /boot/* | /proc | /proc/* | /sys | /sys/* | /dev | /dev/* | \
+      /root | /root/* | /home | /var | /var/lib | /var/lib/* | /var/log | /var/log/* | /opt | /srv | /run | /run/* | /tmp | "$WWW_DIR" | "$ETC_BASE" | "$ETC_BASE"/*)
+      die "decoy_dir $dir is not a directory hstun-ctl will replace" ;;
+  esac
+  # only the sites hstun-ctl made (under $WWW_DIR/hstun-*, with the marker hstun decoy writes) unless --force
+  local ours=0 force=""
+  case "$dir" in "$WWW_DIR"/hstun-* | "$WWW_DIR"/hstun) ours=1 ;; esac
+  case "$dir" in /var/www/html | /srv/www | /srv/http | /var/www/*/htdocs | /var/www/*/public_html) ours=0 ;; esac
   if [ ! -d "$dir" ]; then
     [ -n "$ADOPTED" ] && die "decoy_dir $dir does not exist; for an adopted exit hstun-ctl only regenerates into an existing directory"
+    [ "$ours" = 1 ] || [ "$FORCE" = 1 ] || die "decoy_dir $dir is outside $WWW_DIR/hstun-*; hstun-ctl creates sites only there (--force to create it anyway)"
     install -d -m 0755 "$dir"
   fi
+  decoy_find_bin fetch || die "no hstun with the decoy generator found"
+  local marked=0 empty=0
+  [ -f "$dir/.hstun-decoy" ] && [ ! -L "$dir/.hstun-decoy" ] && marked=1
+  [ -z "$(ls -A "$dir" 2>/dev/null)" ] && empty=1
+  if [ "$marked" = 0 ] && [ "$empty" = 0 ] && [ "$ours" = 1 ] && [ -z "$ADOPTED" ] && [ "$dir" = "$WWW_DIR/hstun${NAME:+-$NAME}-decoy" ]; then
+    # the site this instance's install generated with hstun 0.9.0, before sites carried the marker
+    "$DECOY_BIN" decoy -out "$dir" -mark || die "could not mark $dir as generated"
+    marked=1
+  fi
+  if [ "$ours" = 0 ] || { [ "$marked" = 0 ] && [ "$empty" = 0 ]; }; then
+    [ "$FORCE" = 1 ] || die "decoy_dir $dir is not a site hstun-ctl generated (outside $WWW_DIR/hstun-* or without the .hstun-decoy file); nothing was changed. To replace it anyway: hstun-ctl${NAME:+ --name $NAME} decoy regenerate --force (its content is kept in $dir.prev)"
+    confirm "Replace $dir, which hstun-ctl did not make, with a generated site? Its content moves to $dir.prev (an older $dir.prev that hstun did not write is moved aside, never deleted)" n || die "nothing was changed"
+    force=1
+  fi
   # the host's seed by default: the same site with newer articles (a maintained site); --seed TEXT for a different one
-  decoy_generate "$dir" "${DECOY_SEED:-$(decoy_host_seed)}" replace || die "could not generate the site"
+  DECOY_FORCE=$force decoy_generate "$dir" "${DECOY_SEED:-$(decoy_host_seed)}" replace || die "could not generate the site"
   prev="$dir.prev"
   info "new ${DECOY_KIND:-generated} site in $dir$([ -d "$prev" ] && echo " (the previous one is in $prev)"); it is served at once, no restart needed"
   if [ -z "$DOMAIN" ]; then info "no domain is known for this exit, so the site has no sitemap.xml"; fi
   # a managed nginx front written before the site had a 404 page: give it the site's 404 page too
-  if [ -z "$ADOPTED" ] && [ "$MODE" = nginx ] && [ -f "$ETC/nginx.conf" ] && [ -f "$dir/404.html" ] && ! grep -q 'error_page 404 /404.html' "$ETC/nginx.conf"; then
+  # (or one that serves dot files: the marker would be visible)
+  if [ -z "$ADOPTED" ] && [ "$MODE" = nginx ] && [ -f "$ETC/nginx.conf" ] && [ -f "$dir/404.html" ] && { ! grep -q 'error_page 404 /404.html' "$ETC/nginx.conf" || ! grep -qF 'location ~ /\. { return 404; }' "$ETC/nginx.conf"; }; then
     DECOY_TARGET=$dir
     cp -p "$ETC/nginx.conf" "$ETC/nginx.conf.prev"
     render_nginx_conf
@@ -1171,6 +1199,7 @@ clean_acme_hooks() { # certbot --standalone needs port 80, which nginx holds in 
 }
 nginx_static() { # INDENT: how nginx serves the decoy files (charset and gzip as the Go server's decoy does)
   local i=$1
+  printf '%slocation ~ /\\. { return 404; }   # dot files (the .hstun-decoy marker) are never served, as in the Go decoy\n' "$i"
   printf '%scharset utf-8;\n%sgzip on;\n%sgzip_vary on;\n%sgzip_min_length 256;\n%sgzip_comp_level 1;\n%sgzip_types text/css text/plain text/xml image/svg+xml application/javascript application/json;\n' "$i" "$i" "$i" "$i" "$i" "$i"
 }
 nginx_error_page() { # INDENT: the site's own 404 page for every missing path and every refused tunnel request
@@ -2655,7 +2684,7 @@ hstun installer/manager $INSTALLER_VERSION
     rollback   go back to the previous binary          backup FILE / restore FILE [--test]   all instances in one private archive
     rotate-secret [--finish | --join CODE]   new secret without downtime (exit starts, entries follow, exit finishes)
     pin VERSION | pin --clear   make update install exactly one release (keep every host on the same one)
-    decoy regenerate [--kind blog|docs|portfolio|smallbiz] [--seed S]   (exit) write the generated decoy again (newer articles; --seed S for another look), old one kept as .prev
+    decoy regenerate [--kind blog|docs|portfolio|smallbiz] [--seed S] [--force]   (exit) write the generated decoy again (newer articles; --seed S for another look), old one kept as .prev; only sites hstun-ctl made unless --force
     scan-edges [IP | CIDR | A.B.C.D-N ...] [--tries N]   (entry) rank edge IPs for --connect from this host; changes nothing
     user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N] [--connect IP:443,...] | user list | user revoke NAME
                one key and pair code (and QR) per person for the device apps; revoking takes effect in seconds

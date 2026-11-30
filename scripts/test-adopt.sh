@@ -122,12 +122,18 @@ ok "status and show-join work on adopted instances"
 # 3b. decoy regenerate on adopted exits: only into an existing decoy_dir, never editing their config
 echo "old page" >"$T/www/decoy/index.html"
 cp "$T/etc/hstun/server.toml" "$T/server.mid"
-"$T/bin/hstun-ctl" decoy regenerate --kind blog >"$T/regen.log" 2>&1 || { cat "$T/regen.log"; fail "regenerate on the adopted exit"; }
-[ -s "$T/www/decoy/404.html" ] && [ "$(cat "$T/www/decoy.prev/index.html")" = "old page" ] || fail "regenerate did not write the new site or keep the old one as .prev"
+# a hand-made site (no .hstun-decoy marker, outside www/hstun-*) is not replaced without --force; a .prev it did not write is never deleted
+mkdir -p "$T/www/decoy.prev"; echo "older hand-made" >"$T/www/decoy.prev/keep.html"
+if "$T/bin/hstun-ctl" decoy regenerate --kind blog >"$T/regen0.log" 2>&1; then fail "regenerate replaced a hand-made site without --force"; fi
+has "$T/regen0.log" "is not a site hstun-ctl generated"
+[ "$(cat "$T/www/decoy/index.html")" = "old page" ] || fail "the refused regenerate touched the site"
+"$T/bin/hstun-ctl" decoy regenerate --kind blog --force --yes >"$T/regen.log" 2>&1 || { cat "$T/regen.log"; fail "regenerate --force on the adopted exit"; }
+[ -s "$T/www/decoy/404.html" ] && [ -f "$T/www/decoy/.hstun-decoy" ] && [ "$(cat "$T/www/decoy.prev/index.html")" = "old page" ] || fail "regenerate did not write the new site (with its marker) or keep the old one as .prev"
+ls -d "$T/www/decoy.prev-"* >/dev/null 2>&1 && grep -qx "older hand-made" "$T"/www/decoy.prev-*/keep.html || fail "the hand-made .prev was not moved aside"
 cmp -s "$T/etc/hstun/server.toml" "$T/server.mid" || fail "regenerate changed the adopted config"
 cp -p "$T/bin/hstun" "$T/bin.real"
 printf '#!/bin/sh\n[ "$1" = decoy ] && { echo "usage: hstun keygen ..." >&2; exit 2; }\nexec %s "$@"\n' "$T/bin.real" >"$T/bin/hstun"
-"$T/bin/hstun-ctl" decoy regenerate >"$T/regen-old.log" 2>&1 || { cat "$T/regen-old.log"; fail "regenerate with a binary that has no generator"; }
+"$T/bin/hstun-ctl" decoy regenerate --force --yes >"$T/regen-old.log" 2>&1 || { cat "$T/regen-old.log"; fail "regenerate with a binary that has no generator"; }
 has "$T/regen-old.log" "using the one in the release"
 grep -q 'exec ' "$T/bin/hstun" || fail "regenerate replaced the binary the units run"
 cp -p "$T/bin.real" "$T/bin/hstun"

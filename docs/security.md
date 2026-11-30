@@ -169,6 +169,11 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
   bounded (64 datagrams / 64 KB per direction, the oldest is dropped), so a slow reader cannot grow memory or block the mux.
   On the entry, the SOCKS5 UDP relay accepts datagrams only from the control connection's IP (and one port) and drops
   fragments; it closes with the control connection.
+- **Decoy regenerate (0.9.1):** `hstun-ctl decoy regenerate` and `hstun decoy -replace` only move or delete
+  directories hstun generated (marker file `.hstun-decoy`, under `/var/www/hstun-*` for hstun-ctl); others need `--force`
+  with a confirm, a `.prev` without the marker is moved aside instead of deleted, system directories are always refused.
+  The nginx front no longer serves dot files (`location ~ /\.`), like the Go decoy (test `TestReplaceRefusesForeignDirs`,
+  `scripts/test-adopt.sh` 3b).
 - **Local services:** SOCKS5 (no auth) and `/stats` only bind loopback unless
   explicitly overridden. Key files must be 0600; keys are never printed or logged.
 - **Not a goal:** hiding that tunnelling happens, or defeating traffic analysis.
