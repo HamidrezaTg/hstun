@@ -20,9 +20,18 @@ The shared screens look their strings up by Android resource name (`str("stat_ca
 `androidApp/src/main/res/values*/strings.xml`, and the desktop build copies the same files in (desktop-only strings are in
 `desktopApp/src/main/resources/strings/desktop/`). `:desktopApp:test` checks that every key used exists in both languages.
 
-- **Modes:** VPN (all apps, or only / all except chosen apps) and proxy (SOCKS5 on 127.0.0.1 for apps that support a proxy).
+- **Modes:** VPN (all apps, or only / all except chosen apps; "only" with no installed app refuses to connect) and proxy
+  (SOCKS5 on 127.0.0.1 for apps that support a proxy). Proxy mode uses a new random port and a new username and password at
+  every connect by default (shown on the home screen, with a copy button); a profile can fix the port and turn the password off,
+  and then any app on the phone can use the proxy and learn the exit's address.
+- **Leaks:** a restart or profile switch brings the new VPN interface up before the old one goes, and a failed start keeps the
+  interface up (traffic dropped, and the app says so) until you connect again or disconnect. Turn on "Always-on VPN" and
+  "Block connections without VPN" for PTunnel in Android's VPN settings for protection while the app is not running too.
+  The Quick Settings tile asks for the unlock on the lock screen.
 - **Profiles:** a pair code from the exit (`hstun-ctl user add NAME` prints it and a QR code); import by QR scan, paste, a tapped
-  `hstun-pair:` link or "share" from a messenger. Profiles are encrypted with a key in the Android Keystore; backups are off.
+  `hstun-pair:` link or "share" from a messenger. Profiles are encrypted with a key in the Android Keystore; backups and
+  device-to-device transfer are off; the import and edit screens are kept out of screenshots (FLAG_SECURE); a list that cannot be
+  decrypted is set aside, not overwritten.
 - **Home:** the profile's server and mode, connect button, status (carrier, sessions, connections, DNS queries, UDP state and
   counters, uptime); a log screen.
 - **Path test:** runs the core's probe and says in plain words (English, Persian) whether the path works, is slow, gets cut or is
@@ -79,21 +88,27 @@ over them). Store listings (F-Droid reads them) are in `fastlane/metadata/androi
 
 PTunnel for Windows 10 and 11 (x64) uses the same screens. Differences from the phone:
 
-- **Proxy mode (no administrator rights; the default to use):** SOCKS5 on `127.0.0.1:<port>` and an HTTP proxy on the next port.
-  Per profile, "Use as the Windows system proxy" points the per-user WinINET setting (`HKCU\Software\Microsoft\Windows\
-  CurrentVersion\Internet Settings`: `ProxyEnable`, `ProxyServer` = `http=127.0.0.1:P+1;https=127.0.0.1:P+1;socks=127.0.0.1:P`,
-  `ProxyOverride`; a PAC `AutoConfigURL` is set aside meanwhile) at them while connected, so Edge, Chrome and other programs that
-  follow the system proxy go through the tunnel. The values from before are saved to `%APPDATA%\PTunnel\sysproxy-backup.json` first
-  and put back on Disconnect, when the window closes, and at the next start after a crash. The HTTP proxy is there because
-  Windows and Chromium read a `socks=` entry as SOCKS4, which the core does not speak; Firefox needs its own proxy setting
-  (or "use system proxy settings").
+- **Proxy mode (no administrator rights; the default to use):** SOCKS5 on `127.0.0.1:<port>` and an HTTP proxy on the next port,
+  or, by default, both on random ports at every connect; the SOCKS5 wants the per-session username and password shown in the app
+  (the HTTP proxy uses them itself and has none of its own, see `docs/security.md`). Per profile, "Use as the Windows system proxy"
+  points the per-user WinINET setting (`HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`: `ProxyEnable`,
+  `ProxyServer` = `http=127.0.0.1:H;https=127.0.0.1:H`, plus `socks=127.0.0.1:S` only when the password is off, `ProxyOverride`;
+  a PAC `AutoConfigURL` is set aside and WPAD auto-detect, a flag in `Connections\DefaultConnectionSettings`, is turned off
+  meanwhile) at them while connected, so Edge, Chrome and other programs that follow the system proxy go through the tunnel.
+  The values from before are saved to `%APPDATA%\PTunnel\sysproxy-backup.json` first and put back on Disconnect, when the window
+  closes, and at the next start after a crash. The HTTP proxy is there because Windows and Chromium read a `socks=` entry as
+  SOCKS4, which the core does not speak; Firefox needs its own proxy setting (or "use system proxy settings"). `<local>` in
+  `ProxyOverride` sends single-label names (intranet hosts) direct.
 - **VPN mode (needs "Run as administrator"; the least tested part):** a Wintun adapter named PTunnel (`wintun.dll` ships in the
   MSI), address 10.233.0.2/30, routes 0.0.0.0/1 and 128.0.0.0/1 (IPv6 ::/1 and 8000::/1 routed in and refused, so it cannot leak),
   DNS 1.1.1.1 on the adapter, answered through the tunnel. The tunnel's own connections stay on the interface that had the default
   route when it connected (`IP_UNICAST_IF`, the Windows counterpart of Android's `protect`). Disconnect removes the adapter and its
   routes and DNS with it (they are all "active", none persistent, so a crash or a reboot leaves nothing behind). Not handled yet: a
-  change of network while connected (disconnect and connect again), per-app split, and Windows sending DNS queries to the LAN's
-  resolver on the physical interface too.
+  change of network while connected (disconnect and connect again) and per-app split. DNS on the other interfaces is blocked
+  while connected with Windows Filtering Platform filters (UDP/TCP 53 and 853, except the adapter, loopback and PTunnel itself);
+  they live in a dynamic session, so they go away when PTunnel stops or crashes, and if they cannot be set the VPN mode does not
+  start. The packaged app ignores `PTUNNEL_NATIVE` / `-Dptunnel.native` (development only) and loads its DLLs from its install
+  directory.
 - **Import:** paste, or open a picture file of the QR code (no camera).
 - **Profiles:** encrypted with DPAPI (`CryptProtectData`, bound to the Windows user) in `%APPDATA%\PTunnel\profiles.dpapi`.
 - **Unsigned:** the MSI is not code-signed, so SmartScreen warns ("Windows protected your PC"): choose More info, Run anyway. Check

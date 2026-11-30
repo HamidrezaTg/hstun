@@ -17,7 +17,8 @@ looked up through protected "bootstrap" resolvers, so the tunnel never loops int
 | Call | Does |
 |---|---|
 | `Start(profileJSON, tunFd, protector) error` | start; `tunFd >= 0` = VPN mode, `tunFd < 0` = proxy mode (needs `proxy_listen`) |
-| `Stop()`, `Running() bool` | stop (waits up to 5 s) / state |
+| `Stop()`, `Running() bool` | stop (waits up to 5 s; the TUN descriptor stays open, the app closes it) / state |
+| `ProxyAddr() string` | the proxy mode's SOCKS5 address, with the real port when `proxy_listen` asked for port 0; "" when none runs |
 | `Reconnect()` | drop all sessions now (call on a network change) |
 | `Stats() string` | JSON: running, carrier, sessions, streams, stream_errors, uptime_s, udp_level (0 none, 1 DNS only, 2 all), udp_assocs, udp_out, udp_in, udp_drops, udp_denied, and in VPN mode tcp_opened, tcp_failed, ipv6_refused, dns_queries, dns_failed, udp_dropped, dns_udp, quic_blocked, udp_flows |
 | `Probe(profileJSON, carrier, protector) string` | path test (echo ladder, soak, speed) as JSON, without a running tunnel |
@@ -28,6 +29,8 @@ looked up through protected "bootstrap" resolvers, so the tunnel never loops int
 | `SetLogger(logger)`, `Version()` | log lines to the app / core version |
 
 The profile JSON is documented at the top of `mobile.go`. Only a pair code (`hstun-pair:`, with the secret) can start a tunnel.
+In proxy mode `proxy_user` and `proxy_pass` make the SOCKS5 require them (RFC 1929); the apps make new ones, and use port 0, at
+every connect. Log lines never carry the secret path: carrier dial errors show the URL as `https://host/…`.
 
 ## What the exit needs
 
@@ -45,7 +48,8 @@ deny_private = true   # keep: strangers must not reach the exit's own network
 
 UDP (profile `udp`, default `auto`) goes through only when the exit carries it (`[socks_exit] udp`): with `dns` only DNS goes as
 UDP, with `on` other flows too; otherwise DNS falls back to TCP and other UDP is refused. UDP 443 is refused unless `quic = "allow"`,
-so browsers use TCP. In proxy mode `udp` is not read: SOCKS5 UDP ASSOCIATE follows the exit. IPv6
+so browsers use TCP. UDP associations open in the background (at most 128 waiting), so a slow tunnel cannot stall the
+packet path for other flows. In proxy mode `udp` is not read: SOCKS5 UDP ASSOCIATE follows the exit. IPv6
 connections are refused so they cannot leak around the tunnel; apps use IPv4.
 
 ## Build
