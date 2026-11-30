@@ -92,7 +92,15 @@ type Conn interface {
 	SetPeerPadding(ok bool)
 	// WritePad sends one padding frame of n random bytes (1..MaxPad) if the peer supports it.
 	WritePad(n int) error
+	// WriteShaped writes p as one record of about target bytes on the carrier: one
+	// sealed frame followed by padding frames in the same carrier write (see
+	// mux.Shaper). It is Write when the peer reads no padding or p is too large
+	// for one frame.
+	WriteShaped(p []byte, target int) (int, error)
 }
+
+// FrameOverhead is what a sealed frame adds to its plaintext on the carrier.
+const FrameOverhead = hdrLen + tagLen
 
 // Wrap seals c with keys derived from sessionKey. dialer says which end this
 // is; the two ends must pass opposite values.
@@ -227,6 +235,45 @@ func (s *conn) WritePad(n int) error {
 		return err
 	}
 	return nil
+}
+
+func (s *conn) WriteShaped(p []byte, target int) (int, error) {
+	if !s.peerPad.Load() || len(p) == 0 || len(p) > MaxPlain {
+		return s.Write(p)
+	}
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	if s.werr != nil {
+		return 0, s.werr
+	}
+	pad := target - (len(p) + FrameOverhead)
+	n := (pad + MaxPad + FrameOverhead - 1) / (MaxPad + FrameOverhead) // padding frames
+	buf := make([]byte, len(p)+FrameOverhead+max(pad, 0)+FrameOverhead)
+	binary.BigEndian.PutUint16(buf[:hdrLen], uint16(len(p)+tagLen))
+	out := s.wr.Seal(buf[hdrLen:hdrLen], nonce(s.wctr), p, buf[:hdrLen])
+	s.wctr++
+	end := hdrLen + len(out)
+	var pt [MaxPad + 8]byte
+	for ; n > 0 && pad > FrameOverhead; n-- {
+		k := min(MaxPad, pad/n-FrameOverhead) // spread evenly over the frames
+		if k < 1 {
+			break
+		}
+		for i := 0; i < k; i += 8 {
+			binary.LittleEndian.PutUint64(pt[i:], rand.Uint64())
+		}
+		binary.BigEndian.PutUint16(buf[end:end+hdrLen], padFlag|uint16(k+tagLen))
+		o := s.wr.Seal(buf[end+hdrLen:end+hdrLen], nonce(s.wctr), pt[:k], buf[end:end+hdrLen])
+		s.wctr++
+		end += hdrLen + len(o)
+		pad -= k + FrameOverhead
+	}
+	s.nframes++
+	if _, err := s.Conn.Write(buf[:end]); err != nil {
+		s.werr = err
+		return 0, err
+	}
+	return len(p), nil
 }
 
 func (s *conn) Write(p []byte) (int, error) {

@@ -221,7 +221,7 @@ install_files() {
 NAME=""
 ROLE="" MODE="" FORWARD_TARGET="" PORT="" DOMAIN="" CERT="" KEY="" ACME="" EMAIL="" ALLOW_FROM="" DECOY_DIR="" BACKEND_PORT=""
 JOIN="" JOIN_SECRET="" NO_SECRET=0 SERVER="" CARRIER="" WS_PATH="" HTTP_PATH="" SECRET_FILE="" SECRET_FROM="" TLS_VERIFY="" SPKI="" CONNECT="" SNI=""
-FORWARD_LISTEN="" FORWARD_NAME="" CONNS="" CHUNK_PARALLEL="" SOCKS_LISTEN="" NO_FW="" ADMIN_PORT="" SELF_SIGNED="" PUBLIC_ADDR=""
+FORWARD_LISTEN="" FORWARD_NAME="" CONNS="" CHUNK_PARALLEL="" CHUNK_REUSE="" SOCKS_LISTEN="" NO_FW="" ADMIN_PORT="" SELF_SIGNED="" PUBLIC_ADDR=""
 MAX_MBIT="" MAX_NEW_STREAMS="" DRAIN_TIMEOUT="" TLS_FINGERPRINT="" PADDING="" TLS_FRAGMENT="" SESSION_AGE="" MATRIX=0 QUICK=0
 SOCKS_EXIT="" UDP="" USERS="" USER_TOKEN="" USER_SUB="" USER_LABEL="" EXPIRES="" USER_MBIT=""
 SCAN_TRIES="" DOCTOR_RUNNING="" SCAN_ARGS=()
@@ -236,7 +236,7 @@ set_paths() {
   DECOY_TARGET="$WWW_DIR/hstun${NAME:+-$NAME}-decoy"
 }
 CONF_KEYS=(ROLE MODE FORWARD_TARGET PORT DOMAIN CERT KEY BACKEND_PORT ADMIN_PORT WS_PATH HTTP_PATH SERVER CARRIER TLS_VERIFY SPKI CONNECT SNI
-  FORWARD_LISTEN FORWARD_NAME CONNS CHUNK_PARALLEL SOCKS_LISTEN ALLOW_FROM PUBLIC_ADDR FW_PORTS CONNLIMIT_PORT SELF_SIGNED
+  FORWARD_LISTEN FORWARD_NAME CONNS CHUNK_PARALLEL CHUNK_REUSE SOCKS_LISTEN ALLOW_FROM PUBLIC_ADDR FW_PORTS CONNLIMIT_PORT SELF_SIGNED
   ADOPTED ADOPT_UNITS ADOPT_BIN IPV6 MAX_MBIT MAX_NEW_STREAMS DRAIN_TIMEOUT TLS_FINGERPRINT PADDING TLS_FRAGMENT SESSION_AGE
   SOCKS_EXIT USERS USER_TOKEN UDP CLEAN)
 FW_PORTS="" CONNLIMIT_PORT=""
@@ -883,6 +883,7 @@ check_limits() { # --max-mbit, --max-new-streams and --drain-timeout, whichever 
     *) die "--tls-fragment must be off or tcp" ;;
   esac
   check_connect
+  case "$CHUNK_REUSE" in "" | on | off) ;; *) die "--chunk-reuse must be on or off" ;; esac
   case "$SESSION_AGE" in "" | auto | off | [0-9]*m | [0-9]*h) ;; *) die "--session-age must be auto, off, or a duration like 30m or 2h (at least 1m)" ;; esac
   case "$TLS_FINGERPRINT" in "" | go | chrome | chrome_nopq | firefox | safari | ios | android) ;; *) die "--tls-fingerprint must be chrome, chrome_nopq, firefox, safari, ios, android or go" ;; esac
 }
@@ -984,6 +985,8 @@ spki_sha256 = \"$SPKI\""
   [ -n "$CONNECT" ] && conn=$(connect_toml)
   [ -n "$SNI" ] && sni="sni         = \"$SNI\""
   [ "$CARRIER" = chunk ] && ch="chunk_parallel = $CHUNK_PARALLEL"
+  [ -n "$CHUNK_REUSE" ] && ch="${ch:+$ch
+}chunk_reuse = \"$CHUNK_REUSE\""
   [ -n "$SOCKS_LISTEN" ] && socks="
 [socks]
 enabled = true
@@ -2619,7 +2622,7 @@ Entry:     --join STRING   --server HOST:PORT   --carrier ws|http|chunk|auto   -
            --session-age auto|off|30m (replace carrier sessions on a timer; entry, needs --conns 2 or more)
            --padding off|light|strong (random filler on small records; both ends; default light)
            --connect IP:PORT[,IP:PORT...] (several are scored and failed over)   --sni NAME   --forward-listen ADDR:PORT   --forward-name NAME   --conns N
-           --chunk-parallel N   --socks ADDR:PORT
+           --chunk-parallel N   --chunk-reuse on|off (chunk: several requests per connection under a byte budget; default on)   --socks ADDR:PORT
 Limits:    --max-mbit N (exit: megabits per second per key, each direction)   --max-new-streams N (exit: new streams per second per key)
            --drain-timeout 10s (both: how long a stopping service lets connections in flight finish)
 Install:   --no-watch (do not turn on the down-alert timer on the first install)   --reconfigure (change an installed instance)   --reinstall (new certificate, secret, paths)   --new-cert   --customize (entry: ask the advanced questions)
@@ -2672,6 +2675,7 @@ while [ $# -gt 0 ]; do
     --forward-name) FORWARD_NAME=$2; shift ;;
     --conns) CONNS=$2; shift ;;
     --chunk-parallel) CHUNK_PARALLEL=$2; shift ;;
+    --chunk-reuse) CHUNK_REUSE=$2; shift ;;
     --socks) SOCKS_LISTEN=$2; shift ;;
     --tls-fingerprint) TLS_FINGERPRINT=$2; shift ;;
     --tls-fragment) case "$2" in off | tcp) ;; record | both) die "--tls-fragment $2 broke a real path (the session came up, then no data moved); use tcp or off (record and both stay accepted in config files)" ;; *) die "--tls-fragment must be off or tcp" ;; esac

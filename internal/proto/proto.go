@@ -48,6 +48,9 @@ const (
 	KindProbe = 4
 
 	CapPadding = "pad1"
+	// CapVPad: this end pads the first records of every stream (mux.Shaper) and
+	// asks the peer to do the same; sent only while its padding is not off.
+	CapVPad = "vpad1"
 
 	// MaxOpenPayload caps the stream open header payload.
 	MaxOpenPayload = 270

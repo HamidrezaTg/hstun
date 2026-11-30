@@ -131,6 +131,10 @@ type ClientSection struct {
 	ChunkUpBytes   int `toml:"chunk_up_bytes"`   // largest upstream body per connection, 1024..65536
 	ChunkDownBytes int `toml:"chunk_down_bytes"` // largest downstream payload per connection, 4096..131072
 	ChunkParallel  int `toml:"chunk_parallel"`   // uploads and downloads in flight each, 1..32
+	// ChunkReuse: "on" (default) lets one connection carry several chunk requests
+	// up to a per-connection byte budget below the path's cut; "off" is one
+	// connection per request.
+	ChunkReuse string `toml:"chunk_reuse"`
 	// DialStagger spreads the first dials of a client's sessions: session 0
 	// connects at once, every other session waits a random time between a
 	// quarter of this value and the value itself. "0s" dials them all together.
@@ -488,6 +492,11 @@ func (f *ClientFile) validate() error {
 	}
 	if c.ChunkDownBytes != 0 && (c.ChunkDownBytes < 4096 || c.ChunkDownBytes > 128<<10) {
 		return errors.New("client: chunk_down_bytes must be 0 (default) or 4096..131072")
+	}
+	switch c.ChunkReuse {
+	case "", "on", "off":
+	default:
+		return errors.New("client: chunk_reuse must be on or off")
 	}
 	if c.ChunkParallel != 0 && (c.ChunkParallel < 1 || c.ChunkParallel > 32) {
 		return errors.New("client: chunk_parallel must be 0 (default) or 1..32")

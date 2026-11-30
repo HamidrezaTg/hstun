@@ -30,7 +30,19 @@ type ChunkTuning struct {
 	lastShrink  [2]time.Time
 
 	shrinks, grows, resets int64
-	now                    func() time.Time
+
+	// The per-connection byte budget of chunk_reuse (see SetBudget): how many bytes,
+	// counted on the wire in each direction, one TCP/TLS connection may carry before it
+	// is closed instead of reused. It adapts like the sizes, on its own clocks: a
+	// reused connection that is cut before its budget shrinks it, trouble-free running
+	// grows it back, and a quiet period resets it.
+	bud, maxBud, minBud [2]int
+	budTrouble          time.Time
+	budGrow             time.Time
+	budShrink           [2]time.Time
+	budShrinks          int64
+
+	now func() time.Time
 }
 
 // Dir is a direction of the chunk carrier.
@@ -90,7 +102,94 @@ func SetTuningTiming(growAfter, resetAfter, shrinkGap, tick time.Duration) (rest
 func NewChunkTuning(up, down int) *ChunkTuning {
 	t := &ChunkTuning{up: up, down: down, maxUp: up, maxDown: down, minUp: min(up, minTunedUp), minDown: min(down, minTunedDown), now: time.Now}
 	t.lastTrouble = t.now()
+	t.budTrouble = t.lastTrouble
 	return t
+}
+
+// Smallest per-connection budgets: below them hardly a second request fits, so
+// reuse is off in practice.
+const (
+	minBudgetUp   = 4 << 10
+	minBudgetDown = 8 << 10
+)
+
+// SetBudget sets the configured per-connection budgets (also the ceiling), once:
+// a later call with a tuning that already has budgets does nothing, so every
+// session of a client can call it.
+func (t *ChunkTuning) SetBudget(up, down int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.maxBud[Up] != 0 {
+		return
+	}
+	t.bud = [2]int{up, down}
+	t.maxBud = t.bud
+	t.minBud = [2]int{min(up, minBudgetUp), min(down, minBudgetDown)}
+}
+
+// Budget returns the per-connection budgets to use now (0, 0 before SetBudget).
+func (t *ChunkTuning) Budget() (up, down int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.bud[Up], t.bud[Down]
+}
+
+// budgetShrinkGap is the shrink gap of the budgets. It is shorter than the one of
+// the sizes: budget evidence needs fresh connections passing while reused ones are
+// cut, which an outage does not produce, so one outage cannot be counted twice.
+const budgetShrinkGap = 30 * time.Second
+
+// ShrinkBudget takes a third off the per-connection budget of one direction, with
+// the gap rule of Shrink (budgetShrinkGap), and at least down to limit when limit
+// is above 0 (what a cut connection was seen to carry before it was cut: the path
+// let that much through). It reports whether it shrank.
+func (t *ChunkTuning) ShrinkBudget(d Dir, born time.Time, limit int) bool {
+	gap := budgetShrinkGap
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	t.budTrouble = now
+	last := t.budShrink[d]
+	if !last.IsZero() && now.Sub(last) < gap && !born.After(last) {
+		return false
+	}
+	if t.bud[d] <= t.minBud[d] {
+		return false
+	}
+	v := t.bud[d] * 2 / 3
+	if limit > 0 {
+		v = min(v, limit)
+	}
+	t.bud[d] = max(t.minBud[d], v)
+	t.budShrink[d] = now
+	t.budShrinks++
+	return true
+}
+
+// tickBudget is Tick for the budgets; the caller holds mu.
+func (t *ChunkTuning) tickBudget(now, born time.Time, growAfter, resetAfter time.Duration) {
+	if t.bud == t.maxBud {
+		return
+	}
+	if now.Sub(t.budTrouble) >= resetAfter {
+		t.bud = t.maxBud
+		t.budGrow = now
+		return
+	}
+	from := t.budTrouble
+	if t.budGrow.After(from) {
+		from = t.budGrow
+	}
+	if born.After(from) {
+		from = born
+	}
+	if now.Sub(from) < growAfter {
+		return
+	}
+	for d := range t.bud {
+		t.bud[d] = min(t.maxBud[d], t.bud[d]*3/2+1)
+	}
+	t.budGrow = now
 }
 
 // Sizes returns the upstream body size and downstream payload budget to use now.
@@ -128,9 +227,17 @@ func (t *ChunkTuning) Shrink(d Dir, born time.Time) bool {
 	if *v <= floor {
 		return false
 	}
+	old := *v
 	*v = max(floor, *v*2/3)
 	t.lastShrink[d] = now
 	t.shrinks++
+	// A chunk of the old size was cut on a fresh connection, so the path cuts
+	// connections below about that many bytes: no connection may carry more.
+	if t.maxBud[d] != 0 && t.bud[d] > old {
+		t.bud[d] = max(t.minBud[d], old)
+		t.budTrouble = now
+		t.budShrinks++
+	}
 	return true
 }
 
@@ -143,10 +250,11 @@ func (t *ChunkTuning) Tick(born time.Time) {
 	growAfter, resetAfter, _, _ := timing()
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	now := t.now()
+	t.tickBudget(now, born, growAfter, resetAfter)
 	if t.up == t.maxUp && t.down == t.maxDown {
 		return
 	}
-	now := t.now()
 	if now.Sub(t.lastTrouble) >= resetAfter {
 		t.up, t.down = t.maxUp, t.maxDown
 		t.resets++
@@ -178,13 +286,18 @@ type TuningStats struct {
 	Shrinks int64 `json:"shrinks"`
 	Grows   int64 `json:"grows"`
 	Resets  int64 `json:"resets"`
+	// Per-connection budgets of chunk_reuse (0 when reuse is off).
+	BudgetUp      int   `json:"conn_budget_up,omitempty"`
+	BudgetDown    int   `json:"conn_budget_down,omitempty"`
+	BudgetShrinks int64 `json:"conn_budget_shrinks,omitempty"`
 }
 
 // Stats returns the current and configured sizes and the counters.
 func (t *ChunkTuning) Stats() TuningStats {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return TuningStats{Up: t.up, Down: t.down, MaxUp: t.maxUp, MaxDown: t.maxDown, Shrinks: t.shrinks, Grows: t.grows, Resets: t.resets}
+	return TuningStats{Up: t.up, Down: t.down, MaxUp: t.maxUp, MaxDown: t.maxDown, Shrinks: t.shrinks, Grows: t.grows, Resets: t.resets,
+		BudgetUp: t.bud[Up], BudgetDown: t.bud[Down], BudgetShrinks: t.budShrinks}
 }
 
 // Session end reasons, in /stats and the "session ended" log line.
