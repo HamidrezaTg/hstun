@@ -613,14 +613,23 @@ cert_acme() {
 }
 
 # ---------- firewall ----------
-ufw_active() { have ufw && ufw status 2>/dev/null | grep -q '^Status: active'; }
+# HSTUN_UFW_DIR (with HSTUN_UFW_DEFAULT and HSTUN_UFW_CMD, a stub) lets the staging tests run these against files of their
+# own; in test mode without it the firewall is never touched.
+UFW_DIR="${HSTUN_UFW_DIR:-/etc/ufw}" UFW_DEFAULT="${HSTUN_UFW_DEFAULT:-/etc/default/ufw}" UFW_CMD="${HSTUN_UFW_CMD:-ufw}"
+fw_skip() { { [ "$TEST" = 1 ] && [ -z "${HSTUN_UFW_DIR:-}" ]; } || [ -n "$NO_FW" ]; }
+ufwc() { "$UFW_CMD" "$@"; }
+ufw_active() { have "$UFW_CMD" && ufwc status 2>/dev/null | grep -q '^Status: active'; }
 fw_allow() { # port [from]
   fail_at firewall
-  [ "$TEST" = 1 ] && return 0
-  [ -n "$NO_FW" ] && return 0
+  fw_skip && return 0
   if ! ufw_active; then warn "ufw is not active: open $1/tcp in your firewall yourself"; return 0; fi
-  if [ -n "${2:-}" ]; then ufw allow from "$2" to any port "$1" proto tcp comment "$UNIT" >/dev/null; else ufw allow "$1/tcp" comment "$UNIT" >/dev/null; fi
-  FW_PORTS="$FW_PORTS $1"
+  if [ -n "${2:-}" ]; then
+    ufwc allow from "$2" to any port "$1" proto tcp comment "$UNIT" >/dev/null
+    FW_PORTS="$FW_PORTS $1@$2"
+  else
+    ufwc allow "$1/tcp" comment "$UNIT" >/dev/null
+    FW_PORTS="$FW_PORTS $1"
+  fi
   info "ufw: allowed $1/tcp${2:+ from $2}"
 }
 connlimit_edit() { # FILE CHAIN MASK PORT: add the per-source cap after the loopback accept line (idempotent)
@@ -632,33 +641,45 @@ connlimit_edit() { # FILE CHAIN MASK PORT: add the per-source cap after the loop
     print "# hstun-connlimit " u " begin"
     print "-A " ch " -p tcp --dport " p " --syn -m connlimit --connlimit-above 64 --connlimit-mask " m " -j REJECT --reject-with tcp-reset"
     print "# hstun-connlimit " u " end"; d=1 }' "$f" >"$f.new" && mv "$f.new" "$f"
+  grep -q "hstun-connlimit $UNIT begin" "$f" || { warn "$f has no '-A $chain -i lo -j ACCEPT' line: no per-source cap added there"; return 1; }
 }
 fw_connlimit() { # port: at most 64 concurrent connections per source IP (nginx limit_conn does not count silent connections)
-  [ "$TEST" = 1 ] && return 0
-  [ -n "$NO_FW" ] && return 0
-  if ufw_active && [ -f /etc/ufw/before.rules ]; then
-    connlimit_edit /etc/ufw/before.rules ufw-before-input 32 "$1"
-    # IPv6: per /64, only when ufw manages IPv6 and this exit listens on it
-    if [ "$IPV6" = 1 ] && [ -f /etc/ufw/before6.rules ] && grep -qi '^IPV6=yes' /etc/default/ufw 2>/dev/null; then
-      connlimit_edit /etc/ufw/before6.rules ufw6-before-input 64 "$1" || true
+  fw_skip && return 0
+  if ufw_active && [ -f "$UFW_DIR/before.rules" ]; then
+    connlimit_edit "$UFW_DIR/before.rules" ufw-before-input 32 "$1" || true
+    # IPv6: per /64, when this exit listens on IPv6
+    if [ "$IPV6" = 1 ]; then
+      if ! grep -qi '^IPV6=yes' "$UFW_DEFAULT" 2>/dev/null; then
+        warn "ufw does not manage IPv6 (IPV6=yes is not set in $UFW_DEFAULT): IPv6 connections to $1/tcp get no firewall cap (hstun's own per-/64 limits still apply)"
+      elif [ -f "$UFW_DIR/before6.rules" ]; then
+        connlimit_edit "$UFW_DIR/before6.rules" ufw6-before-input 64 "$1" || true
+      else
+        warn "$UFW_DIR/before6.rules is missing: no IPv6 per-/64 cap on $1/tcp"
+      fi
     fi
-    ufw reload >/dev/null
+    ufwc reload >/dev/null
     # shellcheck disable=SC2034  # saved to install.conf through CONF_KEYS
     CONNLIMIT_PORT=$1
-    info "ufw: per-source cap of 64 concurrent connections on $1/tcp"
+    local v6note=""; [ "$IPV6" = 1 ] && v6note=" (IPv6: per /64)"
+    info "ufw: per-source cap of 64 concurrent connections on $1/tcp$v6note"
   else
     warn "ufw is not active: add a per-source connection cap on $1/tcp yourself (iptables -m connlimit --connlimit-above 64)"
   fi
 }
 fw_remove() {
-  [ "$TEST" = 1 ] && return 0
+  fw_skip && return 0
   local p f
   if ufw_active; then
-    for p in $FW_PORTS; do ufw --force delete allow "$p/tcp" >/dev/null 2>&1 || true; done
-    for f in /etc/ufw/before.rules /etc/ufw/before6.rules; do
+    for p in $FW_PORTS; do
+      case "$p" in
+        *@*) ufwc --force delete allow from "${p#*@}" to any port "${p%%@*}" proto tcp >/dev/null 2>&1 || true ;;
+        *) ufwc --force delete allow "$p/tcp" >/dev/null 2>&1 || true ;;
+      esac
+    done
+    for f in "$UFW_DIR/before.rules" "$UFW_DIR/before6.rules"; do
       if grep -q "hstun-connlimit $UNIT begin" "$f" 2>/dev/null; then
         sed -i "/# hstun-connlimit $UNIT begin/,/# hstun-connlimit $UNIT end/d" "$f"
-        ufw reload >/dev/null
+        ufwc reload >/dev/null
       fi
     done
   fi
@@ -788,9 +809,11 @@ render_nginx_conf() {
 # nginx in front of hstun ($UNIT): ordinary TLS termination, a static decoy site, and a reverse proxy for exactly two paths.
 user $ngu;
 worker_processes 1;
+worker_rlimit_nofile 8192;
 pid /run/$UNIT-nginx/nginx.pid;
 error_log stderr warn;
-events { worker_connections 1024; }
+# each proxied connection needs two (client and hstun): room for 64 per source from many sources, above hstun's max_conns
+events { worker_connections 4096; }
 
 http {
     access_log off;
@@ -803,7 +826,18 @@ http {
     uwsgi_temp_path /run/$UNIT-nginx/uwsgi;
     scgi_temp_path /run/$UNIT-nginx/scgi;
 
-    limit_conn_zone \$binary_remote_addr zone=perip:1m;
+    # per-source key for limit_conn: an IPv4 address, or the /64 of an IPv6 one (one host can rotate through a
+    # whole /64). \$remote_addr is in RFC 5952 form; the first match wins. A /64 whose prefix has zero groups can
+    # appear under up to three keys (written with or without "::"), so such a source gets at most three times the cap.
+    map \$remote_addr \$hstun_src {
+        "~\\."                                                        \$binary_remote_addr;
+        "~^(?<p4>[0-9a-f]+:[0-9a-f]+:[0-9a-f]+:[0-9a-f]+):"          \$p4;
+        "~^::(?<q1>[0-9a-f]+):(?<q2>[0-9a-f]+)(:[0-9a-f]+){4}\$"    ::\$q1:\$q2;
+        "~^(?<r0>[0-9a-f]*)::(?<r1>[0-9a-f]+)(:[0-9a-f]+){4}\$"     \$r0::\$r1;
+        "~^(?<z0>[0-9a-f:]*)::"                                      \$z0::;
+        default                                                     \$binary_remote_addr;
+    }
+    limit_conn_zone \$hstun_src zone=perip:2m;
     ssl_session_cache shared:SSL:2m;
     ssl_session_timeout 10m;
 $(nginx_clean_http)
@@ -2066,7 +2100,7 @@ cmd_doctor() { # read-only checks of this host and one instance
     fi
     if [ "$CLEAN" = 1 ]; then doctor_clean_exit; fi
     if [ "$TEST" != 1 ] && ufw_active && [ "$MODE" != cloudflared ]; then
-      if ufw status | grep -qE "^$port(/tcp)?[[:space:]]"; then chk ok "ufw allows port $port"; else chk warn "no ufw rule for port $port" "ufw allow $port/tcp"; fi
+      if ufwc status | grep -qE "^$port(/tcp)?[[:space:]]"; then chk ok "ufw allows port $port"; else chk warn "no ufw rule for port $port" "ufw allow $port/tcp"; fi
     fi
   else
     local sh sp=${SERVER##*:}

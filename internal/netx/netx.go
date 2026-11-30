@@ -53,6 +53,10 @@ func (l TunedListener) Accept() (net.Conn, error) {
 type LimitListener struct {
 	net.Listener
 	sem chan struct{}
+	// OnFull, when set, is asked to free a slot when the listener is full (by
+	// closing a connection it holds); when it reports true the new connection
+	// gets the freed slot instead of being closed.
+	OnFull func() bool
 }
 
 func NewLimitListener(l net.Listener, max int) *LimitListener {
@@ -69,8 +73,15 @@ func (l *LimitListener) Accept() (net.Conn, error) {
 		case l.sem <- struct{}{}:
 			return &limitConn{Conn: c, release: func() { <-l.sem }}, nil
 		default:
-			_ = c.Close()
 		}
+		if l.OnFull != nil && l.OnFull() {
+			select {
+			case l.sem <- struct{}{}:
+				return &limitConn{Conn: c, release: func() { <-l.sem }}, nil
+			default:
+			}
+		}
+		_ = c.Close()
 	}
 }
 

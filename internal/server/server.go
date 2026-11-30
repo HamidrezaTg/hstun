@@ -55,6 +55,7 @@ type Server struct {
 	adminLn net.Listener
 
 	httpSrv *httpmode.Server
+	pre     *preAuth // connections still in TLS or their first request's headers
 
 	certs   *certReloader // nil when serving plain HTTP behind a local proxy
 	started time.Time
@@ -212,10 +213,15 @@ func (s *Server) Listen() error {
 		return err
 	}
 	lim := netx.NewLimitListener(netx.TunedListener{Listener: guard}, s.cfg.Server.MaxConns)
+	// TLS and the first headers share one 10 s window, one source may have only
+	// so many in that state, and a full max_conns closes the oldest slow one.
+	s.pre = newPreAuth(maxPreAuthPerSource, s.cf)
+	lim.OnFull = s.pre.evictOldest
+	pl := preAuthListener{Listener: lim, p: s.pre}
 	if tc != nil {
-		s.mainLn = tls.NewListener(lim, tc)
+		s.mainLn = tls.NewListener(pl, tc)
 	} else {
-		s.mainLn = lim
+		s.mainLn = pl
 	}
 
 	if s.entry != nil {
@@ -278,7 +284,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		MaxHeaderBytes: 8 << 10,
 		IdleTimeout:    120 * time.Second,
 		ErrorLog:       log.New(io.Discard, "", 0),
-		ConnState:      func(c net.Conn, st http.ConnState) {},
+		ConnState:      s.pre.connState,
 	}
 	var wg sync.WaitGroup
 	run := func(f func()) { wg.Add(1); go func() { defer wg.Done(); f() }() }
@@ -411,6 +417,11 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 		"handshake_ok":   s.hsOK.Load(),
 		"handshake_fail": s.hsFail.Load(),
 		"uptime_seconds": int64(time.Since(s.started).Seconds()),
+	}
+	if s.pre != nil {
+		out["preauth_conns"] = s.pre.count()
+		out["preauth_refused"] = s.pre.refused.Load()
+		out["preauth_evicted"] = s.pre.evicted.Load()
 	}
 	if s.certs != nil {
 		out["cert_not_after"] = s.certs.expiry().UTC().Format(time.RFC3339)

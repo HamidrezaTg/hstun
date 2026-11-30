@@ -132,7 +132,15 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
   `CF-Connecting-IP` trusted only from the Cloudflare ranges), global cap that
   closes instead of queueing, 10 s handshake deadline, 256-byte handshake
   messages, 8 KB headers, request-body caps, per-IP failed-handshake limit
-  (IPv6 counted per /64, an attacker cannot reset his own counter).
+  (IPv6 counted per /64, an attacker cannot reset his own counter). Since 0.9.1 the TLS handshake and the first
+  request's headers share one 10 s window (before: 10 s each), one source (IPv4 address or IPv6 /64, trusted proxies
+  exempt) may have at most 32 connections in that state, and when `max_conns` is full the oldest of them that is at
+  least 1 s old is closed to make room, so slow TLS or slow headers from a few sources no longer hold every slot
+  (`/stats`: `preauth_conns`, `preauth_refused`, `preauth_evicted`; test `internal/server/preauth_test.go`). The
+  installer's nginx front keys `limit_conn` by IPv6 /64 (an IPv4 address as before) and has 4096 worker connections;
+  its ufw rule caps 64 connections per IPv4 address and, when ufw manages IPv6, per IPv6 /64 (`before6.rules`), and
+  warns when it does not. Connections that finished a request and sit idle (keep-alive, up to 120 s) are still only
+  bounded by the per-source caps.
 - **Exit:** forwards are matched by name to fixed local targets; the SOCKS exit is
   off by default, refuses loopback/private/CGNAT/link-local/own addresses
   (including IPv4 hidden in `::ffff:`, NAT64 and 6to4), resolves once and dials

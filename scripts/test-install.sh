@@ -99,6 +99,7 @@ openssl x509 -in "$T/etc/hstun-cl/default-cert.pem" -noout -subject | grep -q lo
 grep -q "a website lives on 443" "$T/clean.log" || fail "--clean on another port did not warn"
 grep -q '^CLEAN=1' "$T/etc/hstun-cl/install.conf" || fail "--clean is not saved"
 if have nginx; then grep -c 'server {' "$C" | grep -qx 4 || fail "clean nginx.conf should have 4 server blocks"; fi
+grep -qF 'map $remote_addr $hstun_src {' "$C" && grep -qF 'limit_conn_zone $hstun_src zone=perip:2m;' "$C" && grep -qF 'worker_connections 4096;' "$C" || { cat "$C"; fail "nginx.conf lacks the per-/64 limit_conn key or the larger worker_connections"; }
 ok "--clean: decoy default server with its own certificate, tickets on, HSTS, port 80 redirect and decoy"
 printf 'LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*\nLISTEN 0 511 0.0.0.0:%s 0.0.0.0:*\nLISTEN 0 511 0.0.0.0:443 0.0.0.0:*\nLISTEN 0 4096 127.0.0.1:9109 0.0.0.0:*\nLISTEN 0 4096 *:8443 *:*\nLISTEN 0 4096 [::]:2096 [::]:*\nLISTEN 0 4096 100.80.1.2:39064 0.0.0.0:*\nLISTEN 0 4096 [::1]:5000 [::]:*\nLISTEN 0 511 0.0.0.0:%s 0.0.0.0:*\n' "$((base + 80))" "$((base + 81))" >"$T/ss.txt"
 HSTUN_TEST_SS="$T/ss.txt" HSTUN_TEST_ADDRS="203.0.113.7" HSTUN_CLEAN_HTTP_PORT=$((base + 81)) "$T/bin/hstun-ctl" --name cl doctor >"$T/cdoc.log" 2>&1 || true
@@ -138,6 +139,35 @@ J6=$("$T/bin/hstun-ctl" --name v6 show-join --no-secret 2>/dev/null); echo "${J6
 grep -q 'listen       = "0.0.0.0:' "$T/etc/hstun-v4/server.toml" || fail "--no-ipv6 did not keep IPv4 only"
 ./install.sh uninstall --yes --purge --name v6 >/dev/null 2>&1; ./install.sh uninstall --yes --purge --name v4 >/dev/null 2>&1
 ok "--ipv6 listens on [::], --no-ipv6 on 0.0.0.0"
+
+# --- firewall (staging ufw: a stub command and rule files of our own, never the host's) ---
+mkdir -p "$T/ufw"
+for f in before before6; do
+  ch=ufw-before-input; [ "$f" = before6 ] && ch=ufw6-before-input
+  printf '*filter\n:%s - [0:0]\n-A %s -i lo -j ACCEPT\nCOMMIT\n' "$ch" "$ch" >"$T/ufw/$f.rules"
+done
+echo 'IPV6=yes' >"$T/ufw-default"
+cat >"$T/ufw-stub" <<SH
+#!/bin/sh
+echo "\$*" >>"$T/ufw.log"
+[ "\$1" = status ] && echo "Status: active"
+exit 0
+SH
+chmod +x "$T/ufw-stub"
+export HSTUN_UFW_DIR="$T/ufw" HSTUN_UFW_DEFAULT="$T/ufw-default" HSTUN_UFW_CMD="$T/ufw-stub"
+./install.sh exit --yes --name fw --mode direct --ipv6 --forward-target "127.0.0.1:$((base + 1))" --port "$((base + 54))" --backend-port "$((base + 55))" >"$T/fw.log" 2>&1 || { cat "$T/fw.log"; fail "exit with staging ufw"; }
+grep -q "^allow $((base + 54))/tcp comment hstun-fw" "$T/ufw.log" || { cat "$T/ufw.log"; fail "ufw did not open the port"; }
+grep -q -- "--dport $((base + 54)) --syn -m connlimit --connlimit-above 64 --connlimit-mask 32 " "$T/ufw/before.rules" || { cat "$T/ufw/before.rules"; fail "no IPv4 connlimit rule"; }
+grep -q -- "-A ufw6-before-input -p tcp --dport $((base + 54)) --syn -m connlimit --connlimit-above 64 --connlimit-mask 64 " "$T/ufw/before6.rules" || { cat "$T/ufw/before6.rules"; fail "no IPv6 per-/64 connlimit rule"; }
+./install.sh uninstall --yes --purge --name fw >/dev/null 2>&1 || fail "uninstall fw"
+grep -q "hstun-connlimit" "$T/ufw/before.rules" "$T/ufw/before6.rules" && fail "uninstall left a connlimit rule"
+grep -q -- "--force delete allow $((base + 54))/tcp" "$T/ufw.log" || { cat "$T/ufw.log"; fail "uninstall did not close the port"; }
+echo 'IPV6=no' >"$T/ufw-default"
+./install.sh exit --yes --name fw --mode direct --ipv6 --forward-target "127.0.0.1:$((base + 1))" --port "$((base + 54))" --backend-port "$((base + 55))" >"$T/fw.log" 2>&1 || { cat "$T/fw.log"; fail "exit with staging ufw, IPV6=no"; }
+grep -q "ufw does not manage IPv6" "$T/fw.log" || { cat "$T/fw.log"; fail "no warning when ufw does not manage IPv6"; }
+./install.sh uninstall --yes --purge --name fw >/dev/null 2>&1 || fail "uninstall fw"
+unset HSTUN_UFW_DIR HSTUN_UFW_DEFAULT HSTUN_UFW_CMD
+ok "ufw (staging): port opened, connlimit per IPv4 address and per IPv6 /64, removed on uninstall; a warning when ufw does not manage IPv6"
 
 # --- per-key limits, drain timeout, carrier auto ---
 ./install.sh exit --yes --name lim --mode direct --max-mbit 20 --max-new-streams 50 --drain-timeout 5s --forward-target "127.0.0.1:$((base + 1))" --port "$((base + 54))" --backend-port "$((base + 55))" >"$T/lim.log" 2>&1 || { cat "$T/lim.log"; fail "exit with limits"; }
