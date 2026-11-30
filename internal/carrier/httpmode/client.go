@@ -81,9 +81,6 @@ type clientConn struct {
 	endDone chan struct{}                   // closed when end is final
 	stuckAt atomic.Int32                    // 0, or 1+Dir of the direction that got stuck
 
-	pmu       sync.Mutex
-	pollFresh bool // chunk_reuse: the next poll takes a fresh connection (a poll was cut on a reused one)
-
 	rmu      sync.Mutex
 	recvNext uint64
 	recvBuf  map[uint64][]byte
@@ -510,6 +507,7 @@ func (c *clientConn) poller(i int) {
 	backoff := 200 * time.Millisecond
 	failing := time.Time{}
 	nfail, lastFail := 0, time.Time{} // chunk mode: failures that no data delivery has cleared
+	fresh := false
 	for c.ctx.Err() == nil {
 		if i > 0 && !c.active() && !c.hasTx() {
 			if !sleepCtx(c.ctx, 200*time.Millisecond) {
@@ -523,15 +521,20 @@ func (c *clientConn) poller(i int) {
 			}
 			continue
 		}
-		status, reusedFail, err := c.pollOnce()
+		status, reuse, err := c.pollOnce(fresh)
+		// chunk_reuse: after any failure the next poll takes a fresh connection, so a
+		// chunk too big for the path is found as fast as without reuse.
+		fresh = err != nil || (status != http.StatusOK && status != http.StatusNoContent)
+		// A poll cut on a kept connection is budget evidence (pollOnce recorded it) and
+		// still counts below: the next poll goes on a fresh connection, and one that
+		// passes clears the count, so only a chunk that passes nowhere makes the
+		// session stuck.
 		switch {
-		case reusedFail && c.ctx.Err() == nil:
-			// Cut on a reused connection: budget evidence (pollOnce recorded it), not a
-			// stuck session; the next poll goes on a fresh connection.
-			continue
 		case err == nil && (status == http.StatusOK || status == http.StatusNoContent):
 			backoff = 200 * time.Millisecond
-			if status == http.StatusOK || !c.chunk {
+			// In chunk mode only data clears the failures: not an empty answer, and not a
+			// small one asked for on a kept connection (it fits where a full chunk may not).
+			if (status == http.StatusOK && reuse != reuseCapped) || !c.chunk {
 				failing, nfail = time.Time{}, 0
 			}
 		case err == nil && (status == http.StatusGone || status == http.StatusForbidden || status == http.StatusBadRequest):
@@ -571,10 +574,15 @@ func (c *clientConn) poller(i int) {
 	}
 }
 
-// pollOnce runs one poll. reusedFail reports a poll that failed on a reused
-// connection (chunk_reuse), which says something about the per-connection
-// budget, not about the session.
-func (c *clientConn) pollOnce() (status int, reusedFail bool, err error) {
+// Outcomes of a poll on a kept connection (chunk_reuse).
+const (
+	reuseFailed = iota + 1 // it failed: evidence about the per-connection budget, not about the session
+	reuseCapped            // it passed, asking for less than a full chunk (what the connection had left)
+)
+
+// pollOnce runs one poll (on a fresh connection if fresh); reuse is 0 or one of
+// the outcomes above.
+func (c *clientConn) pollOnce(fresh bool) (status int, reuse int, err error) {
 	pollTimeout := hold + 20*time.Second
 	if c.chunk {
 		pollTimeout = chunkPollTimeout
@@ -585,20 +593,17 @@ func (c *clientConn) pollOnce() (status int, reusedFail bool, err error) {
 	mx := c.curDown()
 	var pc *pconn
 	if c.pool != nil {
-		c.pmu.Lock()
-		fresh := c.pollFresh
-		c.pollFresh = false
-		c.pmu.Unlock()
 		var rem int
 		pc, rem = c.pool.acquire(carrier.Down, minDownChunk, fresh)
-		if rem >= 0 {
-			mx = min(mx, rem)
+		if rem >= 0 && rem < mx {
+			mx = rem
+			reuse = reuseCapped
 		}
 		ctx = withConn(ctx, pc)
 	}
 	req, err := c.newReqMx(ctx, pathDown, nil, 0, ack, mx)
 	if err != nil {
-		return 0, false, err
+		return 0, 0, err
 	}
 	var connected, stalled, reused atomic.Bool
 	req = tracedReuse(req, &connected, &reused)
@@ -608,16 +613,13 @@ func (c *clientConn) pollOnce() (status int, reusedFail bool, err error) {
 		}
 		c.failed(carrier.Down, kind, true, reused.Load(), pc.carried(carrier.Down))
 		if reused.Load() {
-			reusedFail = true
-			c.pmu.Lock()
-			c.pollFresh = true
-			c.pmu.Unlock()
+			reuse = reuseFailed
 		}
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		failed(classify(err, connected.Load(), ctx))
-		return 0, reusedFail, err
+		return 0, reuse, err
 	}
 	defer resp.Body.Close()
 	if c.chunk {
@@ -634,26 +636,26 @@ func (c *clientConn) pollOnce() (status int, reusedFail bool, err error) {
 		case resp.StatusCode == http.StatusNoContent:
 			c.passed(carrier.Down, false, reused.Load())
 		}
-		return resp.StatusCode, false, nil
+		return resp.StatusCode, reuse, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*downChunk+4096))
 	if err != nil {
 		// The response started and did not finish (it stalled, or the connection
 		// closed in the middle): what a cut by size looks like.
 		failed(failCut)
-		return 0, reusedFail, err
+		return 0, reuse, err
 	}
 	c.passed(carrier.Down, len(body) >= full(c.curDown()), reused.Load())
 	for len(body) >= 12 {
 		seq := binary.BigEndian.Uint64(body[:8])
 		n := int(binary.BigEndian.Uint32(body[8:12]))
 		if n > downChunk || 12+n > len(body) {
-			return 0, false, errors.New("malformed downstream frame")
+			return 0, 0, errors.New("malformed downstream frame")
 		}
 		c.deliver(seq, body[12:12+n])
 		body = body[12+n:]
 	}
-	return resp.StatusCode, false, nil
+	return resp.StatusCode, reuse, nil
 }
 
 // failed records a failed request in direction d. On a reused connection
