@@ -26,6 +26,9 @@
 //
 // The embedded Xray core (package xrun) is then the upstream of the TUN stack and the local proxy, in place of
 // the hstun client. Probe and ScanEdges do not apply to it; Latency and SpeedTest do (see their comments).
+//
+// A profile can also be a pool of servers of either kind, with a "pool" object in place of "code" or "xray": see pool.go and the
+// README of this package.
 package mobile
 
 import (
