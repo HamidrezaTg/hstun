@@ -161,6 +161,7 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
     fun connectFastest() {
         if (anyBusy) return
         speedJob = scope.launch {
+            busy = true
             try {
                 // the speed figures of the last 30 minutes are used as they are; the others are measured first
                 val now = pf.nowMs()
@@ -177,6 +178,7 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
                 }
             } finally {
                 progress = null
+                busy = false
             }
         }
     }
