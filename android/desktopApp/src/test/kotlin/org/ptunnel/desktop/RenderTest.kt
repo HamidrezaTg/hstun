@@ -24,7 +24,13 @@ import org.ptunnel.shared.ui.PTunnelTheme
 import org.ptunnel.shared.ui.Screen
 import java.nio.file.Files
 import java.util.Locale
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.ptunnel.shared.core.ClipboardOffer
+import org.ptunnel.shared.ui.QrImage
 import kotlin.test.Test
+import kotlin.test.assertTrue
 
 /** Draws every shared screen off screen (no window, no core library): catches crashes in composition. */
 class RenderTest {
@@ -57,7 +63,7 @@ class RenderTest {
             val p = Profile(name = "test", code = "hstun-pair:x", server = "a.example:443", mode = Mode.PROXY)
             Store.upsert(p)
             Store.select(p.id)
-            val pf = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null })
+            val pf = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null }, qr = { encodeQr(it) })
             val slots = AppSlots(
                 control = { TunnelControl({}, {}) },
                 vpnLabel = { "VPN" },
@@ -71,7 +77,8 @@ class RenderTest {
                     }
                 }
             }.use { it.render() }
-            for (s in listOf(Screen.Home, Screen.Profiles, Screen.Import("hstun-pair:x"), Screen.Edit(p.id), Screen.Logs, Screen.About, Screen.Settings)) {
+            ClipboardOffer.offer("hstun-pair:abc" + lang, false) // the Home screen draws its banner
+            for (s in listOf(Screen.Home, Screen.Profiles, Screen.Import("hstun-pair:x"), Screen.Edit(p.id), Screen.Logs, Screen.About, Screen.Settings, Screen.ShareProfile(p.id))) {
                 ImageComposeScene(460, 820) {
                     PTunnelTheme {
                         CompositionLocalProvider(LocalPlatform provides pf) {
@@ -81,5 +88,13 @@ class RenderTest {
                 }.use { it.render() }
             }
         }
+    }
+
+    @Test
+    fun qrCodeEncodesAndDraws() {
+        val m = encodeQr("hstun-pair:" + "A".repeat(200))!!
+        assertTrue(m.size in 21..177)
+        S.impl = XmlStrings(Locale.ENGLISH)
+        ImageComposeScene(300, 300) { QrImage(m, Modifier.size(280.dp)) }.use { it.render() }
     }
 }

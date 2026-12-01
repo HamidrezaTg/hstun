@@ -47,10 +47,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import org.ptunnel.shared.core.AppState
+import org.ptunnel.shared.core.ClipboardOffer
 import org.ptunnel.shared.core.CoreState
 import org.ptunnel.shared.core.ExitState
 import org.ptunnel.shared.core.LocalPlatform
@@ -67,6 +69,7 @@ import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.data.Traffic
 import org.ptunnel.shared.data.double
+import org.ptunnel.shared.data.findPairCode
 import org.ptunnel.shared.data.formatBytes
 import org.ptunnel.shared.data.formatClock
 import org.ptunnel.shared.data.formatSpeed
@@ -104,6 +107,7 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Space.l),
     ) {
+        ClipboardBanner(go)
         (update as? UpdateState.Available)?.let { a ->
             Card(
                 Modifier.fillMaxWidth().clickable { go(Screen.About) },
@@ -369,4 +373,43 @@ private fun probeLines(r: JsonObject): List<String> {
         out.add(S.get("probe_detail", err))
     }
     return out
+}
+
+/**
+ * "A pair code is on the clipboard": checked when the app comes to the front (a few tries, because Android only lets an app
+ * that has the focus read the clipboard). The code itself is never shown; Import opens the import screen with it.
+ */
+@Composable
+private fun ClipboardBanner(go: (Screen) -> Unit) {
+    val pf = LocalPlatform.current
+    val visible by AppState.uiVisible.collectAsState()
+    val profiles by Store.profiles.collectAsState()
+    val code by ClipboardOffer.code.collectAsState()
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
+        for (wait in listOf(0L, 600L, 1800L)) {
+            delay(wait)
+            val peek = pf.pasteIfNew
+            val text = if (peek != null) peek() else pf.pasteText()
+            val found = findPairCode(text)
+            if (found != null) {
+                ClipboardOffer.offer(found, profiles.any { it.code == found })
+                break
+            }
+        }
+    }
+    val c = code ?: return
+    if (profiles.any { it.code == c }) return
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+            Text(str("clip_found"), style = MaterialTheme.typography.bodyLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                Button(onClick = { ClipboardOffer.dismiss(); go(Screen.Import(c)) }) { Text(str("clip_import")) }
+                TextButton(onClick = { ClipboardOffer.dismiss() }) { Text(str("clip_dismiss")) }
+            }
+        }
+    }
 }

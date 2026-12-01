@@ -48,6 +48,7 @@ import org.ptunnel.shared.core.S
 import org.ptunnel.shared.core.Strings
 import org.ptunnel.shared.core.TunnelControl
 import org.ptunnel.shared.data.Mode
+import org.ptunnel.shared.data.findPairCode
 import org.ptunnel.shared.data.Split
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.ui.AppSlots
@@ -75,6 +76,7 @@ class ResourceStrings(private val ctx: Context) : Strings {
 
 class MainActivity : ComponentActivity() {
     private var screen by mutableStateOf<Screen>(Screen.Home)
+    private var lastClipStamp = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -111,7 +113,7 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalPlatform provides platform) {
                     BackHandler(enabled = screen != Screen.Home) { screen = backFrom(screen) }
                     // the pair code (the user's key) shows on these: keep it out of screenshots and the Recents thumbnail
-                    val secret = screen is Screen.Import || screen is Screen.Edit
+                    val secret = screen is Screen.Import || screen is Screen.Edit || screen is Screen.ShareProfile
                     LaunchedEffect(secret) {
                         if (secret) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -145,13 +147,13 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)
             else -> null
         } ?: return
-        val code = Regex("hstun-pair:[A-Za-z0-9+/=]+").find(text)?.value ?: return
+        val code = findPairCode(text) ?: return
         screen = Screen.Import(code)
     }
 
     private val slots = AppSlots(
         control = { rememberControl() },
-        importSources = { setCode -> ScanButton(setCode) },
+        importSources = { setCode -> ScanButton(setCode); FileButton(setCode) },
         modeExtras = { p, set, go -> SplitChoice(p, set, go) },
         appsScreen = { m, id -> AppsScreen(m, id) },
         dynamicColorSupported = Build.VERSION.SDK_INT >= 31,

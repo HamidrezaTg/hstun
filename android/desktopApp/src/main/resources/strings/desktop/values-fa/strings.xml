@@ -9,6 +9,6 @@
     <string name="desktop_http_proxy">پروکسی HTTP: 127.0.0.1:%1$d</string>
     <string name="desktop_open_image">باز کردن تصویر QR</string>
     <string name="desktop_no_qr">در این تصویر کد QR پیدا نشد.</string>
-    <string name="desktop_import_help">کد اتصالی را که گرفته‌اید بچسبانید، یا تصویر کد QR آن را باز کنید. این کد کلید شخصی شماست.</string>
+    <string name="desktop_import_help">کد اتصالی را که گرفته‌اید بچسبانید، یا تصویر کد QR آن یا یک فایل متنی حاوی آن را باز کنید. این کد کلید شخصی شماست.</string>
     <string name="desktop_http_proxy_random">پروکسی HTTP: 127.0.0.1، در هر اتصال یک درگاه تصادفی</string>
 </resources>

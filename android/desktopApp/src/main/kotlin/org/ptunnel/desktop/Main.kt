@@ -72,6 +72,7 @@ fun main() {
         pasteText = {
             runCatching { Toolkit.getDefaultToolkit().systemClipboard.getData(DataFlavor.stringFlavor) as String }.getOrNull()
         },
+        qr = { encodeQr(it) },
         updates = DesktopUpdates(quit = { quitApp() }),
     )
     val slots = AppSlots(
@@ -116,11 +117,11 @@ fun main() {
 private fun OpenImageButton(setCode: (String) -> Unit) {
     var failed by remember { mutableStateOf(false) }
     OutlinedButton(onClick = {
-        val code = pickQrImage(null)
+        val code = pickCodeFile(null)
         failed = code == null
         if (code != null) setCode(code)
-    }) { Text(str("desktop_open_image")) }
-    if (failed) Text(str("desktop_no_qr"), color = MaterialTheme.colorScheme.error)
+    }) { Text(str("import_file")) }
+    if (failed) Text(str("file_no_code"), color = MaterialTheme.colorScheme.error)
 }
 
 /** Proxy mode: the system proxy switch; VPN mode: what it needs. */

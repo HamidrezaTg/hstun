@@ -43,6 +43,7 @@ sealed interface Screen {
     data object Logs : Screen
     data object About : Screen
     data object Settings : Screen
+    data class ShareProfile(val id: String) : Screen
 }
 
 /** The four screens of the bottom navigation. */
@@ -50,7 +51,7 @@ fun isTab(s: Screen): Boolean = s == Screen.Home || s == Screen.Profiles || s ==
 
 /** Where "back" goes from [s]. */
 fun backFrom(s: Screen): Screen = when (s) {
-    is Screen.Edit, is Screen.Import -> Screen.Profiles
+    is Screen.Edit, is Screen.Import, is Screen.ShareProfile -> Screen.Profiles
     is Screen.Apps -> Screen.Edit(s.id)
     Screen.Logs -> Screen.Settings
     else -> Screen.Home
@@ -82,6 +83,7 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
         Screen.Logs -> str("logs")
         Screen.About -> str("about")
         Screen.Settings -> str("settings")
+        is Screen.ShareProfile -> str("share_profile")
     }
     val control = slots.control()
     // the automatic update check, at most once a day (the backend is null in the F-Droid build)
@@ -124,7 +126,7 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
         ) { target ->
             when (target) {
                 Screen.Home -> HomeScreen(m, go = go, control = control, extras = slots.homeExtras)
-                Screen.Profiles -> ProfilesScreen(m, go = go)
+                Screen.Profiles -> ProfilesScreen(m, go = go, control = control)
                 is Screen.Import -> ImportScreen(
                     m, target.code, done = { go(if (it == null) Screen.Profiles else Screen.Home) },
                     help = slots.importHelp?.invoke() ?: str("import_help"), sources = slots.importSources,
@@ -136,6 +138,7 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
                 is Screen.Apps -> slots.appsScreen(m, target.id)
                 Screen.Logs -> LogsScreen(m)
                 Screen.About -> AboutScreen(m)
+                is Screen.ShareProfile -> ShareProfileScreen(m, target.id)
                 Screen.Settings -> SettingsScreen(m, go = go, dynamicColorSupported = slots.dynamicColorSupported)
             }
         }
