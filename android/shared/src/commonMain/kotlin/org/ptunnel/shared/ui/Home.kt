@@ -66,6 +66,7 @@ import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.Settings
+import org.ptunnel.shared.data.toPairCode
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.data.Traffic
 import org.ptunnel.shared.data.double
@@ -87,7 +88,8 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl,
     val selectedId by Store.selected.collectAsState()
     val settings by Settings.state.collectAsState()
     val update by Updates.state.collectAsState()
-    val profile = profiles.firstOrNull { it.id == selectedId } ?: profiles.firstOrNull()
+    val usable = profiles.filter { it.supported }
+    val profile = usable.firstOrNull { it.id == selectedId } ?: usable.firstOrNull()
     val scope = rememberCoroutineScope()
     var probe by remember { mutableStateOf<List<String>?>(null) }
     var probing by remember { mutableStateOf(false) }
@@ -393,13 +395,13 @@ private fun ClipboardBanner(go: (Screen) -> Unit) {
             val text = if (peek != null) peek() else pf.pasteText()
             val found = findPairCode(text)
             if (found != null) {
-                ClipboardOffer.offer(found, profiles.any { it.code == found })
+                ClipboardOffer.offer(found, profiles.any { it.code == toPairCode(found) })
                 break
             }
         }
     }
     val c = code ?: return
-    if (profiles.any { it.code == c }) return
+    if (profiles.any { it.code == toPairCode(c) }) return
     Card(
         Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer),

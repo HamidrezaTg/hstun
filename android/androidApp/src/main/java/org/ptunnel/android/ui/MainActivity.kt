@@ -33,14 +33,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.ptunnel.android.BuildConfig
 import org.ptunnel.android.R
 import org.ptunnel.android.core.Core
 import org.ptunnel.android.data.load
 import org.ptunnel.android.update.AndroidUpdates
+import org.ptunnel.android.update.SubScheduler
 import org.ptunnel.android.vpn.Control
 import org.ptunnel.shared.core.AppState
 import org.ptunnel.shared.core.LocalPlatform
@@ -53,6 +56,8 @@ import org.ptunnel.shared.data.findPairCode
 import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.Split
 import org.ptunnel.shared.data.Store
+import org.ptunnel.shared.data.Subs
+import org.ptunnel.shared.data.subUrlFromLink
 import org.ptunnel.shared.ui.AppSlots
 import org.ptunnel.shared.ui.Choice
 import org.ptunnel.shared.ui.PTunnelApp
@@ -99,6 +104,8 @@ class MainActivity : ComponentActivity() {
             if (tag != Settings.current().language) Settings.update { it.copy(language = tag) }
         }
         handle(intent)
+        // the background refresh follows the subscriptions: scheduled, changed or cancelled whenever the list changes
+        lifecycleScope.launch { Subs.subs.collect { runCatching { SubScheduler.schedule(this@MainActivity) } } }
         val platform = Platform(
             core = Core,
             io = Dispatchers.IO,
@@ -138,7 +145,7 @@ class MainActivity : ComponentActivity() {
                     // the pair code (the user's key) shows on these: keep it out of screenshots and the Recents thumbnail,
                     // unless the user allowed screenshots in Settings
                     val allowShots = Settings.state.collectAsState().value.allowScreenshots
-                    val secret = !allowShots && (screen is Screen.Import || screen is Screen.Edit || screen is Screen.ShareProfile)
+                    val secret = !allowShots && (screen is Screen.Import || screen is Screen.Edit || screen is Screen.ShareProfile || screen is Screen.Subs)
                     LaunchedEffect(secret) {
                         if (secret) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -165,13 +172,17 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
 
-    /** A tapped hstun-pair: link or a shared text with a code opens the import screen with it filled in. */
+    /**
+     * A tapped hstun-pair: or hstun:// link or a shared text with a code opens the import screen with it filled in; a
+     * ptunnel://import link opens the subscription dialog with its URL filled in (the person still confirms).
+     */
     private fun handle(i: Intent?) {
         val text = when (i?.action) {
             Intent.ACTION_VIEW -> i.dataString
             Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)
             else -> null
         } ?: return
+        subUrlFromLink(text)?.let { screen = Screen.Subs(it); return }
         val code = findPairCode(text) ?: return
         screen = Screen.Import(code)
     }
@@ -179,6 +190,7 @@ class MainActivity : ComponentActivity() {
     private val slots = AppSlots(
         control = { rememberControl() },
         importSources = { setCode -> ScanButton(setCode); FileButton(setCode) },
+        subSources = { setUrl -> ScanButton(setUrl) },
         modeExtras = { p, set, go -> SplitChoice(p, set, go) },
         appsScreen = { m, id -> AppsScreen(m, id) },
         dynamicColorSupported = Build.VERSION.SDK_INT >= 31,

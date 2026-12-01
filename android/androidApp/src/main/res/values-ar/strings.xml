@@ -242,4 +242,36 @@
     <string name="update_hint_page">يسأل الفحص github.com عن أحدث إصدار فقط (عبر النفق عند اتصاله) ولا يرسل شيئًا آخر. يقوم المتصفح بتنزيل التحديث ويثبّته Android؛ ويرفض Android أي تحديث موقّع بمفتاح آخر.</string>
     <string name="allow_screenshots">السماح بلقطات الشاشة</string>
     <string name="allow_screenshots_hint">إيقاف: تُمنع لقطات الشاشة ومعاينة التطبيقات الأخيرة في الشاشات التي تعرض رمز الاقتران. تشغيل: مسموح في كل مكان؛ لقطة تلك الشاشات تحتوي على مفتاحك.</string>
+    <!-- subscriptions -->
+    <string name="subscriptions">الاشتراكات</string>
+    <string name="subs_help">الاشتراك رابط يحتفظ بقائمة الخوادم ويحدّثها تلقائياً. أضف الرابط الذي أعطاك إياه مزوّد الخدمة.</string>
+    <string name="sub_add">إضافة اشتراك</string>
+    <string name="subs_none">لا توجد اشتراكات بعد.</string>
+    <string name="sub_url">رابط الاشتراك (https://…)</string>
+    <string name="sub_add_help">الصق رابط الاشتراك أو امسحه ضوئياً. يحمّله PTunnel مرة واحدة للتحقق منه قبل الحفظ.</string>
+    <string name="sub_add_link_note">يطلب رابط إضافة هذا الاشتراك. تابع فقط إذا كنت تثق بمصدره، فستمر حركة بياناتك عبر الخوادم الموجودة فيه.</string>
+    <string name="sub_add_confirm">إضافة</string>
+    <string name="sub_fetching">جارٍ التنزيل…</string>
+    <string name="sub_delete_title">حذف «%1$s»؟</string>
+    <string name="sub_delete_text">سيُحذف الاشتراك والخوادم التي أضافها. الخادم المتصل حالياً يبقى كخادم عادي.</string>
+    <string name="sub_servers">عدد الخوادم: %1$d</string>
+    <string name="sub_usage">المستخدم %1$s من %2$s</string>
+    <string name="sub_expires">ينتهي في %1$s</string>
+    <string name="sub_expired">انتهى في %1$s</string>
+    <string name="sub_never">أبداً</string>
+    <string name="sub_updated">آخر تحديث: %1$s</string>
+    <string name="sub_error">فشل التحديث: %1$s</string>
+    <string name="sub_auto">التحديث التلقائي</string>
+    <string name="sub_auto_hint">تقريباً كل %1$d ساعة عندما يصل التطبيق إلى الشبكة</string>
+    <string name="sub_refresh">حدّث الآن</string>
+    <string name="sub_err_url">يجب أن يبدأ العنوان بـ http:// أو https://</string>
+    <string name="sub_err_duplicate">هذا الاشتراك مضاف بالفعل.</string>
+    <string name="sub_err_unknown">فشل التحديث.</string>
+    <string name="sub_no_qr">لم يُعثر على رمز QR في هذه الصورة.</string>
+    <string name="servers_manual">خوادمي</string>
+    <string name="xray_needs_later">يحتاج إلى إصدار أحدث من PTunnel</string>
+    <string name="xray_unsupported_snack">نوع الخادم هذا غير مدعوم في هذا الإصدار بعد.</string>
+    <string name="share_copy_line">نسخ كسطر hstun://</string>
+    <string name="share_line_hint">سطر hstun:// هو المفتاح نفسه بصيغة يمكن أن يسردها اشتراك. أبقِه سرياً مثل الرمز.</string>
+    <string name="err_is_sub">هذا رابط اشتراك. أضفه من الخوادم > الاشتراكات.</string>
 </resources>

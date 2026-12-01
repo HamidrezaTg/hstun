@@ -55,6 +55,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.Job
@@ -73,6 +74,7 @@ import org.ptunnel.shared.data.LatencyResult
 import org.ptunnel.shared.data.Latencies
 import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.data.ProfileGroup
 import org.ptunnel.shared.data.SortMode
 import org.ptunnel.shared.data.SpeedResult
 import org.ptunnel.shared.data.Speeds
@@ -83,6 +85,9 @@ import org.ptunnel.shared.data.parseSpeed
 import org.ptunnel.shared.data.speedView
 import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.Store
+import org.ptunnel.shared.data.Subs
+import org.ptunnel.shared.data.groupProfiles
+import org.ptunnel.shared.data.subLabel
 import org.ptunnel.shared.data.errorObject
 import org.ptunnel.shared.data.filterProfiles
 import org.ptunnel.shared.data.parseLatency
@@ -99,6 +104,9 @@ import org.ptunnel.shared.data.sortProfiles
 fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl) {
     val pf = LocalPlatform.current
     val profiles by Store.profiles.collectAsState()
+    val subs by Subs.subs.collectAsState()
+    /** The profiles this version can connect to (an Xray entry of a subscription cannot be tested or used yet). */
+    val usable = profiles.filter { it.supported }
     val selected by Store.selected.collectAsState()
     val settings by Settings.state.collectAsState()
     val latency by Latencies.results.collectAsState()
@@ -124,7 +132,7 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
         parseSpeed(raw, pf.nowMs())
     }
     val shown = filterProfiles(sortProfiles(profiles, settings.favorites, latency, speeds, sort), query)
-    val current = selected ?: profiles.firstOrNull()?.id
+    val current = selected ?: usable.firstOrNull()?.id
     val speedRunning = progress != null
     val anyBusy = busy || speedRunning
 
@@ -133,7 +141,7 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
         scope.launch {
             busy = true
             try {
-                Latencies.testAll(profiles, 4, measure)
+                Latencies.testAll(usable, 4, measure)
             } finally {
                 busy = false
             }
@@ -151,7 +159,7 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
 
     fun speedAll() {
         if (anyBusy) return
-        speedJob = scope.launch { runSpeed(profiles) }
+        speedJob = scope.launch { runSpeed(usable) }
     }
 
     fun cancelSpeed() {
@@ -166,10 +174,10 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
             try {
                 // the speed figures of the last 30 minutes are used as they are; the others are measured first
                 val now = pf.nowMs()
-                val missing = profiles.filter { !Speeds.fresh(speedView(Settings.current().speeds, Speeds.live.value)[it.id], now) }
+                val missing = usable.filter { !Speeds.fresh(speedView(Settings.current().speeds, Speeds.live.value)[it.id], now) }
                 if (missing.isNotEmpty()) runSpeed(missing)
                 val view = speedView(Settings.current().speeds, Speeds.live.value)
-                val best = fastestBySpeed(profiles, view, Latencies.results.value)
+                val best = fastestBySpeed(usable, view, Latencies.results.value)
                 if (best == null) {
                     snack.showSnackbar(S.get("no_fastest"))
                 } else {
@@ -215,7 +223,8 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
                     OneLine(str("add_short"), Modifier.padding(start = Space.xs))
                 }
             }
-            if (profiles.isNotEmpty()) {
+            OutlinedButton(onClick = { go(Screen.Subs()) }) { OneLine(str("subscriptions")) }
+            if (usable.isNotEmpty()) {
                 // a row that wraps: no control is ever squeezed into a narrow column, whatever the width, language or font size
                 FlowRow(
                     Modifier.fillMaxWidth(),
@@ -259,36 +268,91 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
             } else if (shown.isEmpty()) {
                 Text(str("no_results"), Modifier.padding(top = Space.l), style = MaterialTheme.typography.bodyLarge)
             }
+            val groups = groupProfiles(shown, subs)
+            // headers only when something comes from a subscription
+            val headers = groups.any { it.sub != null }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                items(shown, key = { it.id }) { p ->
-                    val dismiss = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
-                        if (v == SwipeToDismissBoxValue.Settled) false else deleteWithUndo(p)
-                    })
-                    SwipeToDismissBox(
-                        state = dismiss,
-                        backgroundContent = {
-                            Box(
-                                Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = Space.xl),
-                                contentAlignment = if (dismiss.dismissDirection == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
-                            ) { Icon(Icons.Filled.Delete, str("delete"), tint = MaterialTheme.colorScheme.onErrorContainer) }
-                        },
-                    ) {
-                        ServerCard(
-                            p, isCurrent = p.id == current, favourite = p.id in settings.favorites, latency = latency[p.id], speed = speeds[p.id],
-                            speedBusy = anyBusy, nowMs = pf.nowMs(),
-                            onPick = { Store.choose(p.id); go(Screen.Home) },
-                            onFavourite = { Settings.update { s -> s.copy(favorites = if (p.id in s.favorites) s.favorites - p.id else s.favorites + p.id) } },
-                            onTest = { scope.launch { Latencies.test(p, measure) } },
-                            onSpeed = { scope.launch { Speeds.test(p, measureSpeed) } },
-                            onEdit = { go(Screen.Edit(p.id)) },
-                            onShare = { go(Screen.ShareProfile(p.id)) },
-                            onDelete = { deleteWithUndo(p) },
-                        )
+                for (g in groups) {
+                    if (headers) item(key = "group:" + (g.sub?.id ?: "manual")) { GroupHeader(g) }
+                    items(g.profiles, key = { it.id }) { p ->
+                        if (!p.supported) {
+                            UnsupportedCard(
+                                p,
+                                onPick = { scope.launch { snack.showSnackbar(S.get("xray_unsupported_snack")) } },
+                                onDelete = { deleteWithUndo(p) },
+                            )
+                        } else {
+                            val dismiss = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
+                                if (v == SwipeToDismissBoxValue.Settled) false else deleteWithUndo(p)
+                            })
+                            SwipeToDismissBox(
+                                state = dismiss,
+                                backgroundContent = {
+                                    Box(
+                                        Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = Space.xl),
+                                        contentAlignment = if (dismiss.dismissDirection == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
+                                    ) { Icon(Icons.Filled.Delete, str("delete"), tint = MaterialTheme.colorScheme.onErrorContainer) }
+                                },
+                            ) {
+                                ServerCard(
+                                    p, isCurrent = p.id == current, favourite = p.id in settings.favorites, latency = latency[p.id], speed = speeds[p.id],
+                                    speedBusy = anyBusy, nowMs = pf.nowMs(),
+                                    onPick = { Store.choose(p.id); go(Screen.Home) },
+                                    onFavourite = { Settings.update { s -> s.copy(favorites = if (p.id in s.favorites) s.favorites - p.id else s.favorites + p.id) } },
+                                    onTest = { scope.launch { Latencies.test(p, measure) } },
+                                    onSpeed = { scope.launch { Speeds.test(p, measureSpeed) } },
+                                    onEdit = { go(Screen.Edit(p.id)) },
+                                    onShare = { go(Screen.ShareProfile(p.id)) },
+                                    onDelete = { deleteWithUndo(p) },
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+/** The title of a group of the server list: a subscription's name and server count, or the servers added by hand. */
+@Composable
+private fun GroupHeader(g: ProfileGroup) {
+    val sub = g.sub
+    Row(Modifier.fillMaxWidth().padding(top = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        Text(
+            if (sub == null) str("servers_manual") else subLabel(sub),
+            Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Text(g.profiles.size.toString(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** A subscription's Xray entry: kept and shown greyed, it cannot connect in this version. Tapping it says so; the menu only deletes. */
+@Composable
+private fun UnsupportedCard(p: Profile, onPick: () -> Unit, onDelete: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Card(
+        Modifier.fillMaxWidth().alpha(0.55f).clickable(onClick = onPick),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Row(Modifier.padding(start = Space.l, top = Space.s, bottom = Space.s, end = Space.xs), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (p.server.isNotEmpty()) {
+                    Text(ltr(p.server), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                InfoChip("Xray")
+                Text(str("xray_needs_later"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, str("more")) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text(str("delete")) }, onClick = { menu = false; onDelete() })
+                }
+            }
+        }
     }
 }
 

@@ -242,4 +242,36 @@
     <string name="update_hint_page">Проверка только спрашивает github.com о новейшем выпуске (через туннель, если он подключён) и больше ничего не отправляет. Обновление скачивает браузер, а устанавливает Android; Android отклоняет обновление, подписанное другим ключом.</string>
     <string name="allow_screenshots">Разрешить снимки экрана</string>
     <string name="allow_screenshots_hint">Выкл.: на экранах с кодом подключения снимки экрана и превью в недавних приложениях запрещены. Вкл.: разрешены везде; снимок этих экранов содержит ваш ключ.</string>
+    <!-- subscriptions -->
+    <string name="subscriptions">Подписки</string>
+    <string name="subs_help">Подписка — это ссылка со списком серверов, который обновляется сам. Добавьте ссылку, которую дал ваш провайдер.</string>
+    <string name="sub_add">Добавить подписку</string>
+    <string name="subs_none">Подписок пока нет.</string>
+    <string name="sub_url">Ссылка на подписку (https://…)</string>
+    <string name="sub_add_help">Вставьте или отсканируйте ссылку на подписку. Перед сохранением PTunnel один раз скачает её, чтобы проверить.</string>
+    <string name="sub_add_link_note">Ссылка просит добавить эту подписку. Продолжайте, только если доверяете источнику: ваш трафик пойдёт через серверы из неё.</string>
+    <string name="sub_add_confirm">Добавить</string>
+    <string name="sub_fetching">Загрузка…</string>
+    <string name="sub_delete_title">Удалить «%1$s»?</string>
+    <string name="sub_delete_text">Подписка и добавленные ею серверы будут удалены. Подключённый сейчас сервер останется как обычный.</string>
+    <string name="sub_servers">Серверов: %1$d</string>
+    <string name="sub_usage">Использовано %1$s из %2$s</string>
+    <string name="sub_expires">Действует до %1$s</string>
+    <string name="sub_expired">Истекла %1$s</string>
+    <string name="sub_never">никогда</string>
+    <string name="sub_updated">Обновлено: %1$s</string>
+    <string name="sub_error">Не удалось обновить: %1$s</string>
+    <string name="sub_auto">Обновлять автоматически</string>
+    <string name="sub_auto_hint">Примерно раз в %1$d ч, когда у приложения есть сеть</string>
+    <string name="sub_refresh">Обновить сейчас</string>
+    <string name="sub_err_url">Адрес должен начинаться с http:// или https://</string>
+    <string name="sub_err_duplicate">Эта подписка уже добавлена.</string>
+    <string name="sub_err_unknown">Не удалось обновить.</string>
+    <string name="sub_no_qr">На этой картинке не найден QR-код.</string>
+    <string name="servers_manual">Мои серверы</string>
+    <string name="xray_needs_later">Нужна более новая версия PTunnel</string>
+    <string name="xray_unsupported_snack">Этот тип сервера пока не поддерживается в этой версии.</string>
+    <string name="share_copy_line">Копировать как строку hstun://</string>
+    <string name="share_line_hint">Строка hstun:// — тот же ключ в виде, который может содержать подписка. Храните её в секрете, как и код.</string>
+    <string name="err_is_sub">Это ссылка на подписку. Добавьте её в разделе Серверы > Подписки.</string>
 </resources>

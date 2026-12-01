@@ -4,7 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -33,8 +34,10 @@ import org.ptunnel.shared.core.LocalPlatform
 import org.ptunnel.shared.core.QrMatrix
 import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.Store
+import org.ptunnel.shared.data.shareLine
 
 /** Share a profile: its pair code as a QR code and as text. The code is the profile's key, so it stays hidden until asked for. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ShareProfileScreen(modifier: Modifier, id: String) {
     val pf = LocalPlatform.current
@@ -58,10 +61,12 @@ fun ShareProfileScreen(modifier: Modifier, id: String) {
             else Text(str("qr_unavailable"), color = MaterialTheme.colorScheme.error)
             OutlinedButton(onClick = { shown = false }) { Text(str("share_hide")) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             OutlinedButton(onClick = { pf.copyText("pair code", p.code); copied = true }) { Text(str("share_copy")) }
+            OutlinedButton(onClick = { pf.copyText("hstun line", shareLine(p.code, p.name)); copied = true }) { Text(str("share_copy_line")) }
             pf.shareText?.let { share -> OutlinedButton(onClick = { share(p.code) }) { Text(str("share_text")) } }
         }
+        Text(str("share_line_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (copied) Text(str("share_copied"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

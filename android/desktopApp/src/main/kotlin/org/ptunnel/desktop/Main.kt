@@ -24,6 +24,7 @@ import androidx.compose.ui.window.isTraySupported
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import org.ptunnel.shared.core.AppState
 import org.ptunnel.shared.core.CoreState
 import org.ptunnel.shared.core.LocalPlatform
@@ -35,6 +36,7 @@ import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.Store
+import org.ptunnel.shared.data.SubRefresher
 import org.ptunnel.shared.ui.AppSlots
 import org.ptunnel.shared.ui.PTunnelApp
 import org.ptunnel.shared.ui.PTunnelTheme
@@ -81,6 +83,7 @@ fun main() {
     val slots = AppSlots(
         control = { remember { TunnelControl(start = { Tunnel.start(it) }, stop = { Tunnel.stop() }) } },
         importSources = { setCode -> OpenImageButton(setCode) },
+        subSources = { setUrl -> OpenQrPictureButton(setUrl) },
         importHelp = { str("desktop_import_help") },
         vpnLabel = { str("desktop_mode_vpn") },
         modeExtras = { p, set, _ -> DesktopModeExtras(p, set) },
@@ -106,6 +109,13 @@ fun main() {
             // "connect automatically": the selected profile when PTunnel starts
             if (Settings.current().autoConnect) Store.selectedProfile()?.let { Tunnel.start(it) }
         }
+        // subscriptions: the interval of each is checked every 15 minutes while the app runs (the first check is at start, in PTunnelApp)
+        LaunchedEffect(Unit) {
+            while (true) {
+                delay(15 * 60_000L)
+                runCatching { SubRefresher.refreshDue(platform) }
+            }
+        }
         LaunchedEffect(state.isMinimized, windowVisible) { AppState.uiVisible.value = windowVisible && !state.isMinimized }
         if (trayOk) PTunnelTray(language, onShow = { windowVisible = true; state.isMinimized = false }, onQuit = quit)
         Window(
@@ -128,6 +138,18 @@ fun main() {
             }
         }
     }
+}
+
+/** A picture of a subscription's QR code: its text (the URL) goes to the add dialog. */
+@Composable
+private fun OpenQrPictureButton(setUrl: (String) -> Unit) {
+    var failed by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = {
+        val text = pickQrImage(null)
+        failed = text == null
+        if (text != null) setUrl(text)
+    }) { Text(str("import_file")) }
+    if (failed) Text(str("sub_no_qr"), color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
