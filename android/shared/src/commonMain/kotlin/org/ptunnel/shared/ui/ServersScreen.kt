@@ -1,5 +1,6 @@
 package org.ptunnel.shared.ui
 
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -359,7 +360,9 @@ private fun SpeedLines(r: SpeedResult?, nowMs: Long) {
         r.testing -> Text(str("speed_testing"), style = MaterialTheme.typography.bodySmall, color = dim)
         r.ok -> {
             Text(
-                ltr("↓ ${formatMbit(r.downMbit)} · ↑ ${formatMbit(r.upMbit)} Mbit/s"), style = MaterialTheme.typography.labelLarge,
+                ltr("↓ ${formatMbit(r.downMbit)} · ↑ ${formatMbit(r.upMbit)} Mbit/s"),
+                // numbers and arrows read left to right in every language (the isolate alone is not honoured everywhere)
+                style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Ltr),
                 color = MaterialTheme.colorScheme.primary,
             )
             val (unit, n) = ageParts(nowMs - r.atMs)
