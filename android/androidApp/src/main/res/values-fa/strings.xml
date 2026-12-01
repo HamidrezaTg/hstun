@@ -242,4 +242,36 @@
     <string name="update_hint_page">این بررسی فقط تازه‌ترین نسخه را از github.com می‌پرسد (اگر تونل وصل باشد از راه تونل) و چیز دیگری نمی‌فرستد. مرورگر به‌روزرسانی را دریافت می‌کند و اندروید آن را نصب می‌کند؛ اندروید به‌روزرسانی با امضای دیگر را نمی‌پذیرد.</string>
     <string name="allow_screenshots">اجازهٔ اسکرین‌شات</string>
     <string name="allow_screenshots_hint">خاموش: روی صفحه‌هایی که کد اتصال را نشان می‌دهند، اسکرین‌شات و پیش‌نمایش برنامه‌های اخیر مسدود است. روشن: همه‌جا مجاز است؛ اسکرین‌شات آن صفحه‌ها کلید شما را در خود دارد.</string>
+    <!-- subscriptions -->
+    <string name="subscriptions">اشتراک‌ها</string>
+    <string name="subs_help">اشتراک پیوندی است که فهرست سرورها را نگه می‌دارد و خودش به‌روز می‌شود. پیوندی را که ارائه‌دهنده به شما داده اضافه کنید.</string>
+    <string name="sub_add">افزودن اشتراک</string>
+    <string name="subs_none">هنوز اشتراکی ندارید.</string>
+    <string name="sub_url">پیوند اشتراک (https://…)</string>
+    <string name="sub_add_help">پیوند اشتراک را بچسبانید یا اسکن کنید. پیش از ذخیره، PTunnel یک بار آن را دانلود می‌کند تا درستی‌اش را بررسی کند.</string>
+    <string name="sub_add_link_note">یک پیوند می‌خواهد این اشتراک را اضافه کند. فقط اگر به منبع آن اعتماد دارید ادامه دهید؛ ترافیک شما از سرورهای آن عبور می‌کند.</string>
+    <string name="sub_add_confirm">افزودن</string>
+    <string name="sub_fetching">در حال دانلود…</string>
+    <string name="sub_delete_title">«%1$s» حذف شود؟</string>
+    <string name="sub_delete_text">اشتراک و سرورهایی که اضافه کرده حذف می‌شوند. سروری که الان وصل است به‌صورت یک سرور معمولی می‌ماند.</string>
+    <string name="sub_servers">تعداد سرورها: %1$d</string>
+    <string name="sub_usage">%1$s از %2$s مصرف شده</string>
+    <string name="sub_expires">انقضا: %1$s</string>
+    <string name="sub_expired">منقضی شده در %1$s</string>
+    <string name="sub_never">هرگز</string>
+    <string name="sub_updated">به‌روزرسانی: %1$s</string>
+    <string name="sub_error">به‌روزرسانی ناموفق بود: %1$s</string>
+    <string name="sub_auto">به‌روزرسانی خودکار</string>
+    <string name="sub_auto_hint">تقریباً هر %1$d ساعت، وقتی برنامه به اینترنت دسترسی دارد</string>
+    <string name="sub_refresh">به‌روزرسانی الان</string>
+    <string name="sub_err_url">نشانی باید با http:// یا https:// شروع شود</string>
+    <string name="sub_err_duplicate">این اشتراک قبلاً اضافه شده است.</string>
+    <string name="sub_err_unknown">به‌روزرسانی ناموفق بود.</string>
+    <string name="sub_no_qr">در این تصویر کد QR پیدا نشد.</string>
+    <string name="servers_manual">سرورهای من</string>
+    <string name="xray_needs_later">به نسخهٔ جدیدتر PTunnel نیاز دارد</string>
+    <string name="xray_unsupported_snack">این نوع سرور هنوز در این نسخه پشتیبانی نمی‌شود.</string>
+    <string name="share_copy_line">کپی به‌شکل خط hstun://</string>
+    <string name="share_line_hint">خط hstun:// همان کلید است، در قالبی که اشتراک می‌تواند فهرست کند. مثل خود کد آن را محرمانه نگه دارید.</string>
+    <string name="err_is_sub">این پیوند اشتراک است. آن را در بخش سرورها > اشتراک‌ها اضافه کنید.</string>
 </resources>

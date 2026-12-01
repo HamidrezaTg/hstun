@@ -78,6 +78,33 @@ Cloudflare, SOCKS5) are kept.
 - **Limits:** calls need the exit to have UDP on (`[socks_exit] udp = "on"`) and work best on ws; IPv6 blocked so it cannot leak.
   No servers of its own, no analytics.
 
+## Subscriptions
+
+A subscription is a URL that lists servers, the way v2rayNG and Hiddify use them (a 3x-ui panel's sub URL works too). Format and
+parsing: `docs/subscriptions.md` in the hstun repository (`internal/sub`).
+
+- **Add:** Servers > Subscriptions > Add (typed, pasted, a QR scan on Android or a picture of the QR on Windows), or a
+  `ptunnel://import/<url-encoded URL>` or `ptunnel://import?url=<url-encoded URL>` link (Android intent filter), which only fills the
+  dialog in: the app always asks before adding. The URL is downloaded once first and kept only if that worked.
+- **Share lines:** a server in a subscription is a line `hstun://<pair code body>#<url-encoded name>`. Every place that takes a pair
+  code takes this line too (paste, QR, `hstun://` links, files); the Share screen copies it next to the pair code.
+- **Merge** (`mergeSub` in `shared/.../data/Subscriptions.kt`, unit-tested in `SubsTest`): entries are matched by key. A matched profile
+  keeps its id (favourites, speed results, selection), its settings and a name the user changed; its code, server and edge
+  addresses follow the subscription (edge addresses the user edited stay). New entries are added at the end, entries that are gone are
+  removed. A profile that is connected when its entry disappears stays, marked "stale", and the first refresh after it was disconnected
+  removes it. Profiles added by hand and those of other subscriptions are never touched. Deleting a subscription deletes its servers
+  (the connected one stays as a normal profile).
+- **Xray entries** (vless, vmess, trojan, ss, hysteria2, tuic, JSON configs) are stored as profiles of kind `xray` and shown greyed
+  with "needs a newer version"; they cannot connect yet. They are skipped by the tests, the speed tests and "connect to the fastest".
+- **Updates:** when the app starts, then by interval (the provider's `Profile-Update-Interval`, else 12 h; at least 1 h). Android also
+  runs one periodic `JobScheduler` job (network connected, persisted over reboots; the platform API instead of WorkManager, which
+  is not a dependency of the app) at the shortest interval of the subscriptions with auto update on; Windows checks every 15 minutes
+  while the app runs. The fetch goes through the tunnel when it is up, else direct. A failed refresh keeps the servers and shows
+  the error; it is retried after 30 minutes at the earliest.
+- **Storage:** subscriptions are saved with the profiles, encrypted the same way (Keystore on Android, DPAPI on Windows), because the
+  URL can hold a panel token. The screens show only the host, and Android blocks screenshots of the Subscriptions screen unless
+  "Allow screenshots" is on.
+
 ## Build
 
 CI (`.github/workflows/ci.yml`, job `android`) builds the library and the APKs on every push to `main` and every pull request and keeps

@@ -1,0 +1,88 @@
+package org.ptunnel.shared.data
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.ptunnel.shared.core.AppState
+import org.ptunnel.shared.core.CoreState
+import org.ptunnel.shared.core.Platform
+import org.ptunnel.shared.core.S
+import org.ptunnel.shared.core.isActive
+
+/**
+ * Downloads subscriptions through the core (through the tunnel when it is up, else direct) and merges them into the profiles
+ * with [mergeSub]. One refresh at a time, whoever asks (the screen, the app's timer, Android's background job).
+ */
+object SubRefresher {
+    private val gate = Mutex()
+
+    /** The profile the tunnel is using right now, or null: a subscription never removes it while it is in use. */
+    fun connectedProfileId(): String? {
+        val st = CoreState.status.value
+        return if ((AppState.vpnAlive.value || AppState.proxyAlive.value) && isActive(st.phase)) st.profileId else null
+    }
+
+    /** Refreshes one subscription. Returns the error's text, or null when it worked. */
+    suspend fun refresh(pf: Platform, id: String): String? = gate.withLock { refreshLocked(pf, id) }
+
+    /** Refreshes the subscriptions that are [isDue] (the app's start, its timer, the background job). Returns how many were refreshed. */
+    suspend fun refreshDue(pf: Platform): Int {
+        var n = 0
+        for (s in Subs.subs.value) {
+            if (isDue(s, pf.nowMs())) {
+                refresh(pf, s.id)
+                n++
+            }
+        }
+        return n
+    }
+
+    /**
+     * Adds a subscription: fetches it first and keeps it only when that worked, so a wrong address is never saved. Returns
+     * the error's text, or null when it was added.
+     */
+    suspend fun add(pf: Platform, url: String): String? {
+        val u = url.trim()
+        if (!isSubUrl(u)) return S.get("sub_err_url")
+        if (Subs.subs.value.any { it.url == u }) return S.get("sub_err_duplicate")
+        val sub = Subscription(url = u)
+        Subs.upsert(sub)
+        val err = refresh(pf, sub.id)
+        if (err != null) Subs.delete(sub.id)
+        return err
+    }
+
+    /** Deletes a subscription and its profiles (the one in use stays as a profile added by hand). */
+    fun delete(id: String) {
+        Store.replaceAll(profilesWithoutSub(Store.profiles.value, id, connectedProfileId()))
+        Subs.delete(id)
+    }
+
+    private suspend fun refreshLocked(pf: Platform, id: String): String? {
+        val sub = Subs.get(id) ?: return null
+        Subs.setBusy(id, true)
+        try {
+            val answer = withContext(pf.io) { runCatching { pf.core.fetchSub(sub.url) } }
+            val now = pf.nowMs()
+            val result = answer.mapCatching { parseSubResult(it) }
+            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            val r = result.getOrNull()
+            if (r == null) {
+                val msg = result.exceptionOrNull()?.message?.ifBlank { null } ?: S.get("sub_err_unknown")
+                Subs.update(id) { it.withError(msg, now) }
+                return msg
+            }
+            val merged = mergeSub(Store.profiles.value, sub, r.entries, connectedProfileId())
+            runCatching { Store.replaceAll(merged.profiles) }.onFailure {
+                val msg = it.message?.ifBlank { null } ?: S.get("sub_err_unknown")
+                Subs.update(id) { s -> s.withError(msg, now) }
+                return msg
+            }
+            Subs.update(id) { it.withResult(r, now) }
+            return null
+        } finally {
+            Subs.setBusy(id, false)
+        }
+    }
+}

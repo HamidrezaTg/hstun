@@ -242,4 +242,36 @@
     <string name="update_hint_page">检查只向 github.com 查询最新版本（连接时通过隧道），不发送其他任何内容。由浏览器下载更新，Android 负责安装；Android 会拒绝使用其他密钥签名的更新。</string>
     <string name="allow_screenshots">允许截屏</string>
     <string name="allow_screenshots_hint">关闭：在显示配对码的界面上禁止截屏和最近任务预览。开启：所有界面都允许；这些界面的截图包含你的密钥。</string>
+    <!-- subscriptions -->
+    <string name="subscriptions">订阅</string>
+    <string name="subs_help">订阅是一个链接，里面是服务器列表并会自动保持更新。请添加服务提供者给你的链接。</string>
+    <string name="sub_add">添加订阅</string>
+    <string name="subs_none">还没有订阅。</string>
+    <string name="sub_url">订阅链接 (https://…)</string>
+    <string name="sub_add_help">粘贴或扫描订阅链接。保存前 PTunnel 会下载一次以进行检查。</string>
+    <string name="sub_add_link_note">有一个链接请求添加此订阅。只有信任其来源时才继续；你的流量将经过其中的服务器。</string>
+    <string name="sub_add_confirm">添加</string>
+    <string name="sub_fetching">正在下载…</string>
+    <string name="sub_delete_title">删除“%1$s”？</string>
+    <string name="sub_delete_text">订阅及其添加的服务器将被删除。当前正在连接的服务器会作为普通服务器保留。</string>
+    <string name="sub_servers">服务器数量：%1$d</string>
+    <string name="sub_usage">已用 %1$s，共 %2$s</string>
+    <string name="sub_expires">到期：%1$s</string>
+    <string name="sub_expired">已于 %1$s 过期</string>
+    <string name="sub_never">从未</string>
+    <string name="sub_updated">更新：%1$s</string>
+    <string name="sub_error">更新失败：%1$s</string>
+    <string name="sub_auto">自动更新</string>
+    <string name="sub_auto_hint">应用能联网时大约每 %1$d 小时一次</string>
+    <string name="sub_refresh">立即更新</string>
+    <string name="sub_err_url">地址必须以 http:// 或 https:// 开头</string>
+    <string name="sub_err_duplicate">已添加此订阅。</string>
+    <string name="sub_err_unknown">更新失败。</string>
+    <string name="sub_no_qr">在这张图片中未找到二维码。</string>
+    <string name="servers_manual">我的服务器</string>
+    <string name="xray_needs_later">需要更新版本的 PTunnel</string>
+    <string name="xray_unsupported_snack">此版本暂不支持这种服务器类型。</string>
+    <string name="share_copy_line">复制为 hstun:// 行</string>
+    <string name="share_line_hint">hstun:// 行是同一个密钥，格式可被订阅列出。请像对待代码一样保密。</string>
+    <string name="err_is_sub">这是订阅链接。请在“服务器 > 订阅”中添加。</string>
 </resources>

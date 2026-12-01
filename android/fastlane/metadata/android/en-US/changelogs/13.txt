@@ -1,0 +1,1 @@
+Subscriptions: add a subscription link (also from a 3x-ui panel); servers are grouped by subscription, with usage, expiry and automatic updates. hstun:// share lines. Fixed: the QR code on the Share screen, and "Share as text" on Android. VLESS/VMess/Trojan entries are listed but need a later version.

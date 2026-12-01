@@ -242,4 +242,36 @@
     <string name="update_hint_page">Denetim github.com\'a yalnızca en yeni sürümü sorar (tünel bağlıyken tünel üzerinden) ve başka bir şey göndermez. Güncellemeyi tarayıcı indirir, Android kurar; Android başka bir anahtarla imzalanmış güncellemeyi reddeder.</string>
     <string name="allow_screenshots">Ekran görüntüsüne izin ver</string>
     <string name="allow_screenshots_hint">Kapalı: eşleştirme kodunu gösteren ekranlarda ekran görüntüsü ve Son uygulamalar önizlemesi engellenir. Açık: her yerde izinli; bu ekranların görüntüsü anahtarınızı içerir.</string>
+    <!-- subscriptions -->
+    <string name="subscriptions">Abonelikler</string>
+    <string name="subs_help">Abonelik, sunucu listesini tutan ve güncel tutan bir bağlantıdır. Sağlayıcınızın verdiği bağlantıyı ekleyin.</string>
+    <string name="sub_add">Abonelik ekle</string>
+    <string name="subs_none">Henüz abonelik yok.</string>
+    <string name="sub_url">Abonelik bağlantısı (https://…)</string>
+    <string name="sub_add_help">Abonelik bağlantısını yapıştırın veya tarayın. PTunnel kaydetmeden önce kontrol etmek için bir kez indirir.</string>
+    <string name="sub_add_link_note">Bir bağlantı bu aboneliği eklemek istiyor. Yalnızca kaynağına güveniyorsanız devam edin; trafiğiniz içindeki sunuculardan geçer.</string>
+    <string name="sub_add_confirm">Ekle</string>
+    <string name="sub_fetching">İndiriliyor…</string>
+    <string name="sub_delete_title">%1$s silinsin mi?</string>
+    <string name="sub_delete_text">Abonelik ve eklediği sunucular silinir. Şu an bağlı olan sunucu normal bir sunucu olarak kalır.</string>
+    <string name="sub_servers">Sunucu sayısı: %1$d</string>
+    <string name="sub_usage">%2$s içinden %1$s kullanıldı</string>
+    <string name="sub_expires">Bitiş: %1$s</string>
+    <string name="sub_expired">Süresi doldu: %1$s</string>
+    <string name="sub_never">hiç</string>
+    <string name="sub_updated">Güncellendi: %1$s</string>
+    <string name="sub_error">Güncelleme başarısız: %1$s</string>
+    <string name="sub_auto">Otomatik güncelle</string>
+    <string name="sub_auto_hint">Uygulama ağa erişebildiğinde yaklaşık her %1$d saatte bir</string>
+    <string name="sub_refresh">Şimdi güncelle</string>
+    <string name="sub_err_url">Adres http:// veya https:// ile başlamalı</string>
+    <string name="sub_err_duplicate">Bu abonelik zaten ekli.</string>
+    <string name="sub_err_unknown">Güncelleme başarısız oldu.</string>
+    <string name="sub_no_qr">Bu resimde QR kodu bulunamadı.</string>
+    <string name="servers_manual">Sunucularım</string>
+    <string name="xray_needs_later">Daha yeni bir PTunnel sürümü gerekir</string>
+    <string name="xray_unsupported_snack">Bu sunucu türü bu sürümde henüz desteklenmiyor.</string>
+    <string name="share_copy_line">hstun:// satırı olarak kopyala</string>
+    <string name="share_line_hint">hstun:// satırı aynı anahtardır, bir aboneliğin listeleyebileceği biçimde. Kod kadar gizli tutun.</string>
+    <string name="err_is_sub">Bu bir abonelik bağlantısı. Sunucular > Abonelikler bölümünden ekleyin.</string>
 </resources>

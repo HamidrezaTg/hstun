@@ -54,6 +54,8 @@ import org.ptunnel.shared.data.array
 import org.ptunnel.shared.data.bool
 import org.ptunnel.shared.data.double
 import org.ptunnel.shared.data.int
+import org.ptunnel.shared.data.isSubUrl
+import org.ptunnel.shared.data.toPairCode
 import org.ptunnel.shared.data.objAt
 import org.ptunnel.shared.data.str
 
@@ -85,13 +87,20 @@ fun ImportScreen(
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(onClick = {
             try {
-                val info = pf.core.parsePair(code)
+                if (isSubUrl(code)) {
+                    error = S.get("err_is_sub")
+                    return@Button
+                }
+                // a share line (hstun://...#name) is stored as the pair code it carries
+                val pairCode = toPairCode(code)
+                val info = pf.core.parsePair(pairCode)
                 if (!info.bool("has_secret")) {
                     error = S.get("err_no_secret")
                     return@Button
                 }
                 val server = info.str("server")
-                val p = Profile(name = name.ifBlank { server.substringBeforeLast(':') }, code = code, server = server, connect = info.str("connect"))
+                val label = name.ifBlank { info.str("name").ifBlank { server.substringBeforeLast(':') } }
+                val p = Profile(name = label, code = pairCode, server = server, connect = info.str("connect"))
                 Store.upsert(p)
                 Store.select(p.id)
                 done(p.id)

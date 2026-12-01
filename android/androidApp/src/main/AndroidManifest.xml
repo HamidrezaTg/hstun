@@ -45,6 +45,20 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="hstun-pair" />
             </intent-filter>
+            <!-- tapping an hstun:// share line imports it -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="hstun" />
+            </intent-filter>
+            <!-- ptunnel://import/<url-encoded subscription URL> and ptunnel://import?url=...: opens the add-subscription dialog -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="ptunnel" android:host="import" />
+            </intent-filter>
             <!-- "share" a code from a messenger -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -52,6 +66,12 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- refreshes the subscriptions in the background (see update/SubUpdates.kt) -->
+        <service
+            android:name=".update.SubUpdateJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <service
             android:name=".vpn.PTunnelVpnService"

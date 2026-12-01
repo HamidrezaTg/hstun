@@ -49,6 +49,9 @@ object DesktopCore : CoreApi {
 
     override fun speedCancel() = lib.ptn_speed_cancel()
 
+    override fun fetchSub(url: String): JsonObject =
+        runCatching { requireObject(s(lib.ptn_fetch_sub(url))) }.getOrElse { errorObject(it.message) }
+
     override fun exitInfo(): JsonObject {
         val o = requireObject(s(lib.ptn_exit_info()))
         o.str("error").takeIf { it.isNotEmpty() }?.let { throw IllegalStateException(it) }

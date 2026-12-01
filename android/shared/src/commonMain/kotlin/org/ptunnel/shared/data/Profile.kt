@@ -14,7 +14,7 @@ enum class Mode { VPN, PROXY }
 enum class Split { ALL, ONLY_SELECTED, ALL_EXCEPT_SELECTED }
 
 @OptIn(ExperimentalUuidApi::class)
-private fun newId(): String = Uuid.random().toString()
+internal fun newId(): String = Uuid.random().toString()
 
 /** The local SOCKS5's username and password for one session (Uuid.random is a CSPRNG on every platform). */
 data class ProxyCredentials(val user: String, val pass: String) {
@@ -56,7 +56,19 @@ data class Profile(
     val quic: String = QUIC_BLOCK,
     /** Desktop, proxy mode: point the Windows system proxy at this profile's proxies while connected. */
     val systemProxy: Boolean = false,
+    /** The subscription this profile came from (empty for one added by hand) and its key in that subscription (see [mergeSub]). */
+    val subId: String = "",
+    val subKey: String = "",
+    /** The name the subscription last gave it: when [name] still equals it, the user has not renamed the profile. */
+    val subName: String = "",
+    /** [KIND_HSTUN] runs in this version; [KIND_XRAY] (a vless, vmess, ... link) is kept but cannot connect yet. */
+    val kind: String = KIND_HSTUN,
+    /** Its subscription no longer lists it, but it is in use, so it stays until the next refresh after it was disconnected. */
+    val stale: Boolean = false,
 ) {
+    /** False for a profile of a kind this version cannot run: the screens show it greyed and never connect to it. */
+    val supported: Boolean get() = kind == KIND_HSTUN
+
     /**
      * The profile JSON the Go core reads (mobile/mobile.go); [creds] are the SOCKS5's for this session: the proxy mode's
      * own, or in VPN mode the core's internal SOCKS5 (random port, these credentials) that the update check goes through.
@@ -84,6 +96,11 @@ data class Profile(
         // only when set, so profiles saved by the Android app stay exactly as they were
         if (systemProxy) put("systemProxy", true)
         if (!proxyAuth) put("proxyAuth", false)
+        if (subId.isNotEmpty()) put("subId", subId)
+        if (subKey.isNotEmpty()) put("subKey", subKey)
+        if (subName.isNotEmpty()) put("subName", subName)
+        if (kind != KIND_HSTUN) put("kind", kind)
+        if (stale) put("stale", true)
     }
 
     companion object {
@@ -91,6 +108,8 @@ data class Profile(
         const val UDP_OFF = "off"
         const val QUIC_BLOCK = "block"
         const val QUIC_ALLOW = "allow"
+        const val KIND_HSTUN = "hstun"
+        const val KIND_XRAY = "xray"
 
         fun fromJson(o: JsonObject): Profile {
             val apps = o.array("apps")
@@ -115,6 +134,11 @@ data class Profile(
                 systemProxy = o.bool("systemProxy"),
                 // older profiles have no key: authentication on, as for new ones
                 proxyAuth = if (o.containsKey("proxyAuth")) o.bool("proxyAuth") else true,
+                subId = o.str("subId"),
+                subKey = o.str("subKey"),
+                subName = o.str("subName"),
+                kind = o.str("kind").ifEmpty { KIND_HSTUN },
+                stale = o.bool("stale"),
             )
         }
     }

@@ -37,6 +37,7 @@ import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.Store
+import org.ptunnel.shared.data.SubRefresher
 import org.ptunnel.shared.update.Updates
 
 sealed interface Screen {
@@ -49,6 +50,9 @@ sealed interface Screen {
     data object About : Screen
     data object Settings : Screen
     data class ShareProfile(val id: String) : Screen
+
+    /** The subscriptions; a non-empty [url] opens the add dialog with it filled in (a ptunnel://import link), still asking first. */
+    data class Subs(val url: String = "") : Screen
 }
 
 /** The four screens of the bottom navigation. */
@@ -56,7 +60,7 @@ fun isTab(s: Screen): Boolean = s == Screen.Home || s == Screen.Profiles || s ==
 
 /** Where "back" goes from [s]. */
 fun backFrom(s: Screen): Screen = when (s) {
-    is Screen.Edit, is Screen.Import, is Screen.ShareProfile -> Screen.Profiles
+    is Screen.Edit, is Screen.Import, is Screen.ShareProfile, is Screen.Subs -> Screen.Profiles
     is Screen.Apps -> Screen.Edit(s.id)
     Screen.Logs -> Screen.Settings
     else -> Screen.Home
@@ -81,6 +85,8 @@ class AppSlots(
     val autoConnectHint: (@Composable () -> String)? = null,
     /** The permission page of the first-run flow; null = no such page (Windows). */
     val onboardingPermission: (@Composable () -> Unit)? = null,
+    /** Ways to get a subscription URL besides typing it (Android: the QR scanner; desktop: a picture of the QR code). */
+    val subSources: @Composable (setUrl: (String) -> Unit) -> Unit = {},
 )
 
 /** The whole UI: top bar and the current screen. [onBack] is the top bar's back arrow. */
@@ -97,11 +103,14 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
         Screen.About -> str("about")
         Screen.Settings -> str("settings")
         is Screen.ShareProfile -> str("share_profile")
+        is Screen.Subs -> str("subscriptions")
     }
     val control = slots.control()
     // the automatic update check, at most once a day (the backend is null in the F-Droid build)
     val pf = LocalPlatform.current
     LaunchedEffect(Unit) { pf.updates?.let { Updates.checkIfDue(it, pf.io, pf.appVersion) } }
+    // subscriptions whose interval is over (Android also has a background job; the desktop a timer, see Main.kt)
+    LaunchedEffect(Unit) { SubRefresher.refreshDue(pf) }
     // picking another profile while connected reconnects to it (Store.choose)
     DisposableEffect(control) {
         Switcher.restart = { control.start(it) }
@@ -159,6 +168,7 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
                 Screen.Logs -> LogsScreen(m)
                 Screen.About -> AboutScreen(m)
                 is Screen.ShareProfile -> ShareProfileScreen(m, target.id)
+                is Screen.Subs -> SubscriptionsScreen(m, target.url, sources = slots.subSources)
                 Screen.Settings -> SettingsScreen(
                     m, go = go, dynamicColorSupported = slots.dynamicColorSupported, screenshotOption = slots.screenshotOption,
                     autoConnectHint = slots.autoConnectHint?.invoke() ?: str("auto_connect_hint"), extras = slots.settingsExtras,

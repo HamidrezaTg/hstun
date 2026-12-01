@@ -123,3 +123,39 @@ func TestHelloKeyRoundTrip(t *testing.T) {
 		t.Fatal("a bad hello_key was accepted")
 	}
 }
+
+func TestShareLine(t *testing.T) {
+	c := &Code{Server: "a.example:443", Carrier: "chunk", TLS: "system", Secret: testSecret, User: "ff01aabbccddeeff0000000000000000"}
+	code := c.String()
+	line, err := Line(code, "Paris / مرکز")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(line, PrefixLine) || strings.Contains(line, PrefixPair) || strings.ContainsAny(line, " \n") {
+		t.Fatalf("bad line %q", line)
+	}
+	got, err := Parse(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "Paris / مرکز" || got.Server != c.Server || got.Secret != c.Secret || got.User != c.User {
+		t.Fatalf("%+v", got)
+	}
+	// Whitespace and a line without a name are fine; the line of a line is itself.
+	got, err = Parse("  " + strings.TrimSuffix(line[:strings.IndexByte(line, '#')], "") + "\r\n")
+	if err != nil || got.Name != "" || got.Server != c.Server {
+		t.Fatalf("no name: %v %+v", err, got)
+	}
+	if again, err := Line(line, "Paris / مرکز"); err != nil || again != line {
+		t.Fatalf("again: %v %q", err, again)
+	}
+	if _, err := Line(c.Join(), "x"); err == nil {
+		t.Fatal("a join code has no share line")
+	}
+	if _, err := Parse(PrefixLine + "!!!#x"); err == nil {
+		t.Fatal("a damaged line was accepted")
+	}
+	if _, err := Parse(PrefixLine + "#x"); err == nil {
+		t.Fatal("an empty line was accepted")
+	}
+}

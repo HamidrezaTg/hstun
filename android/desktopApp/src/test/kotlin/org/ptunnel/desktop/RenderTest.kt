@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import org.jetbrains.skia.EncodedImageFormat
 import org.ptunnel.shared.data.Settings
+import org.ptunnel.shared.data.Subs
+import org.ptunnel.shared.data.Subscription
 import org.ptunnel.shared.data.SpeedResult
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -56,6 +58,7 @@ class RenderTest {
         override fun scanEdges(profileJson: String) = JsonObject(emptyMap())
         override fun speedTest(profileJson: String) = JsonObject(mapOf("ok" to JsonPrimitive(true), "down_mbit" to JsonPrimitive(12.3), "up_mbit" to JsonPrimitive(4.5), "ms" to JsonPrimitive(90)))
         override fun speedCancel() {}
+        override fun fetchSub(url: String) = JsonObject(mapOf("error" to JsonPrimitive("offline")))
     }
 
     /** An updater that finds nothing and touches no network. */
@@ -105,7 +108,8 @@ class RenderTest {
                 }
             }.use { it.render() }
             ClipboardOffer.offer("hstun-pair:abc" + lang, false) // the Home screen draws its banner
-            for (s in listOf(Screen.Home, Screen.Profiles, Screen.Import("hstun-pair:x"), Screen.Edit(p.id), Screen.Logs, Screen.About, Screen.Settings, Screen.ShareProfile(p.id))) {
+            addSampleSubscriptions()
+            for (s in listOf(Screen.Home, Screen.Profiles, Screen.Import("hstun-pair:x"), Screen.Edit(p.id), Screen.Logs, Screen.About, Screen.Settings, Screen.ShareProfile(p.id), Screen.Subs())) {
                 ImageComposeScene(460, 820) {
                     PTunnelTheme {
                         CompositionLocalProvider(LocalPlatform provides pf) {
@@ -150,6 +154,47 @@ class RenderTest {
                 val png = image.encodeToData(EncodedImageFormat.PNG)!!.bytes
                 java.io.File(dir, "servers-$lang-360dp-x${fontScale.toInt()}.png").writeBytes(png)
                 assertTrue(png.size > 2_000, "blank picture for $lang")
+            }
+        }
+    }
+
+    /** Two subscriptions (one with usage and expiry, one failing) and their servers, among them an Xray entry that cannot connect. */
+    private fun addSampleSubscriptions() {
+        Subs.upsert(
+            Subscription(
+                id = "sub-render", url = "https://panel.example/sub/token", title = "My provider", lastUpdateMs = NOW - 3_600_000, lastTryMs = NOW - 3_600_000,
+                upload = 1_000_000_000, download = 20_000_000_000, total = 107_374_182_400, expire = NOW / 1000 + 30 * 86_400,
+            ),
+        )
+        Subs.upsert(Subscription(id = "sub-error", url = "https://other.example/s", lastUpdateMs = NOW - 90_000_000, lastTryMs = NOW - 60_000, lastError = "sub: the server answered HTTP 403", autoUpdate = false))
+        Store.upsert(Profile(id = "sub-p1", name = "Paris", code = "hstun-pair:x", server = "paris.example:443", subId = "sub-render", subKey = "k1", subName = "Paris"))
+        Store.upsert(Profile(id = "sub-p2", name = "Berlin (VLESS)", code = "vless://u@berlin.example:443", server = "berlin.example:443", subId = "sub-render", subKey = "k2", subName = "Berlin (VLESS)", kind = Profile.KIND_XRAY))
+        Store.upsert(Profile(id = "sub-p3", name = "Old one", code = "hstun-pair:x", server = "old.example:443", subId = "sub-error", subKey = "k3", subName = "Old one", stale = true))
+    }
+
+    /** The subscriptions screen and the grouped server list at 360 dp in every language, with the normal and a doubled font scale. */
+    @Test
+    fun subscriptionsScreensAt360dp() {
+        val dir = java.io.File("build/render").apply { mkdirs() }
+        for (lang in listOf("en", "fa", "ar", "tr", "ru", "zh-CN")) {
+            S.impl = XmlStrings(Locale.forLanguageTag(lang))
+            Store.load(FileBackend(Files.createTempDirectory("ptunnel-render").toFile()))
+            addSampleSubscriptions()
+            val pf = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null }, nowMs = { NOW })
+            for ((name, screen) in listOf("subscriptions" to Screen.Subs(), "servers-grouped" to Screen.Profiles)) for (fontScale in listOf(1f, 2f)) {
+                val image = ImageComposeScene(360, 760, density = Density(1f, fontScale)) {
+                    PTunnelTheme {
+                        CompositionLocalProvider(
+                            LocalPlatform provides pf,
+                            LocalLayoutDirection provides if (XmlStrings(Locale.forLanguageTag(lang)).rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                        ) {
+                            PTunnelApp(screen, go = {}, onBack = {}, slots = AppSlots(control = { TunnelControl({}, {}) }))
+                        }
+                    }
+                }.use { it.render() }
+                val png = image.encodeToData(EncodedImageFormat.PNG)!!.bytes
+                java.io.File(dir, "$name-$lang-360dp-x${fontScale.toInt()}.png").writeBytes(png)
+                assertTrue(png.size > 2_000, "blank picture for $name $lang")
             }
         }
     }

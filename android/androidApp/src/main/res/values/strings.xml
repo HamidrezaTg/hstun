@@ -242,4 +242,36 @@
     <string name="update_hint_page">The check asks github.com for the newest release (through the tunnel when it is connected) and sends nothing else. The browser downloads the update and Android installs it; Android refuses an update signed with another key.</string>
     <string name="allow_screenshots">Allow screenshots</string>
     <string name="allow_screenshots_hint">Off: screenshots and the Recents preview are blocked on the screens that show a pair code. On: allowed everywhere; a screenshot of those screens contains your key.</string>
+    <!-- subscriptions -->
+    <string name="subscriptions">Subscriptions</string>
+    <string name="subs_help">A subscription is a link that lists servers and keeps the list up to date. Add the link your provider gave you.</string>
+    <string name="sub_add">Add subscription</string>
+    <string name="subs_none">No subscriptions yet.</string>
+    <string name="sub_url">Subscription link (https://…)</string>
+    <string name="sub_add_help">Paste or scan the subscription link. PTunnel downloads it once to check it before saving.</string>
+    <string name="sub_add_link_note">A link asks to add this subscription. Only continue if you trust where it came from; the servers in it will carry your traffic.</string>
+    <string name="sub_add_confirm">Add</string>
+    <string name="sub_fetching">Downloading…</string>
+    <string name="sub_delete_title">Delete %1$s?</string>
+    <string name="sub_delete_text">The subscription and the servers it added are removed. A server that is connected now stays as a normal server.</string>
+    <string name="sub_servers">Servers: %1$d</string>
+    <string name="sub_usage">%1$s of %2$s used</string>
+    <string name="sub_expires">Expires %1$s</string>
+    <string name="sub_expired">Expired %1$s</string>
+    <string name="sub_never">never</string>
+    <string name="sub_updated">Updated: %1$s</string>
+    <string name="sub_error">Last update failed: %1$s</string>
+    <string name="sub_auto">Update automatically</string>
+    <string name="sub_auto_hint">About every %1$d h while the app can reach the network</string>
+    <string name="sub_refresh">Update now</string>
+    <string name="sub_err_url">The address must start with http:// or https://</string>
+    <string name="sub_err_duplicate">This subscription is already added.</string>
+    <string name="sub_err_unknown">The update failed.</string>
+    <string name="sub_no_qr">No QR code found in that picture.</string>
+    <string name="servers_manual">My servers</string>
+    <string name="xray_needs_later">Needs a newer version of PTunnel</string>
+    <string name="xray_unsupported_snack">This server type is not supported in this version yet.</string>
+    <string name="share_copy_line">Copy as hstun:// line</string>
+    <string name="share_line_hint">The hstun:// line is the same key in a form a subscription can list. Keep it as private as the code.</string>
+    <string name="err_is_sub">This is a subscription link. Add it under Servers > Subscriptions.</string>
 </resources>

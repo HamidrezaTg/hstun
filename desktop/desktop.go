@@ -152,6 +152,16 @@ func ParsePair(code string) string {
 	return s
 }
 
+// FetchSub is mobile.FetchSub (through the tunnel when it is up, else direct): the subscription as
+// JSON, or {"error": "..."}.
+func FetchSub(url string) string {
+	s, err := mobile.FetchSub(url)
+	if err != nil {
+		return errJSON(err)
+	}
+	return s
+}
+
 // ScanEdges is mobile.ScanEdges without a protector.
 func ScanEdges(profileJSON, addrs string) string { return mobile.ScanEdges(profileJSON, addrs, nil) }
 

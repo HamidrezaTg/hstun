@@ -20,6 +20,10 @@ interface StoreBackend {
     fun readSelected(): String?
     fun writeSelected(id: String?)
 
+    /** The subscriptions as JSON (their URLs can hold a secret: encrypted like the profiles); null when there are none. */
+    fun readSubs(): String? = null
+    fun writeSubs(json: String) {}
+
     /** Sets the stored blob aside, untouched, before it is overwritten after it could not be read. */
     fun keepUnreadable() {}
 }
@@ -46,12 +50,23 @@ object Store {
             val arr = Json.parseToJsonElement(blob).jsonArray
             List(arr.size) { Profile.fromJson(arr.objAt(it)) }
         }
+        Subs.load(b)
         unreadable = r.isFailure
         _profiles.value = r.getOrDefault(emptyList())
         loaded = true
     }
 
-    fun selectedProfile(): Profile? = _profiles.value.firstOrNull { it.id == _selected.value } ?: _profiles.value.firstOrNull()
+    /** The profile to connect to: the selected one, else the first; one this version cannot run (an Xray entry) never. */
+    fun selectedProfile(): Profile? {
+        val usable = _profiles.value.filter { it.supported }
+        return usable.firstOrNull { it.id == _selected.value } ?: usable.firstOrNull()
+    }
+
+    /** Replaces the whole list (a subscription refresh); a selection that is gone moves to the first profile that can run. */
+    fun replaceAll(list: List<Profile>) {
+        save(list)
+        if (list.none { it.id == _selected.value }) select(list.firstOrNull { it.supported }?.id)
+    }
 
     @kotlin.jvm.Synchronized
     fun save(list: List<Profile>) {
@@ -90,8 +105,9 @@ object Store {
      * service still there) reconnects to the new profile, so the tunnel never stays on the old one.
      */
     fun choose(id: String) {
-        select(id)
         val p = _profiles.value.firstOrNull { it.id == id } ?: return
+        if (!p.supported) return
+        select(id)
         val st = CoreState.status.value
         val there = AppState.vpnAlive.value || AppState.proxyAlive.value
         val busy = st.phase != Phase.STOPPED && st.phase != Phase.STOPPING
