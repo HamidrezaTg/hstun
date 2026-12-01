@@ -106,3 +106,20 @@ func TestConnectLine(t *testing.T) {
 		t.Fatal("a connect address without a port was accepted")
 	}
 }
+
+func TestHelloKeyRoundTrip(t *testing.T) {
+	hk := strings.Repeat("ab", 32)
+	c := &Code{Server: "example.org:443", Carrier: "ws", WSPath: "/w", HTTPPath: "/h", TLS: "system", Secret: strings.Repeat("11", 32), HelloKey: hk}
+	got, err := Parse(c.String())
+	if err != nil || got.HelloKey != hk {
+		t.Fatalf("%v %+v", err, got)
+	}
+	if j, _ := Parse(c.Join()); j.HelloKey != "" || j.Secret != "" {
+		t.Fatal("a join code must carry neither the secret nor the hello key")
+	}
+	bad := *c
+	bad.HelloKey = "zz"
+	if _, err := Parse(bad.String()); err == nil {
+		t.Fatal("a bad hello_key was accepted")
+	}
+}

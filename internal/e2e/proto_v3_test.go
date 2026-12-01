@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"strings"
@@ -304,3 +305,43 @@ func TestWSHelloOracleIsClosed(t *testing.T) {
 		t.Fatal("a genuine hello was not answered")
 	}
 }
+
+// Per-user keys over v3, with and without the master's hello key (the token sealed or in clear).
+func TestV3PerUserKeys(t *testing.T) {
+	e, m, _ := userEnv(t)
+	for _, sealed := range []bool{false, true} {
+		for _, c := range []string{"ws", "http"} {
+			tok, _ := auth.NewUserToken(time.Now().Add(time.Hour), 0)
+			cfg := config.DefaultClient()
+			x := &cfg.Client
+			x.Server, x.Carrier, x.Conns, x.Secret, x.UserToken = e.tunnel, c, 1, auth.UserKey(m, tok), tok.Hex()
+			x.WSPath, x.HTTPPath, x.TLSVerify, x.CAFile, x.Ping, x.IdleTimeout = "/hs/ws", "/hs/h", "ca_file", e.certPath, "2s", "30s"
+			if sealed {
+				x.HelloKey = hexOf(auth.UserHelloKey(m))
+			}
+			cfg.Forward = []config.Forward{{Name: "x1", Target: e.echo}}
+			if err := cfg.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			cc, err := client.New(cfg, e.log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, stop := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { cc.Run(ctx); close(done) }()
+			waitFor(t, 10*time.Second, func() bool { return e.srv.Sessions() >= 1 })
+			if !allProto(e, 3) {
+				t.Fatalf("sealed=%v %s: %v", sealed, c, sessionProtos(e))
+			}
+			if err := roundTrip(e.fwd, 64<<10); err != nil {
+				t.Fatal(err)
+			}
+			stop()
+			<-done
+			waitFor(t, 10*time.Second, func() bool { return e.srv.Sessions() == 0 })
+		}
+	}
+}
+
+func hexOf(b []byte) string { return hex.EncodeToString(b) }

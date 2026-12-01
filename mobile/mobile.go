@@ -69,6 +69,8 @@ type profile struct {
 	MTU          int      `json:"mtu"`
 	UDP          string   `json:"udp"`
 	QUIC         string   `json:"quic"`
+	// MinProtocol (optional, 2 or 3): 3 never falls back to the legacy handshake.
+	MinProtocol int `json:"min_protocol"`
 }
 
 var (
@@ -129,6 +131,8 @@ func buildConfig(profileJSON string) (*config.ClientFile, *profile, error) {
 	cl.Server = c.Server
 	cl.Secret = key
 	cl.UserToken = c.User
+	cl.HelloKey = c.HelloKey
+	cl.MinProtocol = p.MinProtocol
 	cl.Carrier = orStr(p.Carrier, orStr(c.Carrier, "ws"))
 	if c.WSPath != "" {
 		cl.WSPath = c.WSPath

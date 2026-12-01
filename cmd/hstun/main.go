@@ -131,7 +131,7 @@ func userkey(args []string) {
 	if !until.IsZero() {
 		exp = until.UTC().Format(time.RFC3339)
 	}
-	fmt.Printf("id=%s\ntoken=%s\nsecret=%s\nexpires=%s\nmbit=%d\n", t.IDHex(), t.Hex(), hex.EncodeToString(auth.UserKey(m, t)), exp, *mbit)
+	fmt.Printf("id=%s\ntoken=%s\nsecret=%s\nexpires=%s\nmbit=%d\nhello_key=%s\n", t.IDHex(), t.Hex(), hex.EncodeToString(auth.UserKey(m, t)), exp, *mbit, hex.EncodeToString(auth.UserHelloKey(m)))
 }
 
 // parseExpiry reads "30d", any Go duration ("720h") or a UTC date (the key ends at the start of that day).

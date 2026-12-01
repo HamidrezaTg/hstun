@@ -291,7 +291,7 @@ ROLE="" MODE="" FORWARD_TARGET="" PORT="" DOMAIN="" CERT="" KEY="" ACME="" EMAIL
 JOIN="" JOIN_SECRET="" NO_SECRET=0 SERVER="" CARRIER="" WS_PATH="" HTTP_PATH="" SECRET_FILE="" SECRET_FROM="" TLS_VERIFY="" SPKI="" CONNECT="" SNI=""
 FORWARD_LISTEN="" FORWARD_NAME="" CONNS="" CHUNK_PARALLEL="" CHUNK_REUSE="" SOCKS_LISTEN="" NO_FW="" ADMIN_PORT="" SELF_SIGNED="" PUBLIC_ADDR=""
 MAX_MBIT="" MAX_NEW_STREAMS="" DRAIN_TIMEOUT="" TLS_FINGERPRINT="" PADDING="" TLS_FRAGMENT="" SESSION_AGE="" MATRIX=0 QUICK=0
-SOCKS_EXIT="" UDP="" USERS="" USER_TOKEN="" USER_SUB="" USER_LABEL="" EXPIRES="" USER_MBIT=""
+SOCKS_EXIT="" UDP="" USERS="" USER_TOKEN="" HELLO_KEY="" MIN_PROTOCOL="" USER_SUB="" USER_LABEL="" EXPIRES="" USER_MBIT=""
 SCAN_TRIES="" DOCTOR_RUNNING="" SCAN_ARGS=()
 FOLLOW=0 PURGE=0 ALL=0 IPV6="" FINISH=0 SECRET_OVERRIDE="" EDIT_MODE=0 FILE="" FILE_TEST=0 FORCE=0 RECONFIGURE=0 REINSTALL=0 NEW_CERT=0 CUSTOMIZE=0 SKIP_LOAD="" DRY_RUN=0 ADOPT_ONLY=""
 ADOPTED="" ADOPT_UNITS="" ADOPT_BIN="" UMASTER="" UREVOKED=""
@@ -306,7 +306,7 @@ set_paths() {
 CONF_KEYS=(ROLE MODE FORWARD_TARGET PORT DOMAIN CERT KEY BACKEND_PORT ADMIN_PORT WS_PATH HTTP_PATH SERVER CARRIER TLS_VERIFY SPKI CONNECT SNI
   FORWARD_LISTEN FORWARD_NAME CONNS CHUNK_PARALLEL CHUNK_REUSE SOCKS_LISTEN ALLOW_FROM PUBLIC_ADDR FW_PORTS CONNLIMIT_PORT SELF_SIGNED
   ADOPTED ADOPT_UNITS ADOPT_BIN IPV6 MAX_MBIT MAX_NEW_STREAMS DRAIN_TIMEOUT TLS_FINGERPRINT PADDING TLS_FRAGMENT SESSION_AGE
-  SOCKS_EXIT USERS USER_TOKEN UDP CLEAN)
+  SOCKS_EXIT USERS USER_TOKEN HELLO_KEY MIN_PROTOCOL UDP CLEAN)
 FW_PORTS="" CONNLIMIT_PORT=""
 load_conf() { # saved values only fill what is still empty (flags win)
   [ -f "$ETC/install.conf" ] || return 0
@@ -487,9 +487,9 @@ cmd_user() {
       fi
       [ -z "$USER_MBIT" ] || [[ "$USER_MBIT" =~ ^[0-9]+$ ]] || die "--mbit must be a whole number"
       if [ -n "$ADOPTED" ]; then users_on_adopted; else users_on; fi
-      local out tok sec
+      local out tok sec hk
       out=$("$(inst_bin)" userkey -master "$UMASTER" ${EXPIRES:+-expires "$EXPIRES"} ${USER_MBIT:+-mbit "$USER_MBIT"}) || die "could not make the user key"
-      id=$(sed -n 's/^id=//p' <<<"$out"); tok=$(sed -n 's/^token=//p' <<<"$out"); sec=$(sed -n 's/^secret=//p' <<<"$out"); exp=$(sed -n 's/^expires=//p' <<<"$out")
+      id=$(sed -n 's/^id=//p' <<<"$out"); tok=$(sed -n 's/^token=//p' <<<"$out"); sec=$(sed -n 's/^secret=//p' <<<"$out"); exp=$(sed -n 's/^expires=//p' <<<"$out"); hk=$(sed -n 's/^hello_key=//p' <<<"$out")
       [ -f "$db" ] || { : >"$db"; chmod 0600 "$db"; }
       printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$USER_LABEL" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$exp" "${USER_MBIT:-0}" >>"$db"
       # --connect a:443,b:443 puts clean CDN edge addresses into the code (the app dials them instead of resolving the name)
@@ -497,7 +497,7 @@ cmd_user() {
       if [ -n "$edges" ]; then
         local e; for e in ${edges//,/ }; do case "$e" in *:[0-9]*) ;; *) die "--connect wants ip:port[,ip:port...] (for example 104.16.0.1:443)" ;; esac; done
       fi
-      local code; code=$(USER_SECRET_HEX=$sec USER_TOKEN_OUT=$tok USER_CONNECT_OUT=$edges make_join secret)
+      local code; code=$(USER_SECRET_HEX=$sec USER_TOKEN_OUT=$tok USER_HELLO_KEY_OUT=$hk USER_CONNECT_OUT=$edges make_join secret)
       info "user $USER_LABEL added (id $id, expires $exp${USER_MBIT:+, ${USER_MBIT} Mbit/s})"
       warn "this code contains the user's key: give it only to that person, over a private channel"
       echo; echo "$code"; echo
@@ -988,6 +988,7 @@ check_limits() { # --max-mbit, --max-new-streams and --drain-timeout, whichever 
   case "$MAX_NEW_STREAMS" in "") ;; *[!0-9]*) die "--max-new-streams must be a whole number (new streams per second, 0 = no limit)" ;; esac
   case "$DRAIN_TIMEOUT" in "" | [0-9]*s | [0-9]*m) ;; *) die "--drain-timeout must look like 10s or 1m (0s = stop at once)" ;; esac
   case "$PADDING" in "" | off | light | strong) ;; *) die "--padding must be off, light or strong" ;; esac
+  case "$MIN_PROTOCOL" in "" | 2 | 3) ;; *) die "--min-protocol must be 2 or 3" ;; esac
   case "$UDP" in "" | off | dns | on) ;; *) die "--udp must be off, dns or on" ;; esac
   case "$TLS_FRAGMENT" in
     "" | off | tcp) ;;
@@ -1030,6 +1031,8 @@ users_revoked_file = \"$ETC/users-revoked\""
   [ -n "$DRAIN_TIMEOUT" ] && lim="${lim}drain_timeout = \"$DRAIN_TIMEOUT\"
 "
   [ -n "$PADDING" ] && lim="${lim}padding = \"$PADDING\"
+"
+  [ -n "$MIN_PROTOCOL" ] && lim="${lim}min_protocol = $MIN_PROTOCOL
 "
   case "$MODE" in
     nginx) listen="127.0.0.1:$BACKEND_PORT"; trust='trust_proxy  = "loopback"' ;;
@@ -1089,6 +1092,8 @@ render_client_toml() {
 tls_fragment = \"$TLS_FRAGMENT\""
   [ -n "$PADDING" ] && fp="${fp}
 padding = \"$PADDING\""
+  [ -n "$MIN_PROTOCOL" ] && fp="${fp}
+min_protocol = $MIN_PROTOCOL"
   [ -n "$SESSION_AGE" ] && fp="${fp}
 session_age = \"$SESSION_AGE\""
   [ -n "$DRAIN_TIMEOUT" ] && drain="drain_timeout = \"$DRAIN_TIMEOUT\""
@@ -1117,6 +1122,7 @@ conns       = $conns
 $ch
 secret_file = "$ETC/secret"
 $([ -n "$USER_TOKEN" ] && echo "user_token  = \"$USER_TOKEN\"")
+$([ -n "$HELLO_KEY" ] && echo "hello_key   = \"$HELLO_KEY\"")
 name        = "$(hostname -s 2>/dev/null || echo entry)${NAME:+-$NAME}"
 $verify
 $fp
@@ -1422,6 +1428,7 @@ make_join() { # [secret]: prints the join string (everything the entry needs, se
     if [ -z "$sv" ]; then [ -r "$sf" ] || die "cannot read $sf (run as root)"; sv=$(tr -d '\n' <"$sf"); fi
     text=$(printf '%s\nsecret=%s\n' "$text" "$sv"); kind=pair
     if [ -n "${USER_TOKEN_OUT:-}" ]; then text=$(printf '%s\nuser=%s\n' "$text" "$USER_TOKEN_OUT"); fi
+    if [ -n "${USER_HELLO_KEY_OUT:-}" ]; then text=$(printf '%s\nhello_key=%s\n' "$text" "$USER_HELLO_KEY_OUT"); fi
     if [ -n "${USER_CONNECT_OUT:-}" ]; then text=$(printf '%s\nconnect=%s\n' "$text" "$USER_CONNECT_OUT"); fi
   fi
   printf 'hstun-%s:%s' "$kind" "$(printf '%s\n' "$text" | base64 -w0)"
@@ -1601,6 +1608,7 @@ parse_join() {
       spki) [ -n "$SPKI" ] || SPKI=$v ;;
       secret) JOIN_SECRET=$v ;;
       user) USER_TOKEN=$v ;;
+      hello_key) HELLO_KEY=$v ;;
     esac
   done <<<"$text"
 }
@@ -2775,6 +2783,7 @@ Entry:     --join STRING   --server HOST:PORT   --carrier ws|http|chunk|auto   -
            --tls-fragment off|tcp (split the first TLS packet, defeats filters that read only the first packet)
            --session-age auto|off|30m (replace carrier sessions on a timer; entry, needs --conns 2 or more)
            --padding off|light|strong (random filler on small records; both ends; default light)
+           --min-protocol 2|3 (exit: refuse protocol 2 hellos once every client is 0.10 or later; entry: never fall back to 2; default 2)
            --connect IP:PORT[,IP:PORT...] (several are scored and failed over)   --sni NAME   --forward-listen ADDR:PORT   --forward-name NAME   --conns N
            --chunk-parallel N   --chunk-reuse on|off (chunk: several requests per connection under a byte budget; default on)   --socks ADDR:PORT
 Limits:    --max-mbit N (exit: megabits per second per key, each direction)   --max-new-streams N (exit: new streams per second per key)
@@ -2839,6 +2848,7 @@ while [ $# -gt 0 ]; do
       TLS_FRAGMENT=$2; shift ;;
     --tries) SCAN_TRIES=$2; shift ;;
     --padding) PADDING=$2; shift ;;
+    --min-protocol) MIN_PROTOCOL=$2; shift ;;
     --session-age) SESSION_AGE=$2; shift ;;
     --matrix) MATRIX=1 ;;
     --quick) QUICK=1 ;;
