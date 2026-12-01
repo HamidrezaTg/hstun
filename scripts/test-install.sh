@@ -161,7 +161,7 @@ ssh-keygen -q -t ed25519 -N '' -C other -f "$T/otherkey" >/dev/null
 HSTUN_TEST_RELEASE_PUBKEY="$(cat "$T/otherkey.pub")" ./install.sh __verify-release "$R" "$rn" "$rv" >/dev/null 2>&1 && fail "a release signed by another key passed"
 printf 'x' >>"$R/$rn"
 ./install.sh __verify-release "$R" "$rn" "$rv" >/dev/null 2>&1 && fail "a changed tarball passed the checksum"
-cp "$TARBALL" "$R/"; sed -i 's/^\(.\)/0/' "$R/SHA256SUMS"
+cp "$TARBALL" "$R/"; sed -i 's/^0/1/;t;s/^./0/' "$R/SHA256SUMS"
 HSTUN_TEST_RELEASE_PUBKEY="$(cat "$T/relkey.pub")" ./install.sh __verify-release "$R" "$rn" "$rv" >/dev/null 2>&1 && fail "a changed SHA256SUMS passed"
 ok "release verification: checksum always; with a pinned key a missing, foreign or broken signature is refused"
 
