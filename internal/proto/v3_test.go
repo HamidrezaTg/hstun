@@ -557,10 +557,8 @@ func TestV3SecretNeedsAShare(t *testing.T) {
 	if cs.v3.esk != nil {
 		t.Fatal("the client kept its ephemeral private key after the handshake")
 	}
+	// the server keeps no private key at all after Begin (serverV3 has no field for it)
 	sres, _, _ := ss.Finish(proof)
-	if ss.v3.esk != nil {
-		t.Fatal("the server kept its ephemeral private key after the handshake")
-	}
 	epks, _ := ecdh.X25519().NewPublicKey(chal[NonceLen : NonceLen+epkLen])
 	dh, err := esk.ECDH(epks)
 	if err != nil {

@@ -164,6 +164,9 @@ func nameAEAD(helloKey []byte, nonceC []byte) (cipher.AEAD, error) {
 
 var zeroNonce [12]byte
 
+// dummyKey stands in for a key id the exit does not know (see verifyHello).
+var dummyKey [32]byte
+
 // randomBytes and newShare are the sources of the handshake's randomness; tests replace
 // them to produce the golden vectors.
 var (
@@ -322,7 +325,7 @@ func deriveV3(psk, dh, th []byte) (kcC, kcS, sk []byte, err error) {
 }
 
 type serverV3 struct {
-	esk   *ecdh.PrivateKey
+	used  bool // the proof was checked once (a second Finish is refused)
 	hello []byte
 	chal  []byte
 	th    []byte
@@ -416,6 +419,7 @@ func (a *Acceptor) beginV3(hb []byte) (*ServerState, []byte, error) {
 		return nil, nil, fmt.Errorf("bad_hello: %w", err)
 	}
 	dh, err := esk.ECDH(epkc)
+	esk = nil // the ephemeral private key is not kept past the DH
 	if err != nil {
 		return nil, nil, fmt.Errorf("bad_hello: %w", err)
 	}
@@ -426,7 +430,7 @@ func (a *Acceptor) beginV3(hb []byte) (*ServerState, []byte, error) {
 		return nil, nil, err
 	}
 	s := &ServerState{h: &Hello{Version: HelloV3, Carrier: h.Carrier, KeyID: h.KeyID}, user: cand.user, name: name,
-		v3: &serverV3{esk: esk, hello: append([]byte(nil), hb...), chal: chal, th: th, kcC: kcC, kcS: kcS, sk: sk}}
+		v3: &serverV3{hello: append([]byte(nil), hb...), chal: chal, th: th, kcC: kcC, kcS: kcS, sk: sk}}
 	return s, chal, nil
 }
 
@@ -446,6 +450,10 @@ func (a *Acceptor) verifyHello(h *helloV3) (*v3Candidate, error) {
 	case nameStatic:
 		k, ok := a.kr.Get(h.KeyID)
 		if !ok {
+			// The same work as for a known id (a MAC and a failed open), so the time does not say
+			// which key ids exist.
+			check(v3Candidate{key: dummyKey[:]})
+			_, _ = openName(auth.HelloKey(dummyKey[:]), h)
 			return nil, fmt.Errorf("unknown_key_id %02x: %w", h.KeyID, ErrUnknownKey)
 		}
 		check(v3Candidate{key: k})
@@ -499,10 +507,10 @@ func openName(helloKey []byte, h *helloV3) ([]byte, error) {
 
 func (s *ServerState) finishV3(proof []byte) (*ServerResult, []byte, error) {
 	c := s.v3
-	if c.esk == nil { // used before
+	if c.used {
 		return nil, nil, fmt.Errorf("bad_proof: %w", ErrBadProof)
 	}
-	c.esk = nil
+	c.used = true
 	if !auth.Equal(proof, auth.Mac3(c.kcC, lblProof, c.th)) {
 		return nil, nil, fmt.Errorf("bad_proof: %w", ErrBadProof)
 	}
