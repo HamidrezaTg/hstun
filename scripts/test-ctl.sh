@@ -144,6 +144,12 @@ newport=$((base + 40))
 "$T/bin/hstun-ctl" edit --yes --port "$newport" >"$T/edit.log" 2>&1 || { cat "$T/edit.log"; fail "edit"; }
 grep -q "$newport" "$T/etc/hstun/server.toml" || fail "edit did not change the port"
 ok "edit applies a new port"
+if "$T/bin/hstun-ctl" edit --yes --min-protocol 4 >/dev/null 2>&1; then fail "edit accepted --min-protocol 4"; fi
+"$T/bin/hstun-ctl" edit --yes --min-protocol 3 >"$T/edit-mp.log" 2>&1 || { cat "$T/edit-mp.log"; fail "edit --min-protocol 3"; }
+grep -q '^min_protocol = 3$' "$T/etc/hstun/server.toml" || fail "edit did not write min_protocol = 3"
+"$T/bin/hstun" check -config "$T/etc/hstun/server.toml" -mode server >/dev/null || fail "server.toml with min_protocol is invalid"
+"$T/bin/hstun-ctl" edit --yes --min-protocol 2 >/dev/null 2>&1 || fail "edit --min-protocol 2"
+ok "edit --min-protocol 3|2 writes it, 4 is refused"
 before=$(sum "$T/etc/hstun/server.toml")
 if HSTUN_TEST_HEALTH=fail "$T/bin/hstun-ctl" edit --yes --port "$((base + 41))" >"$T/edit2.log" 2>&1; then fail "edit reported success on an unhealthy tunnel"; fi
 [ "$(sum "$T/etc/hstun/server.toml")" = "$before" ] || fail "edit did not restore the previous settings"
@@ -223,6 +229,8 @@ grep -q '^user_master_files = \[' "$T/etc/hstun/server.toml" && grep -q '^enable
 restart_server
 ./install.sh entry --yes --name ue --join "$ucode" --forward-listen "127.0.0.1:$((base + 40))" >"$T/ue.log" 2>&1 || { cat "$T/ue.log"; fail "entry from a user code"; }
 grep -q '^user_token  = "ff01' "$T/etc/hstun-ue/client.toml" || fail "the entry did not keep the user token"
+echo "${ucode#hstun-pair:}" | base64 -d | grep -Eq '^hello_key=[0-9a-f]{64}$' || fail "the user's code has no hello_key"
+grep -Eq '^hello_key   = "[0-9a-f]{64}"$' "$T/etc/hstun-ue/client.toml" || fail "the entry did not keep the hello key"
 "$T/bin/hstun" client -config "$T/etc/hstun-ue/client.toml" >"$T/ue-client.log" 2>&1 & upid=$!; pids+=("$upid")
 uadmin=$(sed -n 's/^admin_listen = "\(.*\)"/\1/p' "$T/etc/hstun-ue/client.toml")
 usess() { curl -s -m 2 "http://$uadmin/stats" 2>/dev/null | grep -o '"id":' | wc -l; }
@@ -231,7 +239,9 @@ for _ in $(seq 1 30); do [ "$(usess)" -ge 1 ] && break; sleep 0.5; done
 "$T/bin/hstun-ctl" --name ue test >"$T/uetest.log" 2>&1 || { cat "$T/uetest.log"; fail "test through the user's tunnel"; }
 "$T/bin/hstun-ctl" user list >"$T/ulist.log" 2>&1 && grep -Eq '^[0-9a-f]{12} +phone1 .* 50 +active$' "$T/ulist.log" || { cat "$T/ulist.log"; fail "user list"; }
 if "$T/bin/hstun-ctl" user add phone1 --yes >/dev/null 2>&1; then fail "a second active user with the same name was added"; fi
-ok "user add: own key and code, the SOCKS exit and user keys switched on, an entry connects with it"
+for _ in $(seq 1 20); do curl -s -m 2 "http://$uadmin/stats" 2>/dev/null | grep -q '"id":' && break; sleep 0.5; done
+grep -q 'proto=3' "$T/ue-client.log" || { tail "$T/ue-client.log"; fail "the user's session did not use protocol 3"; }
+ok "user add: own key and code (with hello key), the SOCKS exit and user keys switched on, an entry connects with it over protocol 3"
 "$T/bin/hstun-ctl" user add phone2 --connect "104.16.0.1:443,104.21.43.22:443" --yes >"$T/uadd2.log" 2>&1 || { cat "$T/uadd2.log"; fail "user add --connect"; }
 ucode2=$(grep -o 'hstun-pair:[A-Za-z0-9+/=]*' "$T/uadd2.log" | head -1)
 echo "${ucode2#hstun-pair:}" | base64 -d | grep -qx 'connect=104.16.0.1:443,104.21.43.22:443' || fail "user add --connect did not put the edges into the code"
