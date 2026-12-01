@@ -46,6 +46,10 @@ import java.time.format.DateTimeFormatter
 /** The app's version: set by the build (from androidApp/build.gradle.kts, the one PTunnel version). */
 val appVersion: String = System.getProperty("ptunnel.version") ?: "dev"
 
+/** Closes the app the way the window's close button does; set once the window exists (the updater calls it). */
+@Volatile
+private var quitApp: () -> Unit = {}
+
 fun main() {
     val strings = XmlStrings()
     S.impl = strings
@@ -66,6 +70,7 @@ fun main() {
         pasteText = {
             runCatching { Toolkit.getDefaultToolkit().systemClipboard.getData(DataFlavor.stringFlavor) as String }.getOrNull()
         },
+        updates = DesktopUpdates(quit = { quitApp() }),
     )
     val slots = AppSlots(
         control = { remember { TunnelControl(start = { Tunnel.start(it) }, stop = { Tunnel.stop() }) } },
@@ -78,6 +83,12 @@ fun main() {
     application {
         var screen by remember { mutableStateOf<Screen>(Screen.Home) }
         val state = rememberWindowState(size = DpSize(460.dp, 820.dp))
+        LaunchedEffect(Unit) {
+            quitApp = {
+                Tunnel.shutdown()
+                exitApplication()
+            }
+        }
         Window(
             onCloseRequest = {
                 Tunnel.shutdown()

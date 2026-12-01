@@ -53,12 +53,19 @@ object Tunnel {
     fun start(p: Profile) {
         scope.launch {
             lock.withLock {
+                // a profile switch: stopLocked ends the old tunnel (and its "switching" mark); the new start keeps the mark
+                val switching = CoreState.status.value.switchingTo
                 stopLocked()
                 CoreState.setPhase(Phase.STARTING, p.id)
+                if (switching != null) CoreState.setSwitching(switching)
                 if (p.mode == Mode.VPN) AppState.vpnAlive.value = true else AppState.proxyAlive.value = true
                 try {
                     if (p.mode == Mode.VPN) {
-                        DesktopCore.startVpn(p.coreJson())
+                        // the core also serves a SOCKS5 for this app alone: the update check goes through the tunnel with it
+                        val creds = ProxyCredentials.random()
+                        DesktopCore.startVpn(p.coreJson(creds))
+                        val port = runCatching { DesktopCore.socksPort() }.getOrDefault(0)
+                        AppState.internalSocks.value = if (port > 0) ProxySession(port, user = creds.user, pass = creds.pass) else null
                         CoreState.addLog("vpn up: ${p.name}")
                     } else {
                         // new credentials for every session: other programs cannot use the SOCKS5 (audit F3-02)
@@ -110,5 +117,6 @@ object Tunnel {
         AppState.vpnAlive.value = false
         AppState.proxyAlive.value = false
         AppState.proxy.value = null
+        AppState.internalSocks.value = null
     }
 }

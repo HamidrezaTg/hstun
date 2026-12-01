@@ -5,6 +5,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonArray
+import org.ptunnel.shared.core.AppState
+import org.ptunnel.shared.core.CoreState
+import org.ptunnel.shared.core.Phase
+import org.ptunnel.shared.core.Switcher
 
 /**
  * Where the profiles live. The blob is the profile list as JSON; the backend encrypts it (Android: an AES-GCM key in
@@ -79,6 +83,22 @@ object Store {
         list.add(index.coerceIn(0, list.size), p)
         save(list)
         if (select || _selected.value == null) select(p.id)
+    }
+
+    /**
+     * The user picks a profile in the list. Besides selecting it, a tunnel that is up (or showing a failure with its
+     * service still there) reconnects to the new profile, so the tunnel never stays on the old one.
+     */
+    fun choose(id: String) {
+        select(id)
+        val p = _profiles.value.firstOrNull { it.id == id } ?: return
+        val st = CoreState.status.value
+        val there = AppState.vpnAlive.value || AppState.proxyAlive.value
+        val busy = st.phase != Phase.STOPPED && st.phase != Phase.STOPPING
+        if (!there || !busy || st.profileId == p.id) return
+        CoreState.setSwitching(p.name)
+        CoreState.addLog("switching to ${p.name}")
+        Switcher.restart?.invoke(p)
     }
 
     fun select(id: String?) {

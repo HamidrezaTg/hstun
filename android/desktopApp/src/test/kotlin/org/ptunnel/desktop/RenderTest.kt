@@ -14,6 +14,10 @@ import org.ptunnel.shared.core.TunnelControl
 import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.Store
+import org.ptunnel.shared.update.InstallResult
+import org.ptunnel.shared.update.Release
+import org.ptunnel.shared.update.ReleaseAsset
+import org.ptunnel.shared.update.UpdateBackend
 import org.ptunnel.shared.ui.AppSlots
 import org.ptunnel.shared.ui.PTunnelApp
 import org.ptunnel.shared.ui.PTunnelTheme
@@ -34,6 +38,17 @@ class RenderTest {
         override fun scanEdges(profileJson: String) = JsonObject(emptyMap())
     }
 
+    /** An updater that finds nothing and touches no network. */
+    private object FakeUpdates : UpdateBackend {
+        override var autoCheck = true
+        override var lastCheckMs = 0L
+        override fun nowMs() = 0L
+        override fun pickAsset(r: Release): ReleaseAsset? = null
+        override fun fetchText(url: String, maxBytes: Int) = "[]"
+        override fun download(asset: ReleaseAsset, sha256: String, progress: (Long, Long) -> Unit, cancelled: () -> Boolean) {}
+        override fun install() = InstallResult.STARTED
+    }
+
     @Test
     fun everyScreenDraws() {
         for (lang in listOf("en", "fa")) {
@@ -47,6 +62,15 @@ class RenderTest {
                 control = { TunnelControl({}, {}) },
                 vpnLabel = { "VPN" },
             )
+            // the About screen with the update section, in a state that shows a release
+            val withUpdates = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null }, FakeUpdates)
+            ImageComposeScene(460, 820) {
+                PTunnelTheme {
+                    CompositionLocalProvider(LocalPlatform provides withUpdates) {
+                        PTunnelApp(Screen.About, go = {}, onBack = {}, slots = slots)
+                    }
+                }
+            }.use { it.render() }
             for (s in listOf(Screen.Home, Screen.Profiles, Screen.Import("hstun-pair:x"), Screen.Edit(p.id), Screen.Logs, Screen.About)) {
                 ImageComposeScene(460, 820) {
                     PTunnelTheme {

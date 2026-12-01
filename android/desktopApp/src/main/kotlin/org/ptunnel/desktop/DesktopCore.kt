@@ -64,6 +64,9 @@ object DesktopCore : CoreApi {
         return portOf(info.str("socks")) to portOf(info.str("http"))
     }
 
+    /** The port of the core's SOCKS5 (the proxy mode's, or the VPN mode's internal one); 0 when there is none. */
+    fun socksPort(): Int = portOf(requireObject(s(lib.ptn_proxy_info())).str("socks"))
+
     /** VPN mode (Windows, administrator). Throws with the core's message. */
     fun startVpn(profileJson: String) {
         val opts = buildJsonObject {

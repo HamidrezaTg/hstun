@@ -93,7 +93,7 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl,
         Text(
             when (phase) {
                 Phase.STOPPED -> str("state_stopped")
-                Phase.STARTING, Phase.CONNECTING -> str("state_connecting")
+                Phase.STARTING, Phase.CONNECTING -> status.switchingTo?.let { str("state_switching", it) } ?: str("state_connecting")
                 Phase.CONNECTED -> str("state_connected")
                 Phase.STOPPING -> str("state_stopping")
                 Phase.FAILED -> str("state_failed") + (status.error?.let { ": $it" } ?: "")

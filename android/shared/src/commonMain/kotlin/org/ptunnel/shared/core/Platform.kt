@@ -5,6 +5,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.serialization.json.JsonObject
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.update.UpdateBackend
 
 /** The Go core as the shared screens use it (Android: gomobile binding; desktop: ptunnel-core.dll through JNA). */
 interface CoreApi {
@@ -69,6 +70,8 @@ class Platform(
      * would show the "pasted from clipboard" notice each time); null = use [pasteText].
      */
     val pasteIfNew: (() -> String?)? = null,
+    /** The in-app updater; null where an app must not update itself (the F-Droid build). */
+    val updates: UpdateBackend? = null,
 )
 
 /** A QR code: [size] x [size] modules, row by row. */

@@ -16,6 +16,7 @@
     <string name="state_stopped">Not connected</string>
     <string name="state_connecting">Connecting…</string>
     <string name="state_connected">Connected</string>
+    <string name="state_switching">Switching to %1$s…</string>
     <string name="state_stopping">Disconnecting…</string>
     <string name="state_failed">Could not connect</string>
     <string name="stat_carrier">Carrier: %1$s</string>
@@ -91,6 +92,7 @@
     <string name="about_text">PTunnel connects to an hstun exit with your own pair code. It has no servers of its own, collects nothing and sends nothing anywhere else.</string>
     <string name="licenses_title">Licenses</string>
     <string name="channel_tunnel">Tunnel status</string>
+    <string name="notif_switching">Switching to %1$s…</string>
     <string name="notif_connected">Connected · %1$s · %2$d session(s)</string>
     <string name="udp">UDP (DNS, calls, games)</string>
     <string name="udp_auto">Automatic: when the server allows it</string>
@@ -117,4 +119,28 @@
     <string name="scan_none">No address answered. Try another network, or ask for a list.</string>
     <string name="scan_failed">The test failed: %1$s</string>
     <string name="use_suggested">Use the suggested addresses</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_checking">Checking for a new version…</string>
+    <string name="update_up_to_date">PTunnel %1$s is the newest version.</string>
+    <string name="update_available">Version %1$s is available (%2$s)</string>
+    <string name="update_download">Download and install</string>
+    <string name="update_downloading">Downloading %1$s: %2$s of %3$s</string>
+    <string name="update_ready">Version %1$s is downloaded and checked. The installer opens now.</string>
+    <string name="update_ready_tap">Version %1$s is downloaded and checked. Tap the button to install it.</string>
+    <string name="update_err_nofile">The downloaded file is gone (%1$s). Download it again.</string>
+    <string name="update_install">Open the installer again</string>
+    <string name="update_need_permission">To install the update, allow PTunnel to install apps in Android settings (Install unknown apps), then come back and tap the button below.</string>
+    <string name="update_open_settings">Open the setting</string>
+    <string name="update_auto">Check for updates once a day</string>
+    <string name="update_hint">The check asks github.com for the newest release (through the tunnel when it is connected, so it works where GitHub is blocked) and sends nothing else. The file is checked against the release\'s SHA256SUMS before it is installed.</string>
+    <string name="update_err_network">Could not reach GitHub (%1$s). Connect the tunnel and try again.</string>
+    <string name="update_err_http">GitHub answered with an error: %1$s</string>
+    <string name="update_err_parse">The list of releases could not be read.</string>
+    <string name="update_err_noasset">Version %1$s has no file for this device.</string>
+    <string name="update_err_nosum">The release has no checksum for %1$s, so the file is not downloaded.</string>
+    <string name="update_err_sha">The downloaded file does not match its checksum (%1$s). It was deleted.</string>
+    <string name="update_err_size">The downloaded file has the wrong size (%1$s). It was deleted.</string>
+    <string name="update_err_signature">The update is not signed by the same key as this app (%1$s). It was not installed.</string>
+    <string name="update_err_proxy">The tunnel refused the connection to GitHub (%1$s).</string>
+    <string name="update_err_cancelled">Cancelled.</string>
 </resources>

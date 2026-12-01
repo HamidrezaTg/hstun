@@ -11,10 +11,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import org.ptunnel.shared.core.LocalPlatform
+import org.ptunnel.shared.core.Switcher
 import org.ptunnel.shared.core.TunnelControl
 import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.update.Updates
 
 sealed interface Screen {
     data object Home : Screen
@@ -58,6 +63,14 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
         Screen.About -> str("about")
     }
     val control = slots.control()
+    // the automatic update check, at most once a day (the backend is null in the F-Droid build)
+    val pf = LocalPlatform.current
+    LaunchedEffect(Unit) { pf.updates?.let { Updates.checkIfDue(it, pf.io, pf.appVersion) } }
+    // picking another profile while connected reconnects to it (Store.choose)
+    DisposableEffect(control) {
+        Switcher.restart = { control.start(it) }
+        onDispose { Switcher.restart = null }
+    }
     Scaffold(
         topBar = {
             TopAppBar(

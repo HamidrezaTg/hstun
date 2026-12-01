@@ -32,7 +32,7 @@ object Notifications {
         val text = when (s.phase) {
             Phase.CONNECTED -> ctx.getString(R.string.notif_connected, s.carrier, s.sessions)
             Phase.FAILED -> s.error ?: ctx.getString(R.string.state_failed)
-            else -> ctx.getString(R.string.state_connecting)
+            else -> if (s.switchingTo != null) ctx.getString(R.string.notif_switching, s.switchingTo) else ctx.getString(R.string.state_connecting)
         }
         return NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_tile)

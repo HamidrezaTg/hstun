@@ -38,6 +38,12 @@ The shared screens look their strings up by Android resource name (`str("stat_ca
   blocked, the speeds, and one suggestion (try the chunk carrier, try another network, check the code); `mobile.ProbeSummary`.
 - **Exit IP:** "Show my exit IP" while connected: one HTTPS request to `api.ipify.org` through the tunnel, only when tapped.
 - **Carrier:** default (the code's), automatic (ws, then http, then chunk), or one fixed; chunk is the one that crosses Cloudflare.
+- **Updates:** About has "Check for updates" and an automatic check at most once a day (a setting, on by default). It reads the
+  newest `ptunnel-X.Y.Z` release from GitHub (through the tunnel when it is connected, with the tunnel's SOCKS5 and its session
+  password; in VPN mode the core serves a second, internal SOCKS5 for the app alone), shows the notes and size, downloads the APK
+  for the device's ABI (or the Windows MSI) and `SHA256SUMS`, checks the SHA-256 and, on Android, that the APK is signed with the
+  installed app's certificate, then opens the system installer (Windows: `msiexec /i`, and the app quits). Android asks once to
+  allow "install unknown apps" for PTunnel. The F-Droid build (`-Pptunnel.fdroid=true`) has none of this.
 - **System:** foreground notification with Disconnect, Quick Settings tile, always-on VPN, reconnect on a network change. The tile and
   the home screen take their state from the services actually running, so they are right after Android killed or restarted the app.
 - **Battery:** the core is polled every second only while the app is on screen (or for 30 s while connecting); otherwise every 10 s,
@@ -65,7 +71,7 @@ gradle -p android :androidApp:assembleDebug
 ## Releases and signing
 
 Tag `ptunnel-X.Y.Z` (or `ptunnel-X.Y.Z-test1` for a pre-release) to publish APKs: `.github/workflows/android-release.yml` builds the
-Go library and the app and attaches `PTunnel-X.Y.Z-arm64.apk`, `-armv7`, `-x86_64`, `-universal`, the Windows `PTunnel-X.Y.Z.msi`
+Go library and the app and attaches `PTunnel-X.Y.Z-arm64-v8a.apk`, `-armeabi-v7a`, `-x86_64`, `-universal` (the Android ABI names; releases up to 0.5.1 have `-arm64` and `-armv7`), the Windows `PTunnel-X.Y.Z.msi`
 (job `windows`) and `SHA256SUMS`, with build provenance. `X.Y.Z` must equal `versionName` in `androidApp/build.gradle.kts` (the
 desktop app takes its version from there too); bump `versionCode` there with every release.
 

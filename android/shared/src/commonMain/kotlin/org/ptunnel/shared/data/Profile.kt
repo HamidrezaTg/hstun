@@ -57,7 +57,10 @@ data class Profile(
     /** Desktop, proxy mode: point the Windows system proxy at this profile's proxies while connected. */
     val systemProxy: Boolean = false,
 ) {
-    /** The profile JSON the Go core reads (mobile/mobile.go); [creds] are the proxy mode's for this session. */
+    /**
+     * The profile JSON the Go core reads (mobile/mobile.go); [creds] are the SOCKS5's for this session: the proxy mode's
+     * own, or in VPN mode the core's internal SOCKS5 (random port, these credentials) that the update check goes through.
+     */
     fun coreJson(creds: ProxyCredentials? = null): String = buildJsonObject {
         put("code", code)
         if (carrier.isNotEmpty()) put("carrier", carrier)
@@ -66,7 +69,8 @@ data class Profile(
         if (dns.isNotEmpty()) put("dns", dns)
         if (connect.isNotEmpty()) put("connect", connect)
         if (mode == Mode.PROXY) put("proxy_listen", "127.0.0.1:$proxyPort")
-        if (mode == Mode.PROXY && creds != null) { put("proxy_user", creds.user); put("proxy_pass", creds.pass) }
+        else if (creds != null) put("proxy_listen", "127.0.0.1:0")
+        if (creds != null) { put("proxy_user", creds.user); put("proxy_pass", creds.pass) }
         if (udp != UDP_AUTO) put("udp", udp)
         if (quic != QUIC_BLOCK) put("quic", quic)
     }.toString()
