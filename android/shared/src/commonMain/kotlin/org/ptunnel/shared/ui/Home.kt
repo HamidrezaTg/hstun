@@ -131,6 +131,7 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl,
             return@Column
         }
         ProfileCard(profile, onClick = { go(Screen.Profiles) })
+        PoolStatusCard()
         ConnectButton(phase, alive, onClick = { if (alive) control.stop() else control.start(profile) })
         Text(
             when (phase) {

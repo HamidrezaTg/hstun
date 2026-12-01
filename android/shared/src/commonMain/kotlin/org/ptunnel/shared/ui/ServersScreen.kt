@@ -272,6 +272,7 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
             // headers only when something comes from a subscription
             val headers = groups.any { it.sub != null }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(Space.s)) {
+                item(key = "pools") { PoolsSection(usable, control, go) }
                 for (g in groups) {
                     if (headers) item(key = "group:" + (g.sub?.id ?: "manual")) { GroupHeader(g) }
                     items(g.profiles, key = { it.id }) { p ->
