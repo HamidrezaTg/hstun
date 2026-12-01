@@ -503,20 +503,23 @@ func (c counted) Write(p []byte) (int, error) {
 // dialCarrier opens one carrier session, runs the handshake and seals the
 // stream with the session key. raw is the carrier conn under the seal.
 func (c *Client) dialCarrier(ctx context.Context, name string) (seal.Conn, error) {
-	s, _, err := c.dialCarrierRaw(ctx, name)
+	s, _, _, err := c.dialCarrierRaw(ctx, name)
 	return s, err
 }
 
-func (c *Client) dialCarrierRaw(ctx context.Context, name string) (seal.Conn, net.Conn, error) {
-	s, raw, err := c.dialCarrierOnce(ctx, name)
+// dialCarrierRaw also returns the handshake version that was used.
+func (c *Client) dialCarrierRaw(ctx context.Context, name string) (seal.Conn, net.Conn, int, error) {
+	s, raw, v, err := c.dialCarrierOnce(ctx, name)
 	if err != nil {
 		// the errors carry the dialed URL, whose path is a secret (see redact.go)
-		return nil, nil, redactErr(err, c.opts.WSPath, c.opts.HTTPPath)
+		return nil, nil, 0, redactErr(err, c.opts.WSPath, c.opts.HTTPPath)
 	}
-	return s, raw, nil
+	return s, raw, v, nil
 }
 
-func (c *Client) dialCarrierOnce(ctx context.Context, name string) (seal.Conn, net.Conn, error) {
+// dialVersion is one dial with a hello of the given version; skew shifts the hello's
+// timestamp and tap, when set, collects the Date header of the exit's answer.
+func (c *Client) dialVersion(ctx context.Context, name string, ver int, skew time.Duration, tap *dateTap) (seal.Conn, net.Conn, int, error) {
 	dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	var conn net.Conn
@@ -524,20 +527,27 @@ func (c *Client) dialCarrierOnce(ctx context.Context, name string) (seal.Conn, n
 	var err error
 	opts := c.opts
 	opts.Chunk = name == "chunk"
+	opts.Hello = carrier.HelloOptions{Version: ver, Key: c.helloKey()}
+	if skew != 0 {
+		opts.Hello.Now = func() time.Time { return time.Now().Add(skew) }
+	}
+	if tap != nil {
+		opts.Hello.OnDate = tap.observe
+	}
 	if name == "http" || name == "chunk" {
 		conn, sk, err = httpmode.Dial(dctx, opts, c.key, c.helloName())
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 	} else {
 		if conn, err = ws.Dial(dctx, opts); err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-		res, err := proto.ClientHandshake(conn, c.key, proto.CarrierWS, c.helloName())
+		res, err := proto.ClientHandshakeConfig(conn, c.key, proto.ClientConfig{Carrier: proto.CarrierWS, Name: c.helloName(), Version: ver, HelloKey: opts.Hello.Key, Now: opts.Hello.Now})
 		if err != nil {
 			_ = conn.Close()
-			return nil, nil, fmt.Errorf("handshake: %w", err)
+			return nil, nil, 0, fmt.Errorf("handshake: %w", err)
 		}
 		_ = conn.SetDeadline(time.Time{})
 		sk = res.SessionKey
@@ -545,14 +555,14 @@ func (c *Client) dialCarrierOnce(ctx context.Context, name string) (seal.Conn, n
 	sealed, err := seal.Wrap(conn, sk, true)
 	if err != nil {
 		_ = conn.Close()
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	pad := c.cfg.Client.Padding
 	if pad == "" {
 		pad = seal.PadLight
 	}
 	sealed.SetPadding(pad)
-	return sealed, conn, nil
+	return sealed, conn, ver, nil
 }
 
 // sessResult is what one session run reports to its slot.
@@ -565,7 +575,7 @@ type sessResult struct {
 // session runs one carrier session on the carrier the picker named.
 func (c *Client) session(ctx context.Context, slot int, name string) (res sessResult, err error) {
 	_, changed := c.pick.current()
-	sealed, raw, err := c.dialCarrierRaw(ctx, name)
+	sealed, raw, hv, err := c.dialCarrierRaw(ctx, name)
 	if err != nil {
 		res.end.Reason = carrier.EndDialFailed
 		return res, err
@@ -611,7 +621,7 @@ func (c *Client) session(ctx context.Context, slot int, name string) (res sessRe
 		}
 	}
 	role := c.cfg.Client.Role
-	args := []any{"slot", slot, "carrier", name, "role", role}
+	args := []any{"slot", slot, "carrier", name, "role", role, "proto", hv}
 	if e := c.opts.Edges; e != nil {
 		args = append(args, "edge", e.Pick())
 	}

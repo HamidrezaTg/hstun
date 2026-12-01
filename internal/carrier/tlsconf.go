@@ -73,6 +73,33 @@ type Options struct {
 	// Resolver, when set, looks up the server name instead of the system
 	// resolver (a device whose system DNS goes through the tunnel itself).
 	Resolver *net.Resolver
+
+	// Hello says what the handshake's hello contains (see HelloOptions).
+	Hello HelloOptions
+}
+
+// HelloOptions steers the client's handshake from outside the carriers.
+type HelloOptions struct {
+	// Version is 0 or 3 for a v3 hello, 2 for a legacy v2 hello.
+	Version int
+	// Key is the per-master hello key of a per-user client (nil: none).
+	Key []byte
+	// Now is the clock of the hello's timestamp (nil: time.Now).
+	Now func() time.Time
+	// OnDate hears the Date header of the exit's (or its front's) answer to the hello
+	// request or the websocket upgrade, with the local time it arrived at: the client
+	// measures a wrong device clock with it.
+	OnDate func(server, local time.Time)
+}
+
+// ObserveDate passes a response's Date header to OnDate, if both exist.
+func (h HelloOptions) ObserveDate(hdr http.Header) {
+	if h.OnDate == nil {
+		return
+	}
+	if d, err := http.ParseTime(hdr.Get("Date")); err == nil {
+		h.OnDate(d, time.Now())
+	}
 }
 
 // UseHTTP2 reports whether the http and chunk carriers offer h2.

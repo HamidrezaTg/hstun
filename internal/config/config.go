@@ -3,6 +3,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -91,6 +92,16 @@ type ServerSection struct {
 
 	// DisableProbe refuses the measuring streams of `hstun probe` (exit role).
 	DisableProbe bool `toml:"disable_probe"`
+
+	// MinProtocol is the oldest handshake version the server accepts: 2 (the default, also
+	// 0.9.x clients) or 3 (refuse the v2 hello, which has no authentication and no forward
+	// secrecy; set it once every client is 0.10 or later). A refused hello gets the same
+	// answer as a missing path.
+	MinProtocol int `toml:"min_protocol"`
+	// HelloWindow is how far a v3 hello's timestamp may be from this server's clock
+	// (default 120s, range 10s..1h). A client with a wrong clock corrects itself from the
+	// server's Date header; this is the bound for those that cannot.
+	HelloWindow string `toml:"hello_window"`
 
 	// UDP through the SOCKS exit ([socks_exit] udp), per key or user; 0 = off.
 	MaxUDPAssocsPerKey int `toml:"max_udp_assocs_per_key"` // UDP associations open at once
@@ -209,6 +220,15 @@ type ClientSection struct {
 
 	// DisableProbe refuses the measuring streams of `hstun probe` (exit role).
 	DisableProbe bool `toml:"disable_probe"`
+
+	// MinProtocol is the oldest handshake this client uses: 2 (the default) tries v3 and
+	// falls back to v2 against an exit that does not know it; 3 never falls back (it
+	// refuses to talk to an exit that cannot do v3, and a downgrade by a middlebox).
+	MinProtocol int `toml:"min_protocol"`
+	// HelloKey (64 hex characters) is the per-master hello key of a per-user client
+	// (`hstun hello-key`, a `hello_key` line in a pair code): with it the user token is
+	// sealed in the hello, without it the token travels in clear inside the authenticated hello.
+	HelloKey string `toml:"hello_key"`
 }
 
 type SocksExit struct {
@@ -345,6 +365,14 @@ func (f *ServerFile) validate() error {
 	}
 	if err := checkPadding("server", s.Padding); err != nil {
 		return err
+	}
+	if err := checkMinProtocol("server", s.MinProtocol); err != nil {
+		return err
+	}
+	if s.HelloWindow != "" {
+		if d, err := time.ParseDuration(s.HelloWindow); err != nil || d < 10*time.Second || d > time.Hour {
+			return fmt.Errorf("server: hello_window must be a duration from 10s to 1h, got %q", s.HelloWindow)
+		}
 	}
 	for _, c := range s.AllowFrom {
 		if _, _, err := net.ParseCIDR(c); err != nil {
@@ -568,6 +596,14 @@ func (f *ClientFile) validate() error {
 	if err := checkPadding("client", c.Padding); err != nil {
 		return err
 	}
+	if err := checkMinProtocol("client", c.MinProtocol); err != nil {
+		return err
+	}
+	if c.HelloKey != "" {
+		if b, err := hex.DecodeString(c.HelloKey); err != nil || len(b) != auth.KeyLen {
+			return errors.New("client: hello_key must be 64 hex characters")
+		}
+	}
 	if c.RealtimeSession != "" && c.RealtimeSession != "on" && c.RealtimeSession != "off" {
 		return fmt.Errorf("client: realtime_session must be on or off, got %q", c.RealtimeSession)
 	}
@@ -584,6 +620,14 @@ func (f *ClientFile) validate() error {
 	}
 	if err := validateRole(c.Role, f.Forward, f.Socks, f.SocksExit); err != nil {
 		return fmt.Errorf("client: %w", err)
+	}
+	return nil
+}
+
+// checkMinProtocol validates min_protocol (0 means the default, 2).
+func checkMinProtocol(who string, v int) error {
+	if v != 0 && v != 2 && v != 3 {
+		return fmt.Errorf("%s: min_protocol must be 2 or 3, got %d", who, v)
 	}
 	return nil
 }

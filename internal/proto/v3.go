@@ -12,6 +12,7 @@ package proto
 // salted with the transcript hash, so a PSK that leaks later does not open recorded sessions.
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
@@ -21,6 +22,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
 	"time"
 
 	"hstun/internal/auth"
@@ -91,6 +93,16 @@ type NoAnswerError struct{ Err error }
 
 func (e *NoAnswerError) Error() string { return "no answer to the hello: " + e.Err.Error() }
 func (e *NoAnswerError) Unwrap() error { return e.Err }
+
+// Clean reports that the peer answered or closed (a 404, an end of stream) rather than
+// that nothing came before a deadline: only a clean refusal says "this exit does not do v3".
+func (e *NoAnswerError) Clean() bool {
+	var ne net.Error
+	if errors.As(e.Err, &ne) && ne.Timeout() {
+		return false
+	}
+	return !errors.Is(e.Err, context.DeadlineExceeded) && !errors.Is(e.Err, context.Canceled)
+}
 
 type helloV3 struct {
 	Carrier, KeyID, Flags byte

@@ -183,3 +183,12 @@ func UserHelloKey(master []byte) []byte {
 	k, _ := hkdf.Key(sha256.New, master, nil, labelUserHelloKey, 32)
 	return k
 }
+
+// ParseHexKey decodes a 64-character hex key.
+func ParseHexKey(s string) ([]byte, error) {
+	b, err := hex.DecodeString(strings.TrimSpace(s))
+	if err != nil || len(b) != KeyLen {
+		return nil, fmt.Errorf("key must be %d bytes of hex", KeyLen)
+	}
+	return b, nil
+}

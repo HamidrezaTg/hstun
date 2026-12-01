@@ -49,6 +49,8 @@ type Session struct {
 	// opened them for that (it announces proto.CapRealtime), and no other stream goes
 	// to them. On an exit the flag records that the entry announced it.
 	Realtime atomic.Bool
+	// Proto is the handshake version the session was set up with (2 or 3).
+	Proto int
 }
 
 // Hub tracks live tunnel sessions and opens streams on the least loaded one.
@@ -144,6 +146,8 @@ type SessionInfo struct {
 	User    string    `json:"user,omitempty"`
 	// Realtime: a session only for realtime UDP associations (calls).
 	Realtime bool `json:"realtime,omitempty"`
+	// Proto is the handshake version (2 or 3).
+	Proto int `json:"proto,omitempty"`
 }
 
 // Snapshot lists live sessions.
@@ -160,7 +164,7 @@ func (h *Hub) Snapshot() []SessionInfo {
 		if s.User != nil {
 			u = s.User.IDHex()
 		}
-		out = append(out, SessionInfo{s.id, s.Name, c, s.IP, s.Since, s.Mux.NumStreams(), s.Padding != nil && s.Padding(), u, s.Realtime.Load()})
+		out = append(out, SessionInfo{s.id, s.Name, c, s.IP, s.Since, s.Mux.NumStreams(), s.Padding != nil && s.Padding(), u, s.Realtime.Load(), s.Proto})
 	}
 	return out
 }
