@@ -23,11 +23,68 @@ class StringsTest {
         sequenceOf(File("../shared/src")).flatMap { it.walkTopDown() }.filter { it.extension == "kt" }
             .forEach { f -> literal.findAll(f.readText()).forEach { used.add(it.groupValues[1]) } }
         assertTrue(used.size > 80, "found only ${used.size} keys")
-        for (loc in listOf(Locale.ENGLISH, Locale.forLanguageTag("fa"))) {
+        for (loc in locales) {
             val s = XmlStrings(loc)
             val missing = used.filter { s.get(it) == it }
             assertEquals(emptyList(), missing, "missing in $loc")
         }
+    }
+
+    private val locales = listOf("en", "fa", "ar", "tr", "ru", "zh-CN").map { Locale.forLanguageTag(it) }
+    private val dirs = listOf("values-fa", "values-ar", "values-tr", "values-ru", "values-zh-rCN")
+
+    /** Format specifiers of a string as (argument number, conversion): %1$s and %d are told apart from literal text; %% is not one. */
+    private fun placeholders(s: String): List<Pair<Int, Char>> {
+        var next = 1
+        return Regex("""%(?:(\d+)\$)?[-#+ 0,(]*\d*(?:\.\d+)?([a-zA-Z%])""").findAll(s).mapNotNull { m ->
+            val conv = m.groupValues[2][0]
+            if (conv == '%') null else ((m.groupValues[1].toIntOrNull() ?: next++) to conv)
+        }.sortedBy { it.first }.toList()
+    }
+
+    /** Every language has exactly the keys of English (none missing, none left over) with the same placeholders per key. */
+    @Test
+    fun everyLanguageHasEveryKeyWithTheSamePlaceholders() {
+        for (base in listOf("strings/android", "strings/desktop")) {
+            val en = XmlStrings.load("/$base/values/strings.xml")
+            assertTrue(en.size > 20, "no English strings in $base")
+            for (d in dirs) {
+                val other = XmlStrings.load("/$base/$d/strings.xml")
+                assertEquals(emptyList(), (en.keys - other.keys).sorted(), "$base/$d lacks keys")
+                assertEquals(emptyList(), (other.keys - en.keys).sorted(), "$base/$d has keys English does not")
+                for ((k, v) in en) {
+                    val t = other.getValue(k)
+                    assertTrue(t.isNotBlank(), "$base/$d $k is empty")
+                    assertEquals(placeholders(v), placeholders(t), "$base/$d $k: placeholders differ ($t)")
+                    // every translation must format without throwing, with the arguments of the English one
+                    val args = placeholders(v).map { if (it.second in "dxX") 7L else if (it.second in "fFeEgG") 1.5 else "x" }
+                    java.util.Formatter(java.util.Locale.ROOT).format(t, *args.toTypedArray())
+                }
+            }
+        }
+    }
+
+    /** The product names stay as they are in every language that mentions them in English. */
+    @Test
+    fun productNamesStay() {
+        val en = XmlStrings.load("/strings/android/values/strings.xml")
+        for (d in dirs) {
+            val other = XmlStrings.load("/strings/android/$d/strings.xml")
+            for (name in listOf("PTunnel", "hstun", "Cloudflare", "VPN", "SOCKS5")) {
+                for ((k, v) in en) if (v.contains(name)) assertTrue(other.getValue(k).contains(name), "$d $k lost $name")
+            }
+        }
+    }
+
+    @Test
+    fun rightToLeftLanguages() {
+        assertTrue(XmlStrings(Locale.forLanguageTag("fa")).rtl)
+        assertTrue(XmlStrings(Locale.forLanguageTag("ar")).rtl)
+        assertTrue(listOf("en", "tr", "ru", "zh-CN").none { XmlStrings(Locale.forLanguageTag(it)).rtl })
+        assertEquals("values-zh-rCN", XmlStrings.valuesDir(Locale.forLanguageTag("zh-CN")))
+        assertEquals(null, XmlStrings.valuesDir(Locale.ENGLISH))
+        // a language that is not ours falls back to English
+        assertEquals(XmlStrings(Locale.ENGLISH).get("connect"), XmlStrings(Locale.forLanguageTag("de")).get("connect"))
     }
 
     @Test

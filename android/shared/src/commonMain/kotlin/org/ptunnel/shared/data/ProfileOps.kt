@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonObject
+import kotlin.math.roundToInt
 
 /** How fast a profile's exit answered: [ms] (the handshake time), or [error]; [testing] while the test runs. */
 data class LatencyResult(val ms: Int? = null, val error: String? = null, val testing: Boolean = false)
@@ -53,16 +54,26 @@ object Latencies {
     }
 }
 
+/** The order of the server list after the favourites: as saved, fastest download first, or lowest ping first. */
+enum class SortMode { SAVED, SPEED, PING }
+
+/** A speed compared at the precision the screens show it: 12.31 and 12.34 Mbit/s are a tie, and ping decides. */
+private fun speedKey(r: SpeedResult?): Int = if (r != null && r.ok) (r.downMbit * 10).roundToInt() else -1
+
 /**
- * The list as the server screen shows it: favourites first, then (with [byLatency]) the fastest first and the ones
- * without a time at the end, otherwise the saved order. Ties keep the saved order.
+ * The list as the server screen shows it: favourites first, then by [mode] (SPEED: most download first; PING: lowest
+ * latency first; the ones without a figure at the end, and equal speeds ordered by ping), otherwise the saved order.
+ * Ties keep the saved order.
  */
-fun sortProfiles(list: List<Profile>, favorites: Set<String>, latency: Map<String, LatencyResult>, byLatency: Boolean): List<Profile> =
+fun sortProfiles(
+    list: List<Profile>, favorites: Set<String>, latency: Map<String, LatencyResult>, speeds: Map<String, SpeedResult>, mode: SortMode,
+): List<Profile> =
     list.withIndex()
         .sortedWith(
             compareBy<IndexedValue<Profile>>(
                 { if (it.value.id in favorites) 0 else 1 },
-                { if (byLatency) latency[it.value.id]?.ms ?: Int.MAX_VALUE else 0 },
+                { if (mode == SortMode.SPEED) -speedKey(speeds[it.value.id]) else 0 },
+                { if (mode == SortMode.SAVED) 0 else latency[it.value.id]?.ms ?: Int.MAX_VALUE },
                 { it.index },
             ),
         )
@@ -71,6 +82,14 @@ fun sortProfiles(list: List<Profile>, favorites: Set<String>, latency: Map<Strin
 /** The profile with the lowest measured time, or null when none answered. */
 fun fastest(list: List<Profile>, latency: Map<String, LatencyResult>): Profile? =
     list.filter { latency[it.id]?.ms != null }.minByOrNull { latency[it.id]?.ms ?: Int.MAX_VALUE }
+
+/** The profile with the most measured download speed (equal speeds: the lower ping), or null when none was measured. */
+fun fastestBySpeed(list: List<Profile>, speeds: Map<String, SpeedResult>, latency: Map<String, LatencyResult>): Profile? =
+    list.withIndex().filter { speedKey(speeds[it.value.id]) >= 0 }
+        .sortedWith(
+            compareBy<IndexedValue<Profile>>({ -speedKey(speeds[it.value.id]) }, { latency[it.value.id]?.ms ?: Int.MAX_VALUE }, { it.index }),
+        )
+        .firstOrNull()?.value
 
 /** Profiles whose name or server contains [query] (ignoring case); everything for a blank query. */
 fun filterProfiles(list: List<Profile>, query: String): List<Profile> {

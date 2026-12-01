@@ -31,6 +31,15 @@ interface CoreApi {
 
     /** Ranks CDN edge addresses from this device (blocking, up to about 45 s): {"results": [...], "suggest": "a:443,b:443"}. */
     fun scanEdges(profileJson: String): JsonObject
+
+    /**
+     * The bandwidth to the profile's exit (blocking, up to about 20 s): {"ok", "down_mbit", "up_mbit", "ms", "carrier"} or
+     * {"error"}. No tunnel needed; one that is up shares its bandwidth with the test.
+     */
+    fun speedTest(profileJson: String): JsonObject
+
+    /** Ends the speed test that is running, so [speedTest] returns an error at once. Harmless when none runs. */
+    fun speedCancel()
 }
 
 /** UI strings by their Android resource name (Android: the app's strings.xml; desktop: the same files, read at start). */
@@ -72,6 +81,8 @@ class Platform(
     val pasteIfNew: (() -> String?)? = null,
     /** The in-app updater; null where an app must not update itself (the F-Droid build). */
     val updates: UpdateBackend? = null,
+    /** The wall clock in milliseconds (the time of a speed measurement; the common code has no clock of its own). */
+    val nowMs: () -> Long,
 )
 
 /** A QR code: [size] x [size] modules, row by row. */

@@ -33,10 +33,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import org.ptunnel.shared.ui.OnboardingScreen
 import org.ptunnel.shared.ui.SwitchRow
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import org.jetbrains.skia.EncodedImageFormat
+import org.ptunnel.shared.data.Settings
+import org.ptunnel.shared.data.SpeedResult
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /** Draws every shared screen off screen (no window, no core library): catches crashes in composition. */
+private const val NOW = 1_800_000_000_000L
+
 class RenderTest {
     private object FakeCore : CoreApi {
         override fun version() = "test"
@@ -46,6 +54,8 @@ class RenderTest {
         override fun latency(profileJson: String) = JsonObject(mapOf("ms" to JsonPrimitive(42)))
         override fun exitInfo() = JsonObject(mapOf("ip" to JsonPrimitive("192.0.2.1"), "country" to JsonPrimitive("Finland"), "code" to JsonPrimitive("FI")))
         override fun scanEdges(profileJson: String) = JsonObject(emptyMap())
+        override fun speedTest(profileJson: String) = JsonObject(mapOf("ok" to JsonPrimitive(true), "down_mbit" to JsonPrimitive(12.3), "up_mbit" to JsonPrimitive(4.5), "ms" to JsonPrimitive(90)))
+        override fun speedCancel() {}
     }
 
     /** An updater that finds nothing and touches no network. */
@@ -61,13 +71,13 @@ class RenderTest {
 
     @Test
     fun everyScreenDraws() {
-        for (lang in listOf("en", "fa")) {
+        for (lang in listOf("en", "fa", "ar", "tr", "ru", "zh-CN")) {
             S.impl = XmlStrings(Locale.forLanguageTag(lang))
             Store.load(FileBackend(Files.createTempDirectory("ptunnel-render").toFile()))
             val p = Profile(name = "test", code = "hstun-pair:x", server = "a.example:443", mode = Mode.PROXY)
             Store.upsert(p)
             Store.select(p.id)
-            val pf = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null }, qr = { encodeQr(it) })
+            val pf = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null }, qr = { encodeQr(it) }, nowMs = { NOW })
             val slots = AppSlots(
                 control = { TunnelControl({}, {}) },
                 vpnLabel = { "VPN" },
@@ -86,7 +96,7 @@ class RenderTest {
                 }.use { it.render() }
             }
             // the About screen with the update section, in a state that shows a release
-            val withUpdates = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null }, updates = FakeUpdates)
+            val withUpdates = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null }, updates = FakeUpdates, nowMs = { NOW })
             ImageComposeScene(460, 820) {
                 PTunnelTheme {
                     CompositionLocalProvider(LocalPlatform provides withUpdates) {
@@ -103,6 +113,43 @@ class RenderTest {
                         }
                     }
                 }.use { it.render() }
+            }
+        }
+    }
+
+    /**
+     * The Servers screen at 360 dp (a small phone) in every language, with the normal and a doubled font scale: speed results
+     * on some cards, a speed test running, the connected note. The pictures go to build/render (CI keeps them for a look), and
+     * the first test checks they are not blank.
+     */
+    @Test
+    fun serversScreenAt360dp() {
+        val dir = java.io.File("build/render").apply { mkdirs() }
+        for (lang in listOf("en", "fa", "ar", "tr", "ru", "zh-CN")) {
+            S.impl = XmlStrings(Locale.forLanguageTag(lang))
+            Store.load(FileBackend(Files.createTempDirectory("ptunnel-render").toFile()))
+            for (i in 0 until 4) Store.upsert(Profile(id = "srv$i", name = "Server number $i with a long name", code = "hstun-pair:x", server = "node$i.example.org:443", mode = if (i % 2 == 0) Mode.PROXY else Mode.VPN))
+            Settings.update {
+                it.copy(speeds = mapOf(
+                    "srv0" to SpeedResult(downMbit = 95.2, upMbit = 31.0, ms = 80, atMs = NOW - 5 * 60_000),
+                    "srv1" to SpeedResult(downMbit = 12.3, upMbit = 4.1, ms = 140, atMs = NOW - 3 * 3_600_000),
+                ))
+            }
+            val pf = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null }, nowMs = { NOW })
+            for (fontScale in listOf(1f, 2f)) {
+                val image = ImageComposeScene(360, 760, density = Density(1f, fontScale)) {
+                    PTunnelTheme {
+                        CompositionLocalProvider(
+                            LocalPlatform provides pf,
+                            LocalLayoutDirection provides if (XmlStrings(Locale.forLanguageTag(lang)).rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                        ) {
+                            PTunnelApp(Screen.Profiles, go = {}, onBack = {}, slots = AppSlots(control = { TunnelControl({}, {}) }))
+                        }
+                    }
+                }.use { it.render() }
+                val png = image.encodeToData(EncodedImageFormat.PNG)!!.bytes
+                java.io.File(dir, "servers-$lang-360dp-x${fontScale.toInt()}.png").writeBytes(png)
+                assertTrue(png.size > 2_000, "blank picture for $lang")
             }
         }
     }
