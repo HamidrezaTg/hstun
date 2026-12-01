@@ -123,11 +123,133 @@ type connPool struct {
 	all    map[*pconn]struct{}
 	closed bool
 
+	// Warm connections: dialed ahead (TCP and TLS done, no request yet), so a
+	// request that needs a fresh connection does not wait for the handshake.
+	// Refilled when a fresh connection is taken while payload is moving at a real
+	// rate (busy), dropped unused after warmMaxAge, so an idle session dials
+	// nothing extra.
+	warmN    int
+	warm     []*pconn
+	warming  int
+	warmStop chan struct{}
+	freshAt  []time.Time // when fresh connections were taken in the last warmRateWindow
+	busy     func() bool // payload is moving (set once the session exists)
+
 	dials atomic.Int64 // connections dialed (tests and stats)
 }
 
 func newConnPool(dial func(ctx context.Context, network, addr string, wrap func(net.Conn) net.Conn) (net.Conn, error), budget func() (int, int)) *connPool {
-	return &connPool{dial: dial, budget: budget, all: map[*pconn]struct{}{}}
+	return &connPool{dial: dial, budget: budget, all: map[*pconn]struct{}{}, warmStop: make(chan struct{})}
+}
+
+// warmMaxAge: a warm connection not used by then is closed (well below any idle
+// timeout of the path, so a warm connection is never a dead one).
+const warmMaxAge = 5 * time.Second
+
+// takeWarm returns a warm connection that is still young, or nil; the caller holds mu.
+func (p *connPool) takeWarm() *pconn {
+	for len(p.warm) > 0 {
+		pc := p.warm[0]
+		p.warm = p.warm[1:]
+		if pc.age() < warmMaxAge && pc.usable() {
+			return pc
+		}
+		go p.retire(pc)
+	}
+	return nil
+}
+
+// warmRateWindow: while payload is moving, the pool keeps as many warm
+// connections as fresh ones were taken in this window, less one, up to warmN. An
+// idle session gets none, even when the connections of its polls, dialed
+// together during a transfer, reach their age limit together.
+const warmRateWindow = time.Second
+
+// setBusy tells the pool how to see that the session is moving payload.
+func (p *connPool) setBusy(f func() bool) {
+	p.mu.Lock()
+	p.busy = f
+	p.mu.Unlock()
+}
+
+// refill records that a fresh connection was taken and dials warm connections
+// in the background up to the target.
+func (p *connPool) refill() {
+	now := time.Now()
+	p.mu.Lock()
+	busy := p.busy
+	p.mu.Unlock()
+	moving := busy != nil && busy()
+	p.mu.Lock()
+	keep := p.freshAt[:0]
+	for _, at := range p.freshAt {
+		if now.Sub(at) < warmRateWindow {
+			keep = append(keep, at)
+		}
+	}
+	p.freshAt = append(keep, now)
+	target := 0
+	if moving {
+		target = min(p.warmN, len(p.freshAt)-1)
+	}
+	n := target - len(p.warm) - p.warming
+	if p.closed || n <= 0 {
+		p.mu.Unlock()
+		return
+	}
+	p.warming += n
+	p.mu.Unlock()
+	for i := 0; i < n; i++ {
+		go p.warmOne()
+	}
+}
+
+func (p *connPool) warmOne() {
+	pc := p.newConn()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	go func() {
+		select {
+		case <-p.warmStop:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	c, err := p.dialConn(ctx, pc, "tcp", p.addr)
+	cancel()
+	if err == nil {
+		if carrier.ALPN(c) == "h2" {
+			h, herr := h2.NewConn(c)
+			if herr != nil {
+				_ = c.Close()
+				err = herr
+			} else {
+				pc.h2c.Store(h)
+			}
+		} else {
+			pc.spare.Store(&c)
+		}
+	}
+	p.mu.Lock()
+	p.warming--
+	if err != nil || p.closed {
+		p.mu.Unlock()
+		p.retire(pc)
+		return
+	}
+	p.warm = append(p.warm, pc)
+	p.mu.Unlock()
+	time.AfterFunc(warmMaxAge, func() {
+		p.mu.Lock()
+		for i, w := range p.warm {
+			if w == pc {
+				p.warm = append(p.warm[:i], p.warm[i+1:]...)
+				p.mu.Unlock()
+				p.retire(pc)
+				return
+			}
+		}
+		p.mu.Unlock()
+	})
 }
 
 func (p *connPool) newConn() *pconn {
@@ -215,6 +337,15 @@ func (p *connPool) acquire(d carrier.Dir, need int, fresh bool) (*pconn, int) {
 	if best != nil {
 		return best, bestRem
 	}
+	if p.warmN > 0 {
+		p.mu.Lock()
+		w := p.takeWarm()
+		p.mu.Unlock()
+		p.refill()
+		if w != nil {
+			return w, -1
+		}
+	}
 	return p.newConn(), -1
 }
 
@@ -255,9 +386,14 @@ func (pc *pconn) usable() bool {
 // close retires every connection; requests still running end on their own.
 func (p *connPool) close() {
 	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
 	p.closed = true
-	idle := p.idle
-	p.idle = nil
+	close(p.warmStop)
+	idle := append(p.idle, p.warm...)
+	p.idle, p.warm = nil, nil
 	p.mu.Unlock()
 	for _, pc := range idle {
 		p.retire(pc)

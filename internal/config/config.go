@@ -156,6 +156,9 @@ type ClientSection struct {
 	// up to a per-connection byte budget below the path's cut; "off" is one
 	// connection per request.
 	ChunkReuse string `toml:"chunk_reuse"`
+	// ChunkWarm: connections dialed ahead while traffic moves (chunk_reuse on), so a
+	// request that needs a fresh connection does not wait for TCP and TLS; 0 = default (8), -1 = off.
+	ChunkWarm int `toml:"chunk_warm"`
 	// DialStagger spreads the first dials of a client's sessions: session 0
 	// connects at once, every other session waits a random time between a
 	// quarter of this value and the value itself. "0s" dials them all together.
@@ -553,6 +556,9 @@ func (f *ClientFile) validate() error {
 	case "", "on", "off":
 	default:
 		return errors.New("client: chunk_reuse must be on or off")
+	}
+	if c.ChunkWarm < -1 || c.ChunkWarm > 32 {
+		return errors.New("client: chunk_warm must be 0 (default), -1 (off) or 1..32")
 	}
 	if c.ChunkParallel != 0 && (c.ChunkParallel < 1 || c.ChunkParallel > 32) {
 		return errors.New("client: chunk_parallel must be 0 (default) or 1..32")

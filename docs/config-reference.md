@@ -159,6 +159,16 @@ minutes. Cuts on kept connections never count as chunk-size evidence and never m
 fresh connection. `/stats` shows the budgets in `chunk` (`conn_budget_up`, `conn_budget_down`, `conn_budget_shrinks`). The server
 needs no change (any version keeps connections alive); a server from this release on also keeps retransmitted chunks within a poll's budget.
 
+`chunk_warm` (0..32, default 8) keeps that many connections dialed ahead, TCP and TLS done, while payload is moving, so a
+request that needs a fresh connection does not wait two round trips for the handshake. The pool keeps as many warm connections as
+fresh ones were taken in the last second, less one, only while downstream payload arrives at 16 KB/s or more, and closes a warm connection that nobody took within 5 s, so an idle session
+dials nothing extra (`TestChunkWarmCostsNothingWhenIdle`) and the number of connections per transfer stays the same: they are only
+dialed earlier. `-1` turns it off. Measured from IRVPS through Cloudflare to the Jery exit (2026-12-01, `hstun probe`, 4 MB each way, 11 runs with it and 9 without):
+download 6.3-11.3 Mbit/s with `chunk_warm = 8` against 1.7-5.9 without, the median about doubled; upload stayed about the same
+(1.4-4 Mbit/s, noisy). On loopback with 60 ms latency each way and a 24/64 KB cut, 3.0 against 4.2 Mbit/s with the same
+number of connections. Window size (`chunkTxLimit`) and `chunk_parallel = 16` or 24 did not help on that path (24 got unstable);
+`http2 = "off"` halved the speed.
+
 With `http2 = "auto"` the pool dials with Chrome's fetch hello; a connection on which the server chose h2 carries its requests
 over HTTP/2 (still one at a time, so the budget check is the same), the others over HTTP/1.1. There is one budget and one set of
 evidence for both.

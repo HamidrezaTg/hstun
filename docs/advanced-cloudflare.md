@@ -55,7 +55,9 @@ What makes it work in practice (all found by measuring through Cloudflare from t
 
 Measured from that client host to a Cloudflare-fronted exit abroad (real HTTPS through the exit's SOCKS support): exit IP correct, small page 0.9 s,
 5 MB download 8.8 s (about 4.6 Mbit/s), 2 MB upload 8.8 s, three parallel 5 MB downloads about 4.8 Mbit/s aggregate.
-Single stream download about 5 Mbit/s, upload 7-10 Mbit/s. More `chunk_parallel` did not help.
+Single stream download about 5 Mbit/s, upload 7-10 Mbit/s. More `chunk_parallel` did not help. From the next release on,
+`chunk_warm` (default 8) dials connections ahead while data moves, which hides the TCP and TLS handshake of each fresh
+connection: download from IRVPS through Cloudflare went from about 4.6 to about 8.6 Mbit/s (median of 6 runs each, 2026-12-01).
 
 Cost: many short TLS connections to the CDN (about 15-30 per second while busy) is a different and louder wire pattern than ws, and it is
 slow. It uses standard TLS and HTTP with one fixed SNI. Use it only where ws cannot work.
