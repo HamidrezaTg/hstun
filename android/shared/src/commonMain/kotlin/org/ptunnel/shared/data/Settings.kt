@@ -42,6 +42,14 @@ data class AppSettings(
     val language: String = "",
     /** The last successful speed test of each profile (id to result), with its time, so they survive a restart. */
     val speeds: Map<String, SpeedResult> = emptyMap(),
+    /** Pool mode (see Pool.kt): connecting keeps [poolHot] servers connected at once and spreads the traffic; off = one server, as before. */
+    val poolMode: Boolean = false,
+    /** How many servers of the pool are connected at once (1..4). */
+    val poolHot: Int = 2,
+    /** Which pool a connect uses: "" or "any", "exit:<ip>", "sub:<id>", "favs" (see [parsePoolTarget]). */
+    val poolTarget: String = "",
+    /** Where each profile's exit is (id to address and country), found by "Find exit IPs" or reported by a running pool. */
+    val exits: Map<String, ExitRecord> = emptyMap(),
 ) {
     fun toJson(): String = buildJsonObject {
         put("theme", theme.name)
@@ -59,6 +67,11 @@ data class AppSettings(
         put("usageUp", usageUp)
         put("language", language)
         put("speeds", JsonObject(speeds.filterValues { it.ok }.mapValues { (_, r) -> r.toJson() }))
+        // only when used, so the settings of an app that never used pools stay exactly as they were
+        if (poolMode) put("poolMode", true)
+        if (poolHot != 2) put("poolHot", poolHot)
+        if (poolTarget.isNotEmpty()) put("poolTarget", poolTarget)
+        if (exits.isNotEmpty()) put("exits", JsonObject(exits.mapValues { (_, r) -> r.toJson() }))
     }.toString()
 
     companion object {
@@ -85,6 +98,12 @@ data class AppSettings(
                 speeds = o.obj("speeds")?.let { m ->
                     m.entries.mapNotNull { (id, v) -> (v as? JsonObject)?.let { SpeedResult.fromJson(it) }?.takeIf { it.ok }?.let { id to it } }.toMap()
                 } ?: d.speeds,
+                poolMode = flag("poolMode", d.poolMode),
+                poolHot = if (o.containsKey("poolHot")) o.int("poolHot").coerceIn(1, 4) else d.poolHot,
+                poolTarget = o.str("poolTarget"),
+                exits = o.obj("exits")?.let { m ->
+                    m.entries.mapNotNull { (id, v) -> (v as? JsonObject)?.let { ExitRecord.fromJson(it) }?.let { id to it } }.toMap()
+                } ?: d.exits,
             )
         }
     }

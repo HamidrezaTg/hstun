@@ -7,6 +7,7 @@ import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.bool
 import org.ptunnel.shared.data.int
 import org.ptunnel.shared.data.long
+import org.ptunnel.shared.data.obj
 import org.ptunnel.shared.data.parseObject
 import org.ptunnel.shared.data.str
 
@@ -38,6 +39,8 @@ data class Status(
     val error: String? = null,
     /** The name of the profile the tunnel is being switched to (shown until it is up or failed); null otherwise. */
     val switchingTo: String? = null,
+    /** Pool mode: the pool's members and exit as the core reports them; null when the tunnel is a single server. */
+    val pool: PoolStatus? = null,
 )
 
 /**
@@ -101,7 +104,8 @@ object CoreState {
     /** A phase change; "switching to X" stays through STARTING and CONNECTING and ends with CONNECTED, FAILED or STOPPED. */
     fun setPhase(p: Phase, profileId: String? = _status.value.profileId, error: String? = null) {
         val keep = p == Phase.STARTING || p == Phase.CONNECTING
-        _status.value = _status.value.copy(phase = p, profileId = profileId, error = error, switchingTo = if (keep) _status.value.switchingTo else null)
+        _status.value = _status.value.copy(phase = p, profileId = profileId, error = error, switchingTo = if (keep) _status.value.switchingTo else null,
+            pool = if (p == Phase.CONNECTED || p == Phase.CONNECTING) _status.value.pool else null)
         when (p) {
             Phase.STARTING -> {
                 Traffic.startSession()
@@ -139,7 +143,9 @@ object CoreState {
             udpLevel = if (o.containsKey("udp_level")) o.int("udp_level") else null,
             udpFlows = if (o.containsKey("udp_flows")) o.long("udp_flows") else o.long("udp_assocs"),
             udpOut = o.long("udp_out"), udpIn = o.long("udp_in"), udpDrops = o.long("udp_drops"),
+            pool = parsePoolStatus(o.obj("pool")),
         )
+        _status.value.pool?.let { PoolState.learnExits(it) }
         if (o.containsKey("bytes_down")) Traffic.onStats(o.long("bytes_down"), o.long("bytes_up"))
     }
 }
