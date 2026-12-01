@@ -5,6 +5,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.serialization.json.JsonObject
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.update.UpdateBackend
 
 /** The Go core as the shared screens use it (Android: gomobile binding; desktop: ptunnel-core.dll through JNA). */
 interface CoreApi {
@@ -54,6 +55,8 @@ class Platform(
     val licenses: String,
     val copyText: (label: String, text: String) -> Unit,
     val pasteText: () -> String?,
+    /** The in-app updater; null where an app must not update itself (the F-Droid build). */
+    val updates: UpdateBackend? = null,
 )
 
 val LocalPlatform = staticCompositionLocalOf<Platform> { error("no Platform provided") }

@@ -18,10 +18,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.hstun.mobile.Protector
 import org.ptunnel.shared.core.AppState
+import org.ptunnel.android.BuildConfig
 import org.ptunnel.android.R
 import org.ptunnel.android.core.Core
 import org.ptunnel.shared.core.Phase
+import org.ptunnel.shared.core.ProxySession
+import org.ptunnel.shared.core.portOf
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.data.ProxyCredentials
 import org.ptunnel.shared.data.Split
 import org.ptunnel.android.data.load
 import org.ptunnel.shared.data.Store
@@ -61,6 +65,8 @@ class PTunnelVpnService : VpnService() {
             return START_NOT_STICKY
         }
         Notifications.channel(this)
+        // a restart for another profile: the old core's counters must not mark the new one connected
+        ticker?.cancel()
         Core.setPhase(Phase.STARTING, p.id)
         Notifications.foreground(this, Notifications.build(this, Core.status.value, p.name, ACTION_STOP, javaClass), Notifications.TYPE_VPN)
         scope.launch { connect(p) }
@@ -103,7 +109,12 @@ class PTunnelVpnService : VpnService() {
             if (old != null) runCatching { old.close() }
             tun = fd
             Core.protector = protector
-            Core.start(p.coreJson(), fd.fd, protector)
+            // the core also serves a SOCKS5 for this app alone (random port and password): the update check reaches GitHub
+            // through the tunnel with it, because the app's own sockets are outside the VPN. Not in the F-Droid build.
+            val creds = if (BuildConfig.FDROID) null else ProxyCredentials.random()
+            Core.start(p.coreJson(creds), fd.fd, protector)
+            val port = if (creds != null) portOf(Core.proxyAddr()) else 0
+            AppState.internalSocks.value = if (creds != null && port > 0) ProxySession(port, user = creds.user, pass = creds.pass) else null
             Core.addLog("vpn up: ${p.name}")
             watchNetwork()
             startTicker(p)
@@ -157,6 +168,7 @@ class PTunnelVpnService : VpnService() {
     private fun stopCore(closeTun: Boolean = true) {
         ticker?.cancel()
         Core.protector = null
+        AppState.internalSocks.value = null
         runCatching { Core.stop() }
         if (closeTun) {
             runCatching { tun?.close() }

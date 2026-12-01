@@ -16,6 +16,7 @@
     <string name="state_stopped">وصل نیست</string>
     <string name="state_connecting">در حال اتصال…</string>
     <string name="state_connected">وصل است</string>
+    <string name="state_switching">در حال رفتن به %1$s…</string>
     <string name="state_stopping">در حال قطع…</string>
     <string name="state_failed">اتصال برقرار نشد</string>
     <string name="stat_carrier">حامل: %1$s</string>
@@ -91,6 +92,7 @@
     <string name="about_text">PTunnel با کد اتصال شخصی شما به یک سرور hstun وصل می‌شود. هیچ سرور خودی ندارد، چیزی جمع نمی‌کند و چیزی به جای دیگری نمی‌فرستد.</string>
     <string name="licenses_title">مجوزها</string>
     <string name="channel_tunnel">وضعیت تونل</string>
+    <string name="notif_switching">در حال رفتن به %1$s…</string>
     <string name="notif_connected">وصل · %1$s · %2$d نشست</string>
     <string name="udp">UDP (DNS، تماس، بازی)</string>
     <string name="udp_auto">خودکار: وقتی سرور اجازه دهد</string>
@@ -117,4 +119,28 @@
     <string name="scan_none">هیچ نشانی پاسخ نداد. شبکهٔ دیگری را امتحان کنید یا فهرست بخواهید.</string>
     <string name="scan_failed">آزمون ناموفق بود: %1$s</string>
     <string name="use_suggested">به کار بردن نشانی‌های پیشنهادی</string>
+    <string name="update_check">بررسی نسخه جدید</string>
+    <string name="update_checking">در حال بررسی نسخه جدید…</string>
+    <string name="update_up_to_date">پی‌تانل %1$s جدیدترین نسخه است.</string>
+    <string name="update_available">نسخه %1$s آماده است (%2$s)</string>
+    <string name="update_download">دانلود و نصب</string>
+    <string name="update_downloading">دانلود %1$s: %2$s از %3$s</string>
+    <string name="update_ready">نسخه %1$s دانلود و بررسی شد. نصب‌کننده اکنون باز می‌شود.</string>
+    <string name="update_ready_tap">نسخه %1$s دانلود و بررسی شد. برای نصب دکمه را بزنید.</string>
+    <string name="update_err_nofile">فایل دانلودشده پیدا نشد (%1$s). دوباره دانلود کنید.</string>
+    <string name="update_install">باز کردن دوباره نصب‌کننده</string>
+    <string name="update_need_permission">برای نصب به‌روزرسانی، در تنظیمات اندروید اجازه نصب برنامه (نصب برنامه‌های ناشناس) را به پی‌تانل بدهید، سپس برگردید و دکمه زیر را بزنید.</string>
+    <string name="update_open_settings">باز کردن تنظیم</string>
+    <string name="update_auto">روزی یک بار نسخه جدید را بررسی کن</string>
+    <string name="update_hint">این بررسی فقط آخرین نسخه را از github.com می‌پرسد (وقتی تونل وصل است از داخل تونل، پس جایی که گیت‌هاب بسته است هم کار می‌کند) و چیز دیگری نمی‌فرستد. فایل پیش از نصب با SHA256SUMS همان نسخه سنجیده می‌شود.</string>
+    <string name="update_err_network">به گیت‌هاب نرسید (%1$s). تونل را وصل کنید و دوباره امتحان کنید.</string>
+    <string name="update_err_http">گیت‌هاب خطا داد: %1$s</string>
+    <string name="update_err_parse">فهرست نسخه‌ها خوانده نشد.</string>
+    <string name="update_err_noasset">نسخه %1$s فایلی برای این دستگاه ندارد.</string>
+    <string name="update_err_nosum">نسخه برای %1$s مقدار کنترلی ندارد، پس فایل دانلود نمی‌شود.</string>
+    <string name="update_err_sha">فایل دانلودشده با مقدار کنترلی‌اش نمی‌خواند (%1$s). پاک شد.</string>
+    <string name="update_err_size">اندازه فایل دانلودشده درست نیست (%1$s). پاک شد.</string>
+    <string name="update_err_signature">به‌روزرسانی با همان کلیدِ این برنامه امضا نشده است (%1$s). نصب نشد.</string>
+    <string name="update_err_proxy">تونل اتصال به گیت‌هاب را نپذیرفت (%1$s).</string>
+    <string name="update_err_cancelled">لغو شد.</string>
 </resources>

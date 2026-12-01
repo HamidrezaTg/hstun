@@ -25,7 +25,8 @@ import org.ptunnel.shared.data.Store
  * the port is random and the SOCKS5 wants a username and password, both new at every connect and shown in the app.
  */
 class ProxyService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // one start or stop at a time: a profile switch sends a second start while the first may still be running
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private var ticker: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -55,6 +56,9 @@ class ProxyService : Service() {
             return START_NOT_STICKY
         }
         Notifications.channel(this)
+        // a restart for another profile: the old session ends first (Core.start also stops a running core)
+        ticker?.cancel()
+        AppState.proxy.value = null
         Core.setPhase(Phase.STARTING, p.id)
         Notifications.foreground(this, Notifications.build(this, Core.status.value, p.name, ACTION_STOP, javaClass), Notifications.TYPE_PROXY)
         scope.launch { run(p) }

@@ -66,9 +66,9 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit) {
         Button(onClick = { go(Screen.Import()) }, modifier = Modifier.fillMaxWidth()) { Text(str("add_profile")) }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(profiles, key = { it.id }) { p ->
-                Card(Modifier.fillMaxWidth().clickable { Store.select(p.id); go(Screen.Home) }) {
+                Card(Modifier.fillMaxWidth().clickable { Store.choose(p.id); go(Screen.Home) }) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = p.id == (selected ?: profiles.firstOrNull()?.id), onClick = { Store.select(p.id) })
+                        RadioButton(selected = p.id == (selected ?: profiles.firstOrNull()?.id), onClick = { Store.choose(p.id) })
                         Column(Modifier.weight(1f)) {
                             Text(p.name, style = MaterialTheme.typography.titleMedium)
                             Text("${p.server} · ${if (p.mode == Mode.VPN) str("mode_vpn") else str("mode_proxy")}", style = MaterialTheme.typography.bodySmall)

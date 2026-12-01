@@ -37,6 +37,8 @@ object Core : CoreApi {
 
     fun addLog(line: String) = CoreState.addLog(line)
 
+    fun setSwitching(name: String?) = CoreState.setSwitching(name)
+
     fun setPhase(p: Phase, profileId: String? = CoreState.status.value.profileId, error: String? = null) =
         CoreState.setPhase(p, profileId, error)
 

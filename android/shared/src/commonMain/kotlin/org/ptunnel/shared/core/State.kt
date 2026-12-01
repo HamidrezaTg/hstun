@@ -2,6 +2,7 @@ package org.ptunnel.shared.core
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.bool
 import org.ptunnel.shared.data.int
 import org.ptunnel.shared.data.long
@@ -31,6 +32,8 @@ data class Status(
     val udpIn: Long = 0,
     val udpDrops: Long = 0,
     val error: String? = null,
+    /** The name of the profile the tunnel is being switched to (shown until it is up or failed); null otherwise. */
+    val switchingTo: String? = null,
 )
 
 /**
@@ -48,6 +51,23 @@ object AppState {
 
     /** Where the running proxy mode listens, and its credentials for this session; null when none runs. */
     val proxy = MutableStateFlow<ProxySession?>(null)
+
+    /**
+     * VPN mode: the core's own SOCKS5 for the app itself (the update check goes through the tunnel with it; the app's
+     * sockets are outside the VPN). Random port and credentials per session; null when none runs.
+     */
+    val internalSocks = MutableStateFlow<ProxySession?>(null)
+
+    /** The SOCKS5 that reaches the exit (proxy mode's own, or the VPN mode's internal one); null when no tunnel runs. */
+    fun tunnelSocks(): ProxySession? = proxy.value ?: internalSocks.value
+}
+
+/**
+ * The app's way to reconnect to another profile: set by the UI (App.kt) to the platform's connect. [Store.choose] calls it
+ * when the user picks another profile while a tunnel is up (VPN or proxy mode).
+ */
+object Switcher {
+    var restart: ((Profile) -> Unit)? = null
 }
 
 /**
@@ -74,8 +94,15 @@ object CoreState {
         _log.value = (if (l.size >= 500) l.drop(100) else l) + "${timeOfDay()} $line"
     }
 
+    /** A phase change; "switching to X" stays through STARTING and CONNECTING and ends with CONNECTED, FAILED or STOPPED. */
     fun setPhase(p: Phase, profileId: String? = _status.value.profileId, error: String? = null) {
-        _status.value = _status.value.copy(phase = p, profileId = profileId, error = error)
+        val keep = p == Phase.STARTING || p == Phase.CONNECTING
+        _status.value = _status.value.copy(phase = p, profileId = profileId, error = error, switchingTo = if (keep) _status.value.switchingTo else null)
+    }
+
+    /** Marks a switch to the profile called [name] (null clears it). */
+    fun setSwitching(name: String?) {
+        _status.value = _status.value.copy(switchingTo = name)
     }
 
     /** Reads the core's Stats JSON into [status]. */
@@ -90,6 +117,7 @@ object CoreState {
         }
         _status.value = s.copy(
             phase = phase, carrier = o.str("carrier"), sessions = sessions,
+            switchingTo = if (phase == Phase.CONNECTED) null else s.switchingTo,
             streams = o.long("streams"), streamErrors = o.long("stream_errors"),
             dnsQueries = o.long("dns_queries"), uptime = o.long("uptime_s"),
             udpLevel = if (o.containsKey("udp_level")) o.int("udp_level") else null,

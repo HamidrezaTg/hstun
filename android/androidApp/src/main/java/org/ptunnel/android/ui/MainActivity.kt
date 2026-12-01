@@ -37,6 +37,7 @@ import org.ptunnel.android.BuildConfig
 import org.ptunnel.android.R
 import org.ptunnel.android.core.Core
 import org.ptunnel.android.data.load
+import org.ptunnel.android.update.AndroidUpdates
 import org.ptunnel.android.vpn.Control
 import org.ptunnel.shared.core.AppState
 import org.ptunnel.shared.core.LocalPlatform
@@ -95,6 +96,8 @@ class MainActivity : ComponentActivity() {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
             },
+            // F-Droid forbids self-updating apps: no updater in that build
+            updates = if (BuildConfig.FDROID) null else AndroidUpdates(this),
         )
         setContent {
             PTunnelTheme {

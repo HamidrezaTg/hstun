@@ -19,7 +19,7 @@ class StringsTest {
             .flatMap { f -> keys.findAll(f.readText()).map { it.groupValues[1] } }
             .toSortedSet()
         // keys chosen at run time (when branches) are plain strings: collect those too
-        val literal = Regex(""""((?:stat_udp|probe|hint|calls_hint|state)_[a-z_]+)"""")
+        val literal = Regex(""""((?:stat_udp|probe|hint|calls_hint|state|update_err)_[a-z_]+)"""")
         sequenceOf(File("../shared/src")).flatMap { it.walkTopDown() }.filter { it.extension == "kt" }
             .forEach { f -> literal.findAll(f.readText()).forEach { used.add(it.groupValues[1]) } }
         assertTrue(used.size > 80, "found only ${used.size} keys")

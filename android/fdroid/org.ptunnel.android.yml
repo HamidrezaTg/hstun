@@ -35,6 +35,7 @@ Builds:
     ndk: 27.2.12479018
     gradleprops:
       - ptunnel.androidOnly=true
+      - ptunnel.fdroid=true
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^ptunnel-[0-9.]+$
