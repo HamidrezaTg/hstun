@@ -21,8 +21,8 @@ android {
         targetSdk = 35
         // bump both for every release; the tag ptunnel-X.Y.Z must match versionName (checked by the release
         // workflow). A pre-release tag (ptunnel-X.Y.Z-test2) only changes the displayed name.
-        versionCode = 8
-        versionName = System.getenv("PTUNNEL_VERSION_NAME") ?: "0.6.0"
+        versionCode = 9
+        versionName = System.getenv("PTUNNEL_VERSION_NAME") ?: "0.6.1"
         buildConfigField("boolean", "FDROID", fdroid.toString())
         // The manifest's install permission. The F-Droid build puts a permission there that AndroidX Core adds to every app
         // anyway (the same element then merges into one), so the merged manifest has no REQUEST_INSTALL_PACKAGES.

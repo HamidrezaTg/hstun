@@ -37,7 +37,7 @@ https://gitlab.com/fdroid/fdroiddata. How to send it: [FDROID-SUBMIT.md](FDROID-
   versionCode read from `android/androidApp/build.gradle.kts`, `AutoUpdateMode: Version`.
 
 The first version F-Droid can build is the first tag that contains `scripts/build-aar.sh` (the `ptunnel-0.5.0` tag
-does not). The recipe is set to `ptunnel-0.6.0` (versionCode 8), the first byte-reproducible tag (0.5.1's AAR still embedded the
+does not). The recipe is set to `ptunnel-0.6.1` (versionCode 9); `ptunnel-0.6.0` was the first byte-reproducible tag (0.5.1's AAR still embedded the
 build directory in the Go build info; `scripts/build-aar.sh` now builds from `/tmp/hstun-aar-src`). F-Droid builds pass
 `ptunnel.fdroid=true`, which removes the in-app updater and the install permission.
 With every release set `versionName`, `versionCode`, `commit`, `CurrentVersion` and `CurrentVersionCode` to the

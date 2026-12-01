@@ -1,0 +1,1 @@
+Real speed test per server (download and upload); "Connect to the fastest" now picks the most bandwidth. Ping and speed sorting. Language setting: English, Persian, Arabic, Turkish, Russian, Chinese. Layout fixes for narrow screens and long labels.
