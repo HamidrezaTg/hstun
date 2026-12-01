@@ -240,4 +240,6 @@
     <string name="update_get_apk">Download the APK</string>
     <string name="update_open_release">Open the release page</string>
     <string name="update_hint_page">The check asks github.com for the newest release (through the tunnel when it is connected) and sends nothing else. The browser downloads the update and Android installs it; Android refuses an update signed with another key.</string>
+    <string name="allow_screenshots">Allow screenshots</string>
+    <string name="allow_screenshots_hint">Off: screenshots and the Recents preview are blocked on the screens that show a pair code. On: allowed everywhere; a screenshot of those screens contains your key.</string>
 </resources>
