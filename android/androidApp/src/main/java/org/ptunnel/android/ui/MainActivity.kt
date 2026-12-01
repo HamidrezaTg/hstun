@@ -122,6 +122,12 @@ class MainActivity : ComponentActivity() {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
             },
+            // the Share screen's QR code and its "share as text" (both were missing on Android: the QR never showed)
+            qr = { encodeQr(it) },
+            shareText = { text ->
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                startActivity(Intent.createChooser(send, null))
+            },
             // F-Droid forbids self-updating apps: no updater in that build
             updates = if (AndroidUpdates.enabled(this)) AndroidUpdates(this) else null,
             nowMs = System::currentTimeMillis,
