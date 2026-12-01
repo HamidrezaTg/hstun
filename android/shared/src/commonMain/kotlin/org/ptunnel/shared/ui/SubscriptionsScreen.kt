@@ -105,6 +105,7 @@ fun SubscriptionsScreen(modifier: Modifier, initialUrl: String, sources: @Compos
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AddSubscriptionDialog(
     initial: String, fromLink: Boolean, sources: @Composable (setUrl: (String) -> Unit) -> Unit,
