@@ -18,6 +18,7 @@ import org.ptunnel.shared.core.ProxySession
 import org.ptunnel.shared.core.S
 import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.data.connectJson
 import org.ptunnel.shared.data.ProxyCredentials
 
 /**
@@ -63,14 +64,14 @@ object Tunnel {
                     if (p.mode == Mode.VPN) {
                         // the core also serves a SOCKS5 for this app alone: the update check goes through the tunnel with it
                         val creds = ProxyCredentials.random()
-                        DesktopCore.startVpn(p.coreJson(creds))
+                        DesktopCore.startVpn(p.connectJson(creds))
                         val port = runCatching { DesktopCore.socksPort() }.getOrDefault(0)
                         AppState.internalSocks.value = if (port > 0) ProxySession(port, user = creds.user, pass = creds.pass) else null
                         CoreState.addLog("vpn up: ${p.name}")
                     } else {
                         // new credentials for every session: other programs cannot use the SOCKS5 (audit F3-02)
                         val creds = if (p.proxyAuth) ProxyCredentials.random() else null
-                        val (socks, http) = DesktopCore.startProxy(p.coreJson(creds), httpPort(p))
+                        val (socks, http) = DesktopCore.startProxy(p.connectJson(creds), httpPort(p))
                         AppState.proxy.value = ProxySession(socks, http, creds?.user ?: "", creds?.pass ?: "")
                         CoreState.addLog("proxy up: SOCKS5 on 127.0.0.1:$socks" + (if (creds != null) " (username and password on the home screen)" else "") + ", HTTP on 127.0.0.1:$http")
                         if (p.systemProxy && NativeCore.isWindows) {

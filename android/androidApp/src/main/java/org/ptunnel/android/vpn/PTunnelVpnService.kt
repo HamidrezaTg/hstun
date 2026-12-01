@@ -25,6 +25,7 @@ import org.ptunnel.shared.core.Phase
 import org.ptunnel.shared.core.ProxySession
 import org.ptunnel.shared.core.portOf
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.data.connectJson
 import org.ptunnel.shared.data.ProxyCredentials
 import org.ptunnel.shared.data.Split
 import org.ptunnel.android.data.load
@@ -112,7 +113,7 @@ class PTunnelVpnService : VpnService() {
             // the core also serves a SOCKS5 for this app alone (random port and password): the update check reaches GitHub
             // through the tunnel with it, because the app's own sockets are outside the VPN. Not in the F-Droid build.
             val creds = if (AndroidUpdates.enabled(this)) ProxyCredentials.random() else null
-            Core.start(p.coreJson(creds), fd.fd, protector)
+            Core.start(p.connectJson(creds), fd.fd, protector)
             val port = if (creds != null) portOf(Core.proxyAddr()) else 0
             AppState.internalSocks.value = if (creds != null && port > 0) ProxySession(port, user = creds.user, pass = creds.pass) else null
             Core.addLog("vpn up: ${p.name}")
