@@ -47,7 +47,7 @@ class StringsTest {
     fun everyLanguageHasEveryKeyWithTheSamePlaceholders() {
         for (base in listOf("strings/android", "strings/desktop")) {
             val en = XmlStrings.load("/$base/values/strings.xml")
-            assertTrue(en.size > 20, "no English strings in $base")
+            assertTrue(en.size > 5, "no English strings in $base") // the desktop-only file is small (19 today)
             for (d in dirs) {
                 val other = XmlStrings.load("/$base/$d/strings.xml")
                 assertEquals(emptyList(), (en.keys - other.keys).sorted(), "$base/$d lacks keys")
