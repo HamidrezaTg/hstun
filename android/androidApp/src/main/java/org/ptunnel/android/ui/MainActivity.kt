@@ -157,6 +157,8 @@ class MainActivity : ComponentActivity() {
         modeExtras = { p, set, go -> SplitChoice(p, set, go) },
         appsScreen = { m, id -> AppsScreen(m, id) },
         dynamicColorSupported = Build.VERSION.SDK_INT >= 31,
+        settingsExtras = { AndroidSettingsExtras() },
+        onboardingPermission = { OnboardingPermission() },
     )
 }
 

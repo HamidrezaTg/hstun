@@ -37,9 +37,12 @@ class ToggleTileService : TileService() {
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         listening = s
         s.launch {
-            combine(AppState.vpnAlive, AppState.proxyAlive, Core.status) { vpn, proxy, st -> (vpn || proxy) && Control.isActive(st.phase) }
+            // redrawn when the tunnel starts or stops and when another profile becomes the active one (the subtitle)
+            combine(AppState.vpnAlive, AppState.proxyAlive, Core.status) { vpn, proxy, st ->
+                ((vpn || proxy) && Control.isActive(st.phase)) to st.profileId
+            }
                 .distinctUntilChanged()
-                .collect { render(it) }
+                .collect { render(it.first) }
         }
     }
 
@@ -60,7 +63,10 @@ class ToggleTileService : TileService() {
         t.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= 29) {
             Store.load(this)
-            t.subtitle = Store.selectedProfile()?.name
+            // the profile in use while the tunnel runs, else the one a tap would connect
+            val activeId = Core.status.value.profileId
+            val inUse = if (active) Store.profiles.value.firstOrNull { it.id == activeId } else null
+            t.subtitle = (inUse ?: Store.selectedProfile())?.name
         }
         t.updateTile()
     }

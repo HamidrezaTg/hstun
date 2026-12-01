@@ -24,7 +24,13 @@ import org.ptunnel.shared.data.ThemeMode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(modifier: Modifier, go: (Screen) -> Unit, dynamicColorSupported: Boolean) {
+fun SettingsScreen(
+    modifier: Modifier,
+    go: (Screen) -> Unit,
+    dynamicColorSupported: Boolean,
+    autoConnectHint: String = "",
+    extras: @Composable () -> Unit = {},
+) {
     val s by Settings.state.collectAsState()
     Column(modifier.verticalScroll(rememberScrollState()).padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
         Header(str("appearance"))
@@ -37,6 +43,10 @@ fun SettingsScreen(modifier: Modifier, go: (Screen) -> Unit, dynamicColorSupport
         if (dynamicColorSupported) {
             SwitchRow(str("dynamic_color"), str("dynamic_color_hint"), s.dynamicColor) { v -> Settings.update { it.copy(dynamicColor = v) } }
         }
+        Header(str("connection"))
+        SwitchRow(str("auto_connect"), autoConnectHint, s.autoConnect) { v -> Settings.update { it.copy(autoConnect = v) } }
+        SwitchRow(str("auto_reconnect"), str("auto_reconnect_hint"), s.autoReconnect) { v -> Settings.update { it.copy(autoReconnect = v) } }
+        extras()
         Header(str("privacy"))
         SwitchRow(str("show_exit_after"), str("show_exit_hint"), s.showExitAfterConnect) { v -> Settings.update { it.copy(showExitAfterConnect = v) } }
         Header(str("diagnostics"))
@@ -50,7 +60,7 @@ private fun Header(text: String) {
 }
 
 @Composable
-private fun SwitchRow(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+fun SwitchRow(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)

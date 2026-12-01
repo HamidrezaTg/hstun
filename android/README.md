@@ -46,6 +46,10 @@ The shared screens look their strings up by Android resource name (`str("stat_ca
   allow "install unknown apps" for PTunnel. The F-Droid build (`-Pptunnel.fdroid=true`) has none of this.
 - **System:** foreground notification with Disconnect, Quick Settings tile, always-on VPN, reconnect on a network change. The tile and
   the home screen take their state from the services actually running, so they are right after Android killed or restarted the app.
+- **Automation (Settings):** "connect automatically" (Android: after the phone starts, only if the VPN permission was granted before;
+  Windows: when PTunnel starts), "reconnect after a network change" (sessions redialled at once and again after 4, 8, 16, 32, 60 s while
+  none is up; the VPN interface stays up, so traffic is dropped, not leaked), a kill switch row that opens Android's VPN settings, and
+  a notification with Disconnect and Switch (next profile of the same mode). A first-run introduction is shown once.
 - **Battery:** the core is polled every second only while the app is on screen (or for 30 s while connecting); otherwise every 10 s,
   and the notification is redrawn at most every 10 s.
 - **UDP (0.3.0, core 0.7.0):** per profile `udp` automatic (DNS as UDP and other UDP when the exit allows it) or off (VPN mode),
@@ -115,7 +119,8 @@ PTunnel for Windows 10 and 11 (x64) uses the same screens. Differences from the 
   they live in a dynamic session, so they go away when PTunnel stops or crashes, and if they cannot be set the VPN mode does not
   start. The packaged app ignores `PTUNNEL_NATIVE` / `-Dptunnel.native` (development only) and loads its DLLs from its install
   directory.
-- **Import:** paste, or open a picture file of the QR code (no camera).
+- **Import:** paste, or open a picture of the QR code or a text file (no camera).
+- **Tray:** a system tray icon (status, Connect/Disconnect, Show, Quit); closing the window hides it there. Settings: "start minimised to the tray" and "start with Windows" (per-user Run key).
 - **Profiles:** encrypted with DPAPI (`CryptProtectData`, bound to the Windows user) in `%APPDATA%\PTunnel\profiles.dpapi`.
 - **Unsigned:** the MSI is not code-signed, so SmartScreen warns ("Windows protected your PC"): choose More info, Run anyway. Check
   the file against `SHA256SUMS` and the build provenance (`gh attestation verify PTunnel-X.Y.Z.msi -R HamidrezaTg/hstun`).

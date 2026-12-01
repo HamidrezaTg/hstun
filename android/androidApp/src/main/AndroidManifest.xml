@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- "connect automatically": start the tunnel after the phone has started -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- the in-app updater; the F-Droid build (-Pptunnel.fdroid=true) swaps this for a permission AndroidX Core adds anyway,
          so its merged manifest has no REQUEST_INSTALL_PACKAGES (see androidApp/build.gradle.kts) -->
     <uses-permission android:name="${installPermission}" />
@@ -86,6 +88,15 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_paths" />
         </provider>
+
+        <receiver android:name=".vpn.BootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- the notification's "Switch" button -->
+        <receiver android:name=".vpn.SwitchReceiver" android:exported="false" />
 
         <service
             android:name=".vpn.ToggleTileService"

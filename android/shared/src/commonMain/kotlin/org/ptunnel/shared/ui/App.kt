@@ -25,6 +25,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import org.ptunnel.shared.core.LocalPlatform
@@ -32,6 +34,8 @@ import org.ptunnel.shared.core.Switcher
 import org.ptunnel.shared.core.TunnelControl
 import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.data.Settings
+import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.update.Updates
 
 sealed interface Screen {
@@ -68,6 +72,12 @@ class AppSlots(
     val appsScreen: @Composable (Modifier, String) -> Unit = { _, _ -> },
     /** The platform has wallpaper colours (Android 12+): the settings offer the switch. */
     val dynamicColorSupported: Boolean = false,
+    /** Settings only this platform has (Android: the kill switch; Windows: tray and start with Windows). */
+    val settingsExtras: @Composable () -> Unit = {},
+    /** What "connect automatically" means here (Android: after the phone starts; Windows: when PTunnel starts). */
+    val autoConnectHint: (@Composable () -> String)? = null,
+    /** The permission page of the first-run flow; null = no such page (Windows). */
+    val onboardingPermission: (@Composable () -> Unit)? = null,
 )
 
 /** The whole UI: top bar and the current screen. [onBack] is the top bar's back arrow. */
@@ -93,6 +103,13 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
     DisposableEffect(control) {
         Switcher.restart = { control.start(it) }
         onDispose { Switcher.restart = null }
+    }
+    val onboarding by Settings.state.collectAsState()
+    val haveProfiles by Store.profiles.collectAsState()
+    // the first start: a short introduction, once (an update of an app that already has profiles skips it)
+    if (!onboarding.onboardingDone && haveProfiles.isEmpty() && screen == Screen.Home) {
+        OnboardingScreen(go = go, permission = slots.onboardingPermission)
+        return
     }
     Scaffold(
         topBar = {
@@ -139,7 +156,10 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
                 Screen.Logs -> LogsScreen(m)
                 Screen.About -> AboutScreen(m)
                 is Screen.ShareProfile -> ShareProfileScreen(m, target.id)
-                Screen.Settings -> SettingsScreen(m, go = go, dynamicColorSupported = slots.dynamicColorSupported)
+                Screen.Settings -> SettingsScreen(
+                    m, go = go, dynamicColorSupported = slots.dynamicColorSupported,
+                    autoConnectHint = slots.autoConnectHint?.invoke() ?: str("auto_connect_hint"), extras = slots.settingsExtras,
+                )
             }
         }
     }

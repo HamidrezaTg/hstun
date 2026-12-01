@@ -145,17 +145,7 @@ class PTunnelVpnService : VpnService() {
     private fun watchNetwork() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         netCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
-        var last: Network? = null
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                setUnderlyingNetworks(arrayOf(network))
-                if (last != null && last != network) {
-                    Core.addLog("network changed: reconnecting")
-                    Core.reconnect()
-                }
-                last = network
-            }
-        }
+        val cb = NetworkWatch(scope) { network -> setUnderlyingNetworks(arrayOf(network)) }
         val req = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
@@ -166,6 +156,7 @@ class PTunnelVpnService : VpnService() {
 
     /** Stops the core; with [closeTun] also the interface (the VPN ends when it closes; the core never closes it). */
     private fun stopCore(closeTun: Boolean = true) {
+        AutoReconnect.cancel()
         ticker?.cancel()
         Core.protector = null
         AppState.internalSocks.value = null

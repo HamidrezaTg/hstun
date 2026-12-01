@@ -28,6 +28,7 @@ class ProxyService : Service() {
     // one start or stop at a time: a profile switch sends a second start while the first may still be running
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private var ticker: Job? = null
+    private var netCallback: android.net.ConnectivityManager.NetworkCallback? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -40,6 +41,8 @@ class ProxyService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             scope.launch {
+                AutoReconnect.unregister(this@ProxyService, netCallback)
+                AutoReconnect.cancel()
                 ticker?.cancel()
                 runCatching { Core.stop() }
                 AppState.proxy.value = null
@@ -80,6 +83,8 @@ class ProxyService : Service() {
             return
         }
         ticker = scope.statsTicker { update(p) }
+        AutoReconnect.unregister(this, netCallback)
+        netCallback = AutoReconnect.register(this, scope)
     }
 
     private fun update(p: Profile) {
@@ -88,6 +93,8 @@ class ProxyService : Service() {
     }
 
     override fun onDestroy() {
+        AutoReconnect.unregister(this, netCallback)
+        AutoReconnect.cancel()
         ticker?.cancel()
         runCatching { Core.stop() }
         AppState.proxy.value = null

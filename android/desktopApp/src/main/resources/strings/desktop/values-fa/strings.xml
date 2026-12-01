@@ -11,4 +11,12 @@
     <string name="desktop_no_qr">در این تصویر کد QR پیدا نشد.</string>
     <string name="desktop_import_help">کد اتصالی را که گرفته‌اید بچسبانید، یا تصویر کد QR آن یا یک فایل متنی حاوی آن را باز کنید. این کد کلید شخصی شماست.</string>
     <string name="desktop_http_proxy_random">پروکسی HTTP: 127.0.0.1، در هر اتصال یک درگاه تصادفی</string>
+    <string name="desktop_tray_show">نمایش PTunnel</string>
+    <string name="desktop_tray_quit">خروج</string>
+    <string name="desktop_auto_connect_hint">پروفایل انتخاب‌شده را هنگام شروع PTunnel وصل می‌کند.</string>
+    <string name="desktop_start_minimized">شروع به‌صورت کوچک‌شده در سینی سیستم</string>
+    <string name="desktop_start_minimized_hint">پنجره در شروع پنهان می‌ماند؛ برای باز کردن روی نماد سینی کلیک کنید. بستن پنجره هم آن را پنهان می‌کند و تونل ادامه می‌دهد.</string>
+    <string name="desktop_no_tray">این سیستم سینی ندارد؛ پنجره به‌طور عادی باز می‌شود.</string>
+    <string name="desktop_start_windows">شروع با ویندوز</string>
+    <string name="desktop_start_windows_hint">PTunnel را به برنامه‌هایی که با ورود به ویندوز اجرا می‌شوند اضافه می‌کند (فقط حساب شما).</string>
 </resources>

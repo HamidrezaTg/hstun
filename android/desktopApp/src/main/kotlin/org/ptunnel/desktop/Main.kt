@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.isTraySupported
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,7 @@ import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.ui.AppSlots
 import org.ptunnel.shared.ui.PTunnelApp
 import org.ptunnel.shared.ui.PTunnelTheme
+import org.ptunnel.shared.ui.SwitchRow
 import org.ptunnel.shared.ui.Screen
 import org.ptunnel.shared.ui.backFrom
 import java.awt.Toolkit
@@ -82,25 +84,33 @@ fun main() {
         vpnLabel = { str("desktop_mode_vpn") },
         modeExtras = { p, set, _ -> DesktopModeExtras(p, set) },
         homeExtras = { p -> DesktopHomeExtras(p) },
+        settingsExtras = { DesktopSettingsExtras() },
+        autoConnectHint = { str("desktop_auto_connect_hint") },
     )
     application {
         var screen by remember { mutableStateOf<Screen>(Screen.Home) }
         val state = rememberWindowState(size = DpSize(460.dp, 820.dp))
-        LaunchedEffect(Unit) {
-            quitApp = {
-                Tunnel.shutdown()
-                exitApplication()
-            }
+        val trayOk = isTraySupported
+        // hidden in the tray at start when the setting says so (and there is a tray to bring it back from)
+        var windowVisible by remember { mutableStateOf(!(Settings.current().startMinimized && trayOk)) }
+        val quit = {
+            Tunnel.shutdown()
+            exitApplication()
         }
+        LaunchedEffect(Unit) {
+            quitApp = quit
+            // "connect automatically": the selected profile when PTunnel starts
+            if (Settings.current().autoConnect) Store.selectedProfile()?.let { Tunnel.start(it) }
+        }
+        LaunchedEffect(state.isMinimized, windowVisible) { AppState.uiVisible.value = windowVisible && !state.isMinimized }
+        if (trayOk) PTunnelTray(onShow = { windowVisible = true; state.isMinimized = false }, onQuit = quit)
         Window(
-            onCloseRequest = {
-                Tunnel.shutdown()
-                exitApplication()
-            },
+            visible = windowVisible,
+            // with a tray the close button hides the window (the tunnel keeps running); without one it quits
+            onCloseRequest = { if (trayOk) windowVisible = false else quit() },
             title = "PTunnel",
             state = state,
         ) {
-            LaunchedEffect(state.isMinimized) { AppState.uiVisible.value = !state.isMinimized }
             PTunnelTheme {
                 CompositionLocalProvider(
                     LocalPlatform provides platform,
@@ -152,4 +162,23 @@ private fun DesktopHomeExtras(p: Profile) {
         Text(str("desktop_http_proxy", http), style = MaterialTheme.typography.bodyMedium)
     }
     port?.let { Text(str("desktop_sysproxy_on", it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
+}
+
+/** Windows: start with Windows and start minimised to the tray. */
+@Composable
+private fun DesktopSettingsExtras() {
+    val s by Settings.state.collectAsState()
+    val tray = isTraySupported
+    SwitchRow(str("desktop_start_minimized"), str(if (tray) "desktop_start_minimized_hint" else "desktop_no_tray"), s.startMinimized && tray) { v ->
+        if (tray) Settings.update { it.copy(startMinimized = v) }
+    }
+    if (WindowsStartup.supported) {
+        var on by remember { mutableStateOf(WindowsStartup.isEnabled()) }
+        SwitchRow(str("desktop_start_windows"), str("desktop_start_windows_hint"), on) { v ->
+            if (WindowsStartup.set(v)) {
+                on = v
+                Settings.update { it.copy(startWithWindows = v) }
+            }
+        }
+    }
 }

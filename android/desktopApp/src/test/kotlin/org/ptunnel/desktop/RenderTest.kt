@@ -29,6 +29,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.ptunnel.shared.core.ClipboardOffer
 import org.ptunnel.shared.ui.QrImage
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import org.ptunnel.shared.ui.OnboardingScreen
+import org.ptunnel.shared.ui.SwitchRow
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -67,7 +71,20 @@ class RenderTest {
             val slots = AppSlots(
                 control = { TunnelControl({}, {}) },
                 vpnLabel = { "VPN" },
+                settingsExtras = { SwitchRow("extra", "hint", true) {} },
+                autoConnectHint = { "when it starts" },
+                onboardingPermission = { Text("permission") },
             )
+            // the first-run pages, with and without a permission page
+            for (page in 0..2) for (perm in listOf<(@Composable () -> Unit)?>(null, { Text("permission") })) {
+                ImageComposeScene(460, 820) {
+                    PTunnelTheme {
+                        CompositionLocalProvider(LocalPlatform provides pf) {
+                            OnboardingScreen(go = {}, permission = perm, initialPage = if (perm == null) minOf(page, 1) else page)
+                        }
+                    }
+                }.use { it.render() }
+            }
             // the About screen with the update section, in a state that shows a release
             val withUpdates = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null }, updates = FakeUpdates)
             ImageComposeScene(460, 820) {
