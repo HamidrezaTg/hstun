@@ -18,7 +18,7 @@ data class LatencyResult(val ms: Int? = null, val error: String? = null, val tes
 fun parseLatency(o: JsonObject): LatencyResult {
     val err = o.str("error")
     val ms = o.double("ms", 0.0)
-    return if (err.isEmpty() && ms > 0) LatencyResult(ms = maxOf(1, ms.toInt())) else LatencyResult(error = err.ifEmpty { "no answer" })
+    return if (err.isEmpty() && ms > 0) LatencyResult(ms = maxOf(1, kotlin.math.round(ms).toInt())) else LatencyResult(error = err.ifEmpty { "no answer" })
 }
 
 /** The latest latency result of each profile in this process (not saved: a path changes with the network). */

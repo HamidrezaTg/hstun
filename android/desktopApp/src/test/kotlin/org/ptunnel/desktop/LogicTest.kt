@@ -31,7 +31,7 @@ class LogicTest {
         val l = listOf(p("a"), p("b"), p("c"), p("d"))
         val lat = mapOf("a" to LatencyResult(ms = 300), "b" to LatencyResult(ms = 50), "c" to LatencyResult(error = "timeout"))
         assertEquals(listOf("b", "a", "c", "d"), sortProfiles(l, emptySet(), lat, true).map { it.id })
-        assertEquals(listOf("c", "a", "b", "d"), sortProfiles(l, setOf("c"), lat, true).map { it.id })
+        assertEquals(listOf("c", "b", "a", "d"), sortProfiles(l, setOf("c"), lat, true).map { it.id })
         assertEquals(listOf("a", "b", "c", "d"), sortProfiles(l, emptySet(), lat, false).map { it.id })
         assertEquals("b", fastest(l, lat)?.id)
         assertNull(fastest(l, emptyMap()))
