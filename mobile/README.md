@@ -26,6 +26,8 @@ looked up through protected "bootstrap" resolvers, so the tunnel never loops int
 | `ExitIP() (string, error)` | the public IP of the exit, by one HTTPS request to `api.ipify.org` through the running tunnel (10 s); only when the user asks |
 | `ExitInfo() (string, error)` | `ExitIP` plus the exit's country: JSON `ip`, `country`, `code` (one HTTPS request to `ipwho.is` through the tunnel, falls back to `api.ipify.org` with no country); only when the user asks or turned "show the exit after connecting" on |
 | `Latency(profileJSON, protector) string` | how fast the profile's exit answers, no tunnel needed: 3 TLS handshakes (with the carriers' SNI and fingerprint) to the profile's edge list or server name, JSON `ms` (median), `addr`, `ok`, `tries`, `loss`, or `error`; at most 15 s |
+| `SpeedTest(profileJSON, protector) string` | bandwidth to the profile's exit, no tunnel needed (a running one only shares the link): opens its own session, downloads and uploads over the exit's probe streams, each direction stopping at 4 MB or 6 s, timing only the steady part (after the first 32 KB, so no handshake in the figure); JSON `ok`, `down_mbit`, `up_mbit`, `ms` (session setup), `carrier`, or `error`; at most 20 s. With carrier `auto` it tries ws, http, chunk in turn. Needs an exit with probes on (0.5.0 or later) |
+| `SpeedCancel()` | ends the running speed tests (they return `error`); harmless when none runs |
 | `ScanEdges(profileJSON, addrs, protector) string` | ranks CDN edge addresses from the device (TLS handshakes with the profile's name), JSON with `results` and a `suggest` list for `connect` |
 | `ParsePair(code) (string, error)` | check a code, JSON without the secret |
 | `SetLogger(logger)`, `Version()` | log lines to the app / core version |

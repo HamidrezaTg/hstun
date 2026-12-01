@@ -280,3 +280,26 @@ func TestProxyModeRandomPortsAndSocksAuth(t *testing.T) {
 		t.Fatalf("proxy info after Stop: %s", ProxyInfo())
 	}
 }
+
+func TestSpeedTestAgainstALocalExit(t *testing.T) {
+	code, stop, err := localexit.Start(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	prof, _ := json.Marshal(map[string]any{"code": code})
+	var r struct {
+		OK       bool    `json:"ok"`
+		DownMbit float64 `json:"down_mbit"`
+		UpMbit   float64 `json:"up_mbit"`
+		Error    string  `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(SpeedTest(string(prof))), &r); err != nil || !r.OK || r.DownMbit <= 0 || r.UpMbit <= 0 {
+		t.Fatalf("speed test: %v %+v", err, r)
+	}
+	r.Error = ""
+	if err := json.Unmarshal([]byte(SpeedTest(`{"code":"nonsense"}`)), &r); err != nil || r.Error == "" {
+		t.Fatalf("speed test of a bad code: %v %+v", err, r)
+	}
+	SpeedCancel() // nothing running: harmless
+}

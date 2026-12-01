@@ -128,6 +128,12 @@ func ExitIP() string {
 // Latency is mobile.Latency without a protector: JSON {"ms", "addr", "ok", "tries", "loss"} or {"error"}.
 func Latency(profileJSON string) string { return mobile.Latency(profileJSON, nil) }
 
+// SpeedTest is mobile.SpeedTest without a protector: JSON {"ok", "down_mbit", "up_mbit", "ms", "carrier"} or {"error"}.
+func SpeedTest(profileJSON string) string { return mobile.SpeedTest(profileJSON, nil) }
+
+// SpeedCancel is mobile.SpeedCancel: ends the speed tests that are running.
+func SpeedCancel() { mobile.SpeedCancel() }
+
 // ExitInfo returns {"ip", "country", "code"} or {"error": "..."}.
 func ExitInfo() string {
 	s, err := mobile.ExitInfo()
