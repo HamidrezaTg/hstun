@@ -1,0 +1,1 @@
+Installed from F-Droid, the app no longer checks GitHub for updates (F-Droid updates it). Same APK as on GitHub, built reproducibly.

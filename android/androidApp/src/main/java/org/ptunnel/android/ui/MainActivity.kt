@@ -116,7 +116,7 @@ class MainActivity : ComponentActivity() {
                 cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
             },
             // F-Droid forbids self-updating apps: no updater in that build
-            updates = if (BuildConfig.FDROID) null else AndroidUpdates(this),
+            updates = if (AndroidUpdates.enabled(this)) AndroidUpdates(this) else null,
             nowMs = System::currentTimeMillis,
         )
         setContent {

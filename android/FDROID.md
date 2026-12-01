@@ -24,8 +24,10 @@ https://gitlab.com/fdroid/fdroiddata. How to send it: [FDROID-SUBMIT.md](FDROID-
   ptunnel.androidOnly=true` leaves out the desktop module (Compose for Desktop, JNA); `ptunnel.fdroid=true` turns the in-app
   updater off (next bullet). JDK: the build server's default
   (21); CI and the release workflow use JDK 21 too.
-- **No self-updating:** F-Droid forbids apps that update themselves, so `-Pptunnel.fdroid=true` (`gradleprops`) sets
-  `BuildConfig.FDROID`: `MainActivity` gives the UI no updater (`Platform.updates = null`, so the About screen only shows the
+- **No self-updating:** F-Droid forbids apps that update themselves. Since 0.6.3 one APK serves both: when an F-Droid
+  client installed the app (`AndroidUpdates.enabled`: the installer is org.fdroid.fdroid, org.fdroid.basic, Droid-ify, Neo Store, ...)
+  the update check is off, so F-Droid can publish our own signed APK (reproducible build, `Binaries:`) and the recipe no
+  longer passes `ptunnel.fdroid`. `-Pptunnel.fdroid=true` still exists for a build without the check; it sets `BuildConfig.FDROID`: `MainActivity` gives the UI no updater (`Platform.updates = null`, so the About screen only shows the
   version), and the core's internal SOCKS5 for the update check is not started in VPN mode. Neither build has
   `REQUEST_INSTALL_PACKAGES` (since 0.6.2 the GitHub build only opens the release page in the browser). F-Droid updates the
   F-Droid build.
