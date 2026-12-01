@@ -122,16 +122,42 @@ What is **not** done, on purpose or for lack of a way to do it cleanly:
 Threat model: an attacker who can reach the listener from the internet, or who
 sits on the path including a TLS-terminating CDN, without the shared secret.
 
-- **Handshake:** the secret never crosses the wire. HMAC challenge/response with
-  fresh 32-byte nonces from both sides, labelled per direction: mutual, replay-
-  proof without clocks, reflection-proof (tests for replay, reflection, bad hello).
+- **Handshake (protocol v3, 0.10):** the secret never crosses the wire. The client's first message is authenticated: a MAC
+  under the key over the whole hello (version, key id, flags, timestamp, nonce, ephemeral X25519 share, the sealed name or
+  token). The exit answers with a challenge **only** to a hello whose MAC verifies, so someone without the key cannot
+  tell a hstun exit from any web server: every other hello (wrong key with the right key id, unknown key id, replay,
+  timestamp outside the window, garbage, a v2 hello when `min_protocol = 3`) gets what a missing path gets (the decoy 404 on
+  http; on ws the same random pause and close as for any bad hello). The 1-byte key-id oracle of v2 (audit F1-04) is gone.
+  The session key is HKDF over the key **and** an ephemeral X25519 secret, salted with the transcript hash
+  ([Forward secrecy](#forward-secrecy)); both sides confirm it with MACs, mutual and reflection-proof. The exact messages,
+  labels and KDF inputs are in [protocol-v3.md](protocol-v3.md). Protocol v2 (0.9.x and older, HMAC challenge/response, no
+  clock, no forward secrecy) is still accepted by default; `min_protocol = 3` on the exit refuses it.
+- **Replay and clocks:** a v3 hello carries the client's time. The exit accepts +-120 s (`hello_window`, 10 s to 1 h) and keeps the
+  nonce of every verified hello for twice the window, so a captured hello cannot get a second challenge (nonces are stored only
+  for hellos that verified, so a prober cannot fill the cache; the cache is 262144 entries and is lost on restart, so a hello
+  recorded just before a restart can get one more challenge in the window, which it cannot complete without the key). A wrong
+  device clock is the usual cause of a refused hello. The exit logs `clock_skew: the client's clock (name) is 3h0m0s ahead of
+  this exit's` (only for a hello that proved the key, so it is no oracle) and the client corrects itself: it reads the `Date` header
+  of the answer it got, shifts its hello timestamps by the difference (more than 20 s) and retries v3, with a log line telling the user
+  to fix the clock. Without a `Date` header it falls back to v2 for that dial and warns.
+- **Downgrade:** a client tries v3 first and, if the exit answers like a missing path (a 0.9.x exit does), retries once with v2 and
+  remembers for the process that this exit is old. Anyone who can answer the hello (a TLS-terminating CDN, a middlebox) can force
+  that fallback, so v2 is only as strong as before. `min_protocol = 3` on the client (`hstun-ctl install --min-protocol 3`) never
+  falls back; on the exit it refuses v2 hellos. Set both once every peer is 0.10 or later. `hstun-ctl status` and the logs show
+  `proto=2|3` for each session.
 - **Per-user keys:** a user's key is HMAC-SHA256(master, label | token); the 16-byte token (marker, version, random user id, expiry, speed
-  limit) travels in the hello's name field, which the proof covers, so a changed token derives another key and fails. The exit stores no
+  limit) travels in the hello's name field, which the MAC covers, so a changed token derives another key and fails. The exit stores no
   user table; it checks expiry and a revocation list it re-reads on change, and closes sessions of revoked or expired users within about
   five seconds. The list fails closed: while a configured `users_revoked_file` is missing or unreadable every user key is refused
   (at start too), and a list that does not parse keeps the last good one (test `TestRevocationListFailsClosed`). The master
-  key never leaves the exit; a leaked user code exposes only that user (revoke it), but that includes every session of that
-  user a TLS terminator recorded before (see [Forward secrecy](#forward-secrecy)).
+  key never leaves the exit; a leaked user code exposes only that user (revoke it). With v3 it no longer exposes the sessions
+  a TLS terminator recorded before ([Forward secrecy](#forward-secrecy)).
+  **Hiding the token from a terminator needs one more shared value.** The exit can only find a user's key from the token, so the token
+  cannot be encrypted under a key that only the user has. v3 therefore seals it under a per-master *hello key*
+  (`HKDF(master)`, the `hello_key=` line `hstun-ctl user add` now puts in a pair code, `hello_key` in the client config). A client
+  without it (a code made before 0.10) sends the token in clear inside the authenticated hello, as v2 did: a terminator sees the
+  user id, expiry and speed limit and can link that user's sessions. The hello key is the same for every user of a master, so it
+  hides tokens from someone who has no code (a CDN) but not from another user who is also on the path; it opens nothing else.
 - **Sealed stream (protocol v2):** after the handshake all traffic is wrapped in
   AES-256-GCM frames. Keys are HKDF-derived from the handshake session key, one
   per direction; the nonce is a strict per-direction counter. A middlebox cannot
@@ -243,20 +269,22 @@ sits on the path including a TLS-terminating CDN, without the shared secret.
 
 ## Forward secrecy
 
-There is none in the inner protocol (audit F1-03). The session key is `HKDF(key, nonce_c | nonce_s)`, and both nonces cross
-the wire inside TLS, so whoever terminates TLS (a CDN, the nginx front, a reverse proxy) sees them. The seal keys come only
-from that session key.
+Since 0.10 (protocol v3) the session key does not depend on the key alone. Each side makes an ephemeral X25519 key pair for the
+handshake (`crypto/ecdh`), sends the public half inside a MAC-covered message, and the session key is
+`HKDF(salt = transcript hash, ikm = X25519 shared secret | key)`. The ephemeral private keys exist only during the handshake: each
+side drops its reference as soon as the shared secret is computed (Go cannot overwrite the key object, so "never leave memory" means
+they are never written, logged or kept; the shared secret and the HKDF input are zeroed). A key, user code or master that leaks
+later therefore does not decrypt sessions that a TLS terminator recorded earlier (`TestForwardSecrecy` records a session, leaks
+the key, and tries every derivation that needs no private key: with a v2 handshake it opens the session, with v3 it does not).
 
-- **What a later leak exposes:** anyone who recorded the inner stream (only a TLS terminator can; a passive observer of the
-  outer TLS cannot, since TLS itself uses ephemeral ECDHE) and later gets the key decrypts every recorded session made with
-  it: a static key (`secret_files`) exposes all its sessions, a user code exposes that user's sessions, and the user master
-  exposes every user's sessions. Devices and pair codes that get seized are the realistic way a key leaks.
-- **Mitigation now:** a key per exit host and per device or person (user codes from `hstun-ctl user add` instead of one shared
-  key), short user expiry, revoke a user whose device is lost (`hstun-ctl user revoke`), rotate static keys and the user master
-  when a host or device may be compromised, and do not put a CDN or front you do not trust in front of the exit. Rotation
-  limits what a future leak exposes; it does not protect traffic already recorded under the old key.
-- **Planned:** an ephemeral X25519 exchange inside the handshake, mixed into the session key and covered by the PSK proofs
-  (T15 in [stealth-plan.md](stealth-plan.md)). Not built yet.
+- **Not covered:** the name block of a hello (client name, or the token without a hello key) is sealed under a key from the long-term key,
+  so a later leak reveals those, and a leak of the key lets an active attacker impersonate from then on. A session between 0.10
+  peers still depends on the key for authentication, as any PSK protocol does. Sessions made with a v2 handshake (an old
+  peer, or after a fallback) have the old property: a leaked key opens what a terminator recorded.
+- **Mitigation for v2 peers:** a key per exit host and per person (`hstun-ctl user add`), short user expiry, revoke a lost device
+  (`hstun-ctl user revoke`), rotate keys, and do not put a CDN you do not trust in front of the exit. Rotation does not protect
+  traffic already recorded under the old key.
+- A passive observer of the outer TLS was never affected (TLS has ECDHE).
 
 
 ## Robustness properties (each has a test)
@@ -276,6 +304,13 @@ from that session key.
 
 ## Known limits
 
+- What each party learns with v3 and a 0.10 client and exit (the table is in [protocol-v3.md](protocol-v3.md#what-each-party-learns)):
+  an observer of the outer TLS sees only TLS, as before; a TLS terminator sees the magic `HST1`, the version, carrier id, key id,
+  a timestamp and public keys in the hello (not the name, and not the user token if the client has a hello key), then sealed traffic it cannot read or
+  later decrypt; a prober without the key gets the decoy answer to everything. The magic and the 1-byte key id are still in clear
+  inside TLS. The exit's answer to a verified hello is a 96-byte challenge, which a terminator can tell from a 32-byte v2 one.
+- The v3 replay cache is in memory (see Replay and clocks), and an exit that keeps accepting v2 (`min_protocol` 2, the default)
+  keeps the v2 key-id oracle for anyone who knows `http_path`.
 - A cut transfer is passed on as a cut: if one side resets (RST), vanishes or the tunnel session dies, the other
   side gets a connection reset and not a clean end. This needs a patch to yamux that adds `Stream.Reset`
   (see `third_party/yamux/PATCHES.md`). One case is still not signalled: an idle timeout ends the stream with a normal close.

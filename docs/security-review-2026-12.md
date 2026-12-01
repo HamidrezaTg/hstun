@@ -32,7 +32,7 @@ None of the three auditors found any of these:
 |---|---|---|---|---|
 | F1-01 | medium | The client's downstream reorder buffer was unbounded, so a TLS terminator could make it hold hundreds of MB. | Frames 4096+ chunks ahead, or past 4.5 MiB out of order, are dropped (the server resends them). After 32 refused frames the session ends. | `TestAuditClientRecvBufBounded` |
 | F1-02 / F2-02 | medium | The pending-handshake cap counted single IPv6 addresses, so one /64 could fill all 256 slots. | 8 slots per IPv4 address or IPv6 /64, 32 per IPv6 /48. When the table is full, the source holding the most gives up its oldest slot. | `TestAuditPendingCapIPv6` |
-| F1-03 | low | No forward secrecy in the inner protocol. | Documented ([security.md](security.md#forward-secrecy)). An X25519 exchange is planned in [stealth-plan T15](stealth-plan.md). | – |
+| F1-03 | low | No forward secrecy in the inner protocol. | Fixed in 0.10 by protocol v3 (ephemeral X25519 in the session key, [protocol-v3.md](protocol-v3.md)); sessions with v2 peers keep the old property ([security.md](security.md#forward-secrecy)). | – |
 | F1-04 / F2-05 | low | The http paths answered 410/400/403/413/429, and the ws path answered with the library's plain-text 426/400, so the endpoints could be told apart from the decoy's 404. | Every invalid request gets the decoy's exact 404 response. Closed session ids still get 410 for 10 minutes, so old clients reconnect at once. | `TestAuditPathAnswersLikeMissing`, `TestAuditMalformedUpgradeIs404`, `TestAuditClientSeesLostSession` |
 | F1-05 | low | `/d` polls could be replayed, and `mx` was not covered by the tag. | A new `capReq2`, negotiated on `/a`: each request carries a counter, the tag covers path, sid, seq, ack, `mx` and the counter, and a counter already seen gets 409. | `TestAuditDownPollReplay`, `TestReplayWin`, `TestClientNegotiatesReq2` |
 | (note) | – | The HTTP/2 client did not enforce its receive windows. | A stream past its window is reset, and a connection past its window gets a GOAWAY. | `TestReceiveWindowsEnforced` |
@@ -72,8 +72,9 @@ None of the three auditors found any of these:
 **Protocol (F1):**
 
 - **Hello key-id oracle.** Someone who knows `http_path` can confirm a key id in at most 256 tries, and the fail limiter slows
-  them down. Answering every hello with a challenge would confirm the path in one request instead. The real fix is a hello
-  signed with the key, which needs a protocol change: [stealth-plan T22](stealth-plan.md).
+  them down. Answering every hello with a challenge would confirm the path in one request instead. The real fix, a hello
+  signed with the key, is protocol v3 in 0.10 ([stealth-plan T22](stealth-plan.md), [protocol-v3.md](protocol-v3.md)); it closes the
+  oracle for v3 hellos, and for everyone once the exit sets `min_protocol = 3`.
 - **`capReq2` downgrade.** A TLS terminator can strip the request for it, which brings back the 0.9.0 behaviour. The worst
   that does is stall a session, which the terminator can already do by dropping traffic.
 - **Unauthenticated answers.** The `/u` and `/d` answers are not authenticated at the carrier layer. The seal above catches
