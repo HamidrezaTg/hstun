@@ -28,9 +28,11 @@ func Server(t testing.TB, inbound map[string]any) int {
 	l.Close()
 	inbound["listen"], inbound["port"], inbound["tag"] = "127.0.0.1", port, "in"
 	cfg, _ := json.Marshal(map[string]any{
-		"log":       map[string]any{"loglevel": "none", "access": "none", "error": "none"},
-		"inbounds":  []any{inbound},
-		"outbounds": []any{map[string]any{"tag": "direct", "protocol": "freedom"}},
+		"log":      map[string]any{"loglevel": "none", "access": "none", "error": "none"},
+		"inbounds": []any{inbound},
+		// Xray 26.6+ blocks private destinations behind VLESS/VMess/Trojan/SS servers by default; the tests' targets are on 127.0.0.1
+		"outbounds": []any{map[string]any{"tag": "direct", "protocol": "freedom", "settings": map[string]any{
+			"finalRules": []any{map[string]any{"action": "allow", "ip": []string{"0.0.0.0/0", "::/0"}}}}}},
 	})
 	pb, err := serial.LoadJSONConfig(bytes.NewReader(cfg))
 	if err != nil {

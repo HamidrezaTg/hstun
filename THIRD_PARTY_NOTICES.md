@@ -35,17 +35,17 @@ dependencies, all vendored with their license files. MPL-2.0 is file-level (see 
 
 | Library | Version | License | License file |
 |---|---|---|---|
-| github.com/xtls/xray-core (the proxy core; unmodified) | v1.260327.0 (Xray 26.3.27) | MPL-2.0 | `vendor/github.com/xtls/xray-core/LICENSE` |
+| github.com/xtls/xray-core (the proxy core; unmodified) | v1.260327.1-0.20260710210335-64fada32b5b9 (Xray 26.3.27 plus fixes, main of 2026-07-10) | MPL-2.0 | `vendor/github.com/xtls/xray-core/LICENSE` |
 | github.com/xtls/reality (REALITY client and server TLS) | v0.0.0-20260322125925-9234c772ba8f | MPL-2.0 | `vendor/github.com/xtls/reality/LICENSE` |
 | github.com/sagernet/sing, github.com/sagernet/sing-shadowsocks (Shadowsocks AEAD and 2022 ciphers, UDP helpers) | v0.5.1, v0.2.7 | GPL-3.0-or-later | `vendor/github.com/sagernet/sing/LICENSE`, `vendor/github.com/sagernet/sing-shadowsocks/LICENSE` |
 | github.com/apernet/quic-go, github.com/quic-go/qpack (HTTP/3 for the XHTTP transport) | v0.59.1-0.20260217092621-db4786c77a22, v0.6.0 | MIT | `vendor/github.com/apernet/quic-go/LICENSE`, `vendor/github.com/quic-go/qpack/LICENSE.md` |
-| google.golang.org/grpc (gRPC transport) | v1.80.0 | Apache-2.0 | `vendor/google.golang.org/grpc/LICENSE` |
-| google.golang.org/protobuf, google.golang.org/genproto/googleapis/rpc | v1.36.11, v0.0.0-20260401024825-9d38bb4040a9 | BSD-3-Clause, Apache-2.0 | `vendor/google.golang.org/protobuf/LICENSE`, `vendor/google.golang.org/genproto/googleapis/rpc/LICENSE` |
+| google.golang.org/grpc (gRPC transport) | v1.85.0 | Apache-2.0 | `vendor/google.golang.org/grpc/LICENSE` |
+| google.golang.org/protobuf, google.golang.org/genproto/googleapis/rpc | v1.36.12, v0.0.0-20260817212433-ac3dfec99bb1 | BSD-3-Clause, Apache-2.0 | `vendor/google.golang.org/protobuf/LICENSE`, `vendor/google.golang.org/genproto/googleapis/rpc/LICENSE` |
 | github.com/miekg/dns (the core's DNS client) | v1.1.72 | BSD-3-Clause | `vendor/github.com/miekg/dns/LICENSE` |
-| github.com/cloudflare/circl (ML-DSA-65 for REALITY) | v1.6.3 | BSD-3-Clause | `vendor/github.com/cloudflare/circl/LICENSE` |
-| lukechampine.com/blake3, github.com/klauspost/cpuid/v2 | v1.4.1, v2.3.0 | MIT | `vendor/lukechampine.com/blake3/LICENSE`, `vendor/github.com/klauspost/cpuid/v2/LICENSE` |
-| github.com/gorilla/websocket (WebSocket transport) | v1.5.3 | BSD-2-Clause | `vendor/github.com/gorilla/websocket/LICENSE` |
-| github.com/pires/go-proxyproto, github.com/vishvananda/netlink (and netns), gopkg.in/yaml.v2 | v0.11.0, v1.3.1 (v0.0.5), v2.4.0 | Apache-2.0 | `vendor/github.com/pires/go-proxyproto/LICENSE`, `vendor/github.com/vishvananda/netlink/LICENSE`, `vendor/gopkg.in/yaml.v2/LICENSE` |
+| github.com/cloudflare/circl (ML-DSA-65 for REALITY) | v1.6.4 | BSD-3-Clause | `vendor/github.com/cloudflare/circl/LICENSE` |
+| lukechampine.com/blake3, github.com/klauspost/cpuid/v2 | v1.4.1, v2.4.0 | MIT | `vendor/lukechampine.com/blake3/LICENSE`, `vendor/github.com/klauspost/cpuid/v2/LICENSE` |
+| github.com/gorilla/websocket (WebSocket transport) | v1.5.4-0.20240701034025-d67f41855da4 | BSD-2-Clause | `vendor/github.com/gorilla/websocket/LICENSE` |
+| github.com/pires/go-proxyproto, github.com/vishvananda/netlink (and netns), gopkg.in/yaml.v2 | v0.15.0, v1.3.1 (v0.0.5), v2.4.0 | Apache-2.0 | `vendor/github.com/pires/go-proxyproto/LICENSE`, `vendor/github.com/vishvananda/netlink/LICENSE`, `vendor/gopkg.in/yaml.v2/LICENSE` |
 | github.com/ghodss/yaml, github.com/pelletier/go-toml (config loaders of the core) | v1.0.1-0.20220118164431-d8423dcdf344, v1.9.5 | MIT | `vendor/github.com/ghodss/yaml/LICENSE`, `vendor/github.com/pelletier/go-toml/LICENSE` |
 | github.com/juju/ratelimit | v1.0.2 | LGPL-3.0 with a linking exception for Go programs | `vendor/github.com/juju/ratelimit/LICENSE` |
 | go4.org/netipx | v0.0.0-20231129151722-fdeea329fbba | BSD-3-Clause | `vendor/go4.org/netipx/LICENSE` |
