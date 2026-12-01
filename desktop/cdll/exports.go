@@ -97,6 +97,17 @@ func ptn_speed_cancel() { desktop.SpeedCancel() }
 //export ptn_exit_info
 func ptn_exit_info() *C.char { return out(desktop.ExitInfo()) }
 
+// ptn_exit_info_for: the exit address and country of one profile without a running tunnel (blocking, up to about 20 s):
+// {"ip", "country", "code"} or {"error"}. Several can run in parallel.
+//
+//export ptn_exit_info_for
+func ptn_exit_info_for(profile *C.char) *C.char { return out(desktop.ExitInfoFor(in(profile))) }
+
+// ptn_pool_set_visible: 1 when the app is on screen, 0 when not (a running pool re-ranks its idle servers every 10 or 30 minutes).
+//
+//export ptn_pool_set_visible
+func ptn_pool_set_visible(visible C.int) { desktop.PoolSetVisible(visible != 0) }
+
 //export ptn_parse_pair
 func ptn_parse_pair(code *C.char) *C.char { return out(desktop.ParsePair(in(code))) }
 
