@@ -36,7 +36,7 @@ The shared screens look their strings up by Android resource name (`str("stat_ca
   counters, uptime); a log screen.
 - **Path test:** runs the core's probe and says in plain words (English, Persian) whether the path works, is slow, gets cut or is
   blocked, the speeds, and one suggestion (try the chunk carrier, try another network, check the code); `mobile.ProbeSummary`.
-- **Exit IP:** "Show my exit IP" while connected: one HTTPS request to `api.ipify.org` through the tunnel, only when tapped.
+- **Exit IP:** "Show exit location" while connected (or after every connect, if turned on in Settings): one HTTPS request to `ipwho.is` through the tunnel (address and country; falls back to `api.ipify.org`), nothing otherwise.
 - **Carrier:** default (the code's), automatic (ws, then http, then chunk), or one fixed; chunk is the one that crosses Cloudflare.
 - **Updates:** About has "Check for updates" and an automatic check at most once a day (a setting, on by default). It reads the
   newest `ptunnel-X.Y.Z` release from GitHub (through the tunnel when it is connected, with the tunnel's SOCKS5 and its session

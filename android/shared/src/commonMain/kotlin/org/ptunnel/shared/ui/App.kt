@@ -1,9 +1,22 @@
 package org.ptunnel.shared.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,12 +42,17 @@ sealed interface Screen {
     data class Apps(val id: String) : Screen
     data object Logs : Screen
     data object About : Screen
+    data object Settings : Screen
 }
+
+/** The four screens of the bottom navigation. */
+fun isTab(s: Screen): Boolean = s == Screen.Home || s == Screen.Profiles || s == Screen.Settings || s == Screen.About
 
 /** Where "back" goes from [s]. */
 fun backFrom(s: Screen): Screen = when (s) {
     is Screen.Edit, is Screen.Import -> Screen.Profiles
     is Screen.Apps -> Screen.Edit(s.id)
+    Screen.Logs -> Screen.Settings
     else -> Screen.Home
 }
 
@@ -47,6 +65,8 @@ class AppSlots(
     val modeExtras: @Composable (p: Profile, set: (Profile) -> Unit, go: (Screen) -> Unit) -> Unit = { _, _, _ -> },
     val homeExtras: @Composable (Profile) -> Unit = {},
     val appsScreen: @Composable (Modifier, String) -> Unit = { _, _ -> },
+    /** The platform has wallpaper colours (Android 12+): the settings offer the switch. */
+    val dynamicColorSupported: Boolean = false,
 )
 
 /** The whole UI: top bar and the current screen. [onBack] is the top bar's back arrow. */
@@ -61,6 +81,7 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
         is Screen.Apps -> str("apps_title")
         Screen.Logs -> str("logs")
         Screen.About -> str("about")
+        Screen.Settings -> str("settings")
     }
     val control = slots.control()
     // the automatic update check, at most once a day (the backend is null in the F-Droid build)
@@ -76,7 +97,7 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
             TopAppBar(
                 title = { Text(title) },
                 navigationIcon = {
-                    if (screen != Screen.Home) {
+                    if (!isTab(screen)) {
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = str("back"))
                         }
@@ -84,22 +105,49 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
                 },
             )
         },
+        bottomBar = {
+            if (isTab(screen)) {
+                NavigationBar {
+                    NavItem(screen, Screen.Home, Icons.Filled.Home, "nav_home", go)
+                    NavItem(screen, Screen.Profiles, Icons.Filled.Place, "nav_servers", go)
+                    NavItem(screen, Screen.Settings, Icons.Filled.Settings, "settings", go)
+                    NavItem(screen, Screen.About, Icons.Filled.Info, "about", go)
+                }
+            }
+        },
     ) { pad ->
         val m = Modifier.fillMaxSize().padding(pad)
-        when (screen) {
-            Screen.Home -> HomeScreen(m, go = go, control = control, extras = slots.homeExtras)
-            Screen.Profiles -> ProfilesScreen(m, go = go)
-            is Screen.Import -> ImportScreen(
-                m, screen.code, done = { go(if (it == null) Screen.Profiles else Screen.Home) },
-                help = slots.importHelp?.invoke() ?: str("import_help"), sources = slots.importSources,
-            )
-            is Screen.Edit -> EditScreen(
-                m, screen.id, go = go, vpnLabel = slots.vpnLabel?.invoke() ?: str("mode_vpn"),
-                modeExtras = { p, set -> slots.modeExtras(p, set, go) },
-            )
-            is Screen.Apps -> slots.appsScreen(m, screen.id)
-            Screen.Logs -> LogsScreen(m)
-            Screen.About -> AboutScreen(m)
+        AnimatedContent(
+            targetState = screen,
+            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) },
+            label = "screen",
+        ) { target ->
+            when (target) {
+                Screen.Home -> HomeScreen(m, go = go, control = control, extras = slots.homeExtras)
+                Screen.Profiles -> ProfilesScreen(m, go = go)
+                is Screen.Import -> ImportScreen(
+                    m, target.code, done = { go(if (it == null) Screen.Profiles else Screen.Home) },
+                    help = slots.importHelp?.invoke() ?: str("import_help"), sources = slots.importSources,
+                )
+                is Screen.Edit -> EditScreen(
+                    m, target.id, go = go, vpnLabel = slots.vpnLabel?.invoke() ?: str("mode_vpn"),
+                    modeExtras = { p, set -> slots.modeExtras(p, set, go) },
+                )
+                is Screen.Apps -> slots.appsScreen(m, target.id)
+                Screen.Logs -> LogsScreen(m)
+                Screen.About -> AboutScreen(m)
+                Screen.Settings -> SettingsScreen(m, go = go, dynamicColorSupported = slots.dynamicColorSupported)
+            }
         }
     }
+}
+
+@Composable
+private fun RowScope.NavItem(current: Screen, target: Screen, icon: ImageVector, label: String, go: (Screen) -> Unit) {
+    NavigationBarItem(
+        selected = current == target,
+        onClick = { if (current != target) go(target) },
+        icon = { Icon(icon, contentDescription = null) },
+        label = { Text(str(label)) },
+    )
 }

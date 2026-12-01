@@ -71,7 +71,7 @@ class RenderTest {
                     }
                 }
             }.use { it.render() }
-            for (s in listOf(Screen.Home, Screen.Profiles, Screen.Import("hstun-pair:x"), Screen.Edit(p.id), Screen.Logs, Screen.About)) {
+            for (s in listOf(Screen.Home, Screen.Profiles, Screen.Import("hstun-pair:x"), Screen.Edit(p.id), Screen.Logs, Screen.About, Screen.Settings)) {
                 ImageComposeScene(460, 820) {
                     PTunnelTheme {
                         CompositionLocalProvider(LocalPlatform provides pf) {

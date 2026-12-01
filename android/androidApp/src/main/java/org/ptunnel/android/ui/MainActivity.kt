@@ -19,6 +19,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -100,7 +102,12 @@ class MainActivity : ComponentActivity() {
             updates = if (BuildConfig.FDROID) null else AndroidUpdates(this),
         )
         setContent {
-            PTunnelTheme {
+            PTunnelTheme(dynamicScheme = { dark ->
+                if (Build.VERSION.SDK_INT >= 31) {
+                    val c = LocalContext.current
+                    if (dark) dynamicDarkColorScheme(c) else dynamicLightColorScheme(c)
+                } else null
+            }) {
                 CompositionLocalProvider(LocalPlatform provides platform) {
                     BackHandler(enabled = screen != Screen.Home) { screen = backFrom(screen) }
                     // the pair code (the user's key) shows on these: keep it out of screenshots and the Recents thumbnail
@@ -147,6 +154,7 @@ class MainActivity : ComponentActivity() {
         importSources = { setCode -> ScanButton(setCode) },
         modeExtras = { p, set, go -> SplitChoice(p, set, go) },
         appsScreen = { m, id -> AppsScreen(m, id) },
+        dynamicColorSupported = Build.VERSION.SDK_INT >= 31,
     )
 }
 

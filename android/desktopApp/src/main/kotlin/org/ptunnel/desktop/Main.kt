@@ -31,6 +31,7 @@ import org.ptunnel.shared.core.TunnelControl
 import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.ui.AppSlots
 import org.ptunnel.shared.ui.PTunnelApp
@@ -55,6 +56,7 @@ fun main() {
     S.impl = strings
     val clock = DateTimeFormatter.ofPattern("HH:mm:ss")
     CoreState.timeOfDay = { LocalTime.now().format(clock) }
+    Settings.load(SettingsFile())
     Store.load(FileBackend())
     // a missing or broken DLL shows in the log instead of killing the window
     runCatching { Tunnel.init() }.onFailure { CoreState.addLog("core library: ${it.message}") }

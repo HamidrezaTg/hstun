@@ -4,6 +4,8 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import org.ptunnel.shared.data.Settings
+import org.ptunnel.shared.data.SettingsBackend
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.data.StoreBackend
 import java.security.KeyStore
@@ -13,7 +15,19 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** Loads the profiles (once per process) from this app's encrypted preferences. */
-fun Store.load(ctx: Context) = load(KeystoreBackend(ctx.applicationContext))
+fun Store.load(ctx: Context) {
+    Settings.load(PrefsSettings(ctx.applicationContext))
+    load(KeystoreBackend(ctx.applicationContext))
+}
+
+/** The app's settings (theme, switches, data counters: nothing secret) in plain preferences. */
+class PrefsSettings(private val ctx: Context) : SettingsBackend {
+    private fun prefs() = ctx.getSharedPreferences("ptunnel_settings", Context.MODE_PRIVATE)
+    override fun read(): String? = prefs().getString("json", null)
+    override fun write(json: String) {
+        prefs().edit().putString("json", json).apply()
+    }
+}
 
 /**
  * Profiles, encrypted with an AES-GCM key that never leaves the Android Keystore. Backups are off
