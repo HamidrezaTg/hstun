@@ -2,6 +2,8 @@ package org.ptunnel.shared.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -19,10 +21,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import org.ptunnel.shared.core.str
+import org.ptunnel.shared.data.Languages
 import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.ThemeMode
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     modifier: Modifier,
@@ -35,11 +38,19 @@ fun SettingsScreen(
     Column(modifier.verticalScroll(rememberScrollState()).padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
         Header(str("appearance"))
         Text(str("theme"), style = MaterialTheme.typography.bodyLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             for ((mode, key) in listOf(ThemeMode.SYSTEM to "theme_system", ThemeMode.LIGHT to "theme_light", ThemeMode.DARK to "theme_dark")) {
-                FilterChip(selected = s.theme == mode, onClick = { Settings.update { it.copy(theme = mode) } }, label = { Text(str(key)) })
+                FilterChip(
+                    selected = s.theme == mode, onClick = { Settings.update { it.copy(theme = mode) } },
+                    label = { Text(str(key), maxLines = 1, softWrap = false) },
+                )
             }
         }
+        // each language in its own name; the app (Android: the system's per-app locale; desktop: Main) follows Settings.language
+        Choice(
+            str("language"), s.language,
+            Languages.all.map { it.tag to (it.nativeName ?: str("language_system")) },
+        ) { tag -> Settings.update { it.copy(language = tag) } }
         if (dynamicColorSupported) {
             SwitchRow(str("dynamic_color"), str("dynamic_color_hint"), s.dynamicColor) { v -> Settings.update { it.copy(dynamicColor = v) } }
         }

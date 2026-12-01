@@ -78,6 +78,11 @@ object Core : CoreApi {
 
     override fun exitInfo(): JsonObject = requireObject(Mobile.exitInfo())
 
+    override fun speedTest(profileJson: String): JsonObject =
+        runCatching { requireObject(Mobile.speedTest(profileJson, protector)) }.getOrElse { errorObject(it.message) }
+
+    override fun speedCancel() = Mobile.speedCancel()
+
     override fun scanEdges(profileJson: String): JsonObject =
         runCatching { requireObject(Mobile.scanEdges(profileJson, "", protector)) }.getOrElse { errorObject(it.message) }
 }

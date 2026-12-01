@@ -1,5 +1,6 @@
 package org.ptunnel.shared.ui
 
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -171,6 +172,7 @@ private fun RowScope.NavItem(current: Screen, target: Screen, icon: ImageVector,
         selected = current == target,
         onClick = { if (current != target) go(target) },
         icon = { Icon(icon, contentDescription = null) },
-        label = { Text(str(label)) },
+        // one line always: a long label (ru "О приложении", or any at a large font size) is cut, never wrapped
+        label = { Text(str(label), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
     )
 }

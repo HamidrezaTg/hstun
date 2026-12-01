@@ -44,6 +44,11 @@ object DesktopCore : CoreApi {
     override fun latency(profileJson: String): JsonObject =
         runCatching { requireObject(s(lib.ptn_latency(profileJson))) }.getOrElse { errorObject(it.message) }
 
+    override fun speedTest(profileJson: String): JsonObject =
+        runCatching { requireObject(s(lib.ptn_speed_test(profileJson))) }.getOrElse { errorObject(it.message) }
+
+    override fun speedCancel() = lib.ptn_speed_cancel()
+
     override fun exitInfo(): JsonObject {
         val o = requireObject(s(lib.ptn_exit_info()))
         o.str("error").takeIf { it.isNotEmpty() }?.let { throw IllegalStateException(it) }

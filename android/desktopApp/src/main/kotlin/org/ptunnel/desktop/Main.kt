@@ -10,6 +10,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,11 +55,10 @@ val appVersion: String = System.getProperty("ptunnel.version") ?: "dev"
 private var quitApp: () -> Unit = {}
 
 fun main() {
-    val strings = XmlStrings()
-    S.impl = strings
     val clock = DateTimeFormatter.ofPattern("HH:mm:ss")
     CoreState.timeOfDay = { LocalTime.now().format(clock) }
     Settings.load(SettingsFile())
+    S.impl = XmlStrings(XmlStrings.localeFor(Settings.current().language))
     Store.load(FileBackend())
     // a missing or broken DLL shows in the log instead of killing the window
     runCatching { Tunnel.init() }.onFailure { CoreState.addLog("core library: ${it.message}") }
@@ -76,6 +76,7 @@ fun main() {
         },
         qr = { encodeQr(it) },
         updates = DesktopUpdates(quit = { quitApp() }),
+        nowMs = System::currentTimeMillis,
     )
     val slots = AppSlots(
         control = { remember { TunnelControl(start = { Tunnel.start(it) }, stop = { Tunnel.stop() }) } },
@@ -89,6 +90,9 @@ fun main() {
     )
     application {
         var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+        // the language of Settings: the strings, the layout direction and everything drawn from them follow it at once
+        val language = Settings.state.collectAsState().value.language
+        val strings = remember(language) { XmlStrings(XmlStrings.localeFor(language)).also { S.impl = it } }
         val state = rememberWindowState(size = DpSize(460.dp, 820.dp))
         val trayOk = isTraySupported
         // hidden in the tray at start when the setting says so (and there is a tray to bring it back from)
@@ -103,7 +107,7 @@ fun main() {
             if (Settings.current().autoConnect) Store.selectedProfile()?.let { Tunnel.start(it) }
         }
         LaunchedEffect(state.isMinimized, windowVisible) { AppState.uiVisible.value = windowVisible && !state.isMinimized }
-        if (trayOk) PTunnelTray(onShow = { windowVisible = true; state.isMinimized = false }, onQuit = quit)
+        if (trayOk) PTunnelTray(language, onShow = { windowVisible = true; state.isMinimized = false }, onQuit = quit)
         Window(
             visible = windowVisible,
             // with a tray the close button hides the window (the tunnel keeps running); without one it quits
@@ -114,9 +118,12 @@ fun main() {
             PTunnelTheme {
                 CompositionLocalProvider(
                     LocalPlatform provides platform,
-                    LocalLayoutDirection provides if (strings.persian) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                    LocalLayoutDirection provides if (strings.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
                 ) {
-                    PTunnelApp(screen, go = { screen = it }, onBack = { screen = backFrom(screen) }, slots = slots)
+                    // str() is not observable: a new key redraws every string with the new table
+                    key(language) {
+                        PTunnelApp(screen, go = { screen = it }, onBack = { screen = backFrom(screen) }, slots = slots)
+                    }
                 }
             }
         }

@@ -41,10 +41,11 @@ private class TrayPainter(private val color: Color) : Painter() {
 
 /**
  * The system tray icon: its colour and tooltip show the state; the menu has the status, Connect or Disconnect (the selected
- * profile), Show and Quit; a click on the icon shows the window.
+ * profile), Show and Quit ([language] only makes the labels be looked up again when it changes); a click on the icon shows the window.
  */
 @Composable
-fun ApplicationScope.PTunnelTray(onShow: () -> Unit, onQuit: () -> Unit) {
+@Suppress("UNUSED_PARAMETER")
+fun ApplicationScope.PTunnelTray(language: String, onShow: () -> Unit, onQuit: () -> Unit) {
     val status by CoreState.status.collectAsState()
     val vpnAlive by AppState.vpnAlive.collectAsState()
     val proxyAlive by AppState.proxyAlive.collectAsState()

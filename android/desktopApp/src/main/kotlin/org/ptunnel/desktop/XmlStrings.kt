@@ -1,20 +1,24 @@
 package org.ptunnel.desktop
 
 import org.ptunnel.shared.core.Strings
+import org.ptunnel.shared.data.Languages
 import org.w3c.dom.Element
 import java.util.Locale
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
- * The Android app's strings.xml (English and Persian, copied into the desktop app's resources at build time) plus the
- * desktop's own, formatted like Android's getString: String.format with the current locale.
+ * The Android app's strings.xml (every language, copied into the desktop app's resources at build time) plus the
+ * desktop's own, formatted like Android's getString: String.format with the chosen locale. The chosen language's file is
+ * laid over English, so a key a language lacks shows in English.
  */
 class XmlStrings(val locale: Locale = Locale.getDefault()) : Strings {
-    val persian = locale.language == "fa"
+    /** Persian and Arabic read right to left. */
+    val rtl = Languages.isRtl(locale.language)
     private val table: Map<String, String> = buildMap {
+        val over = valuesDir(locale)
         for (dir in listOf("strings/android", "strings/desktop")) {
             putAll(load("/$dir/values/strings.xml"))
-            if (persian) putAll(load("/$dir/values-fa/strings.xml"))
+            if (over != null) putAll(load("/$dir/$over/strings.xml"))
         }
     }
 
@@ -24,6 +28,16 @@ class XmlStrings(val locale: Locale = Locale.getDefault()) : Strings {
     }
 
     companion object {
+        /** The Android resource folder of [l]'s language ("values-fa", "values-zh-rCN"), or null for English and unknown languages. */
+        fun valuesDir(l: Locale): String? = when (l.language) {
+            "fa", "ar", "tr", "ru" -> "values-${l.language}"
+            "zh" -> "values-zh-rCN"
+            else -> null
+        }
+
+        /** The locale of a Settings language tag: "" = the system's. */
+        fun localeFor(tag: String): Locale = if (tag.isEmpty()) Locale.getDefault() else Locale.forLanguageTag(tag)
+
         fun load(path: String): Map<String, String> {
             val input = XmlStrings::class.java.getResourceAsStream(path) ?: return emptyMap()
             val f = DocumentBuilderFactory.newInstance().apply {

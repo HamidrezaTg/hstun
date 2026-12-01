@@ -36,7 +36,7 @@ dependencies {
 // The shared screens' strings are the Android app's resources; copy them in so there is one set of translations.
 val androidStrings = tasks.register<Copy>("androidStrings") {
     from(rootProject.file("androidApp/src/main/res")) {
-        include("values/strings.xml", "values-fa/strings.xml")
+        include("values/strings.xml", "values-fa/strings.xml", "values-ar/strings.xml", "values-tr/strings.xml", "values-ru/strings.xml", "values-zh-rCN/strings.xml")
         into("strings/android")
     }
     into(layout.buildDirectory.dir("generated/strings"))

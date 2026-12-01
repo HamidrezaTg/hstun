@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +50,7 @@ import org.ptunnel.shared.core.Strings
 import org.ptunnel.shared.core.TunnelControl
 import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.findPairCode
+import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.Split
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.ui.AppSlots
@@ -78,11 +80,24 @@ class MainActivity : ComponentActivity() {
     private var screen by mutableStateOf<Screen>(Screen.Home)
     private var lastClipStamp = 0L
 
+    /** Below Android 13: the language this activity was built with (see [AppLocale.wrap]). */
+    private var appliedTag = ""
+
+    override fun attachBaseContext(newBase: Context) {
+        appliedTag = AppLocale.savedTag(newBase)
+        super.attachBaseContext(AppLocale.wrap(newBase, appliedTag))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         S.impl = ResourceStrings(this)
         Store.load(this)
+        // Android 13+: the language may have been changed in the system settings: Settings follows it
+        if (Build.VERSION.SDK_INT >= 33) {
+            val tag = AppLocale.systemTag(this)
+            if (tag != Settings.current().language) Settings.update { it.copy(language = tag) }
+        }
         handle(intent)
         val platform = Platform(
             core = Core,
@@ -102,6 +117,7 @@ class MainActivity : ComponentActivity() {
             },
             // F-Droid forbids self-updating apps: no updater in that build
             updates = if (BuildConfig.FDROID) null else AndroidUpdates(this),
+            nowMs = System::currentTimeMillis,
         )
         setContent {
             PTunnelTheme(dynamicScheme = { dark ->
@@ -111,6 +127,13 @@ class MainActivity : ComponentActivity() {
                 } else null
             }) {
                 CompositionLocalProvider(LocalPlatform provides platform) {
+                    // the language chosen in Settings: Android 13+ switches through the system (it recreates this activity),
+                    // older Android recreates it here and attachBaseContext puts the language in
+                    val language = Settings.state.collectAsState().value.language
+                    LaunchedEffect(language) {
+                        if (Build.VERSION.SDK_INT >= 33) AppLocale.applySystem(this@MainActivity, language)
+                        else if (language != appliedTag) recreate()
+                    }
                     BackHandler(enabled = screen != Screen.Home) { screen = backFrom(screen) }
                     // the pair code (the user's key) shows on these: keep it out of screenshots and the Recents thumbnail
                     val secret = screen is Screen.Import || screen is Screen.Edit || screen is Screen.ShareProfile

@@ -1,11 +1,14 @@
 package org.ptunnel.shared.ui
 
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import kotlinx.coroutines.Job
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -69,19 +73,28 @@ import org.ptunnel.shared.data.LatencyResult
 import org.ptunnel.shared.data.Latencies
 import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.data.SortMode
+import org.ptunnel.shared.data.SpeedResult
+import org.ptunnel.shared.data.Speeds
+import org.ptunnel.shared.data.ageParts
+import org.ptunnel.shared.data.fastestBySpeed
+import org.ptunnel.shared.data.formatMbit
+import org.ptunnel.shared.data.parseSpeed
+import org.ptunnel.shared.data.speedView
 import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.data.errorObject
-import org.ptunnel.shared.data.fastest
 import org.ptunnel.shared.data.filterProfiles
 import org.ptunnel.shared.data.parseLatency
+import androidx.compose.material3.TextButton
 import org.ptunnel.shared.data.sortProfiles
 
 /**
- * The servers: search, favourites on top, a latency test for one or all, sorting by latency, "connect to the fastest",
- * swipe to delete with an undo. Tapping a card picks it with [Store.choose], so a running tunnel switches to it.
+ * The servers: search, favourites on top, a ping test and a speed test (bandwidth) for one or all, sorting by speed or by
+ * ping, "connect to the fastest" (the most download speed), swipe to delete with an undo. Tapping a card picks it with
+ * [Store.choose], so a running tunnel switches to it.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl) {
     val pf = LocalPlatform.current
@@ -89,23 +102,34 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
     val selected by Store.selected.collectAsState()
     val settings by Settings.state.collectAsState()
     val latency by Latencies.results.collectAsState()
+    val liveSpeeds by Speeds.live.collectAsState()
+    val speeds = speedView(settings.speeds, liveSpeeds)
     val status by CoreState.status.collectAsState()
     val vpnAlive by AppState.vpnAlive.collectAsState()
     val proxyAlive by AppState.proxyAlive.collectAsState()
     val alive = vpnAlive || proxyAlive
     var query by remember { mutableStateOf("") }
-    var byLatency by remember { mutableStateOf(false) }
+    var sort by remember { mutableStateOf(SortMode.SAVED) }
     var busy by remember { mutableStateOf(false) }
+    /** "2 of 5" while a speed test of all runs (also the one "connect to the fastest" starts); null otherwise. */
+    var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var speedJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
     val measure: suspend (Profile) -> LatencyResult = { p ->
         withContext(pf.io) { parseLatency(runCatching { pf.core.latency(p.coreJson()) }.getOrElse { errorObject(it.message) }) }
     }
-    val shown = filterProfiles(sortProfiles(profiles, settings.favorites, latency, byLatency), query)
+    val measureSpeed: suspend (Profile) -> SpeedResult = { p ->
+        val raw = withContext(pf.io) { runCatching { pf.core.speedTest(p.coreJson()) }.getOrElse { errorObject(it.message) } }
+        parseSpeed(raw, pf.nowMs())
+    }
+    val shown = filterProfiles(sortProfiles(profiles, settings.favorites, latency, speeds, sort), query)
     val current = selected ?: profiles.firstOrNull()?.id
+    val speedRunning = progress != null
+    val anyBusy = busy || speedRunning
 
     fun testAll() {
-        if (busy) return
+        if (anyBusy) return
         scope.launch {
             busy = true
             try {
@@ -116,13 +140,36 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
         }
     }
 
+    /** Speed test of [list], one at a time, with progress; ends early (and stops the core) when cancelled. */
+    suspend fun runSpeed(list: List<Profile>) {
+        try {
+            Speeds.testAll(list, progress = { done, total -> progress = done to total }, measure = measureSpeed)
+        } finally {
+            progress = null
+        }
+    }
+
+    fun speedAll() {
+        if (anyBusy) return
+        speedJob = scope.launch { runSpeed(profiles) }
+    }
+
+    fun cancelSpeed() {
+        speedJob?.cancel()
+        pf.core.speedCancel()
+    }
+
     fun connectFastest() {
-        if (busy) return
-        scope.launch {
+        if (anyBusy) return
+        speedJob = scope.launch {
             busy = true
             try {
-                Latencies.testAll(profiles, 4, measure)
-                val best = fastest(profiles, Latencies.results.value)
+                // the speed figures of the last 30 minutes are used as they are; the others are measured first
+                val now = pf.nowMs()
+                val missing = profiles.filter { !Speeds.fresh(speedView(Settings.current().speeds, Speeds.live.value)[it.id], now) }
+                if (missing.isNotEmpty()) runSpeed(missing)
+                val view = speedView(Settings.current().speeds, Speeds.live.value)
+                val best = fastestBySpeed(profiles, view, Latencies.results.value)
                 if (best == null) {
                     snack.showSnackbar(S.get("no_fastest"))
                 } else {
@@ -131,6 +178,7 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
                     go(Screen.Home)
                 }
             } finally {
+                progress = null
                 busy = false
             }
         }
@@ -159,18 +207,51 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
             Row(Modifier.fillMaxWidth().padding(top = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.weight(1f),
-                    placeholder = { Text(str("servers_search")) }, leadingIcon = { Icon(Icons.Filled.Search, null) },
+                    placeholder = { Text(str("servers_search"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { Icon(Icons.Filled.Search, null) },
                 )
                 Button(onClick = { go(Screen.Import()) }) {
                     Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
-                    Text(str("add_short"), Modifier.padding(start = Space.xs))
+                    OneLine(str("add_short"), Modifier.padding(start = Space.xs))
                 }
             }
             if (profiles.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalButton(enabled = !busy, onClick = { testAll() }) { Text(str("test_all")) }
-                    OutlinedButton(enabled = !busy, onClick = { connectFastest() }) { Text(str("connect_fastest")) }
-                    FilterChip(selected = byLatency, onClick = { byLatency = !byLatency }, label = { Text(str("sort_latency")) })
+                // a row that wraps: no control is ever squeezed into a narrow column, whatever the width, language or font size
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs),
+                ) {
+                    FilledTonalButton(enabled = !anyBusy, onClick = { testAll() }) { OneLine(str("test_all")) }
+                    FilledTonalButton(enabled = !anyBusy, onClick = { speedAll() }) { OneLine(str("speed_test_all")) }
+                    OutlinedButton(enabled = !anyBusy, onClick = { connectFastest() }) { OneLine(str("connect_fastest")) }
+                }
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs),
+                ) {
+                    // one choice at a time; tapping the chosen one again goes back to the saved order
+                    FilterChip(
+                        selected = sort == SortMode.SPEED, onClick = { sort = if (sort == SortMode.SPEED) SortMode.SAVED else SortMode.SPEED },
+                        label = { OneLine(str("sort_speed")) },
+                    )
+                    FilterChip(
+                        selected = sort == SortMode.PING, onClick = { sort = if (sort == SortMode.PING) SortMode.SAVED else SortMode.PING },
+                        label = { OneLine(str("sort_ping")) },
+                    )
+                }
+                val p = progress
+                if (p != null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(
+                            str("speed_progress", minOf(p.first + 1, p.second), p.second),
+                            Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                        )
+                        TextButton(onClick = { cancelSpeed() }) { OneLine(str("cancel")) }
+                    }
+                }
+                if (alive) {
+                    Text(str("speed_shared_note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             if (profiles.isEmpty()) {
@@ -193,10 +274,12 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
                         },
                     ) {
                         ServerCard(
-                            p, isCurrent = p.id == current, favourite = p.id in settings.favorites, latency = latency[p.id],
+                            p, isCurrent = p.id == current, favourite = p.id in settings.favorites, latency = latency[p.id], speed = speeds[p.id],
+                            speedBusy = anyBusy, nowMs = pf.nowMs(),
                             onPick = { Store.choose(p.id); go(Screen.Home) },
                             onFavourite = { Settings.update { s -> s.copy(favorites = if (p.id in s.favorites) s.favorites - p.id else s.favorites + p.id) } },
                             onTest = { scope.launch { Latencies.test(p, measure) } },
+                            onSpeed = { scope.launch { Speeds.test(p, measureSpeed) } },
                             onEdit = { go(Screen.Edit(p.id)) },
                             onShare = { go(Screen.ShareProfile(p.id)) },
                             onDelete = { deleteWithUndo(p) },
@@ -209,10 +292,17 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
     }
 }
 
+/** A label that never wraps: one line, cut with an ellipsis only if the control itself is wider than the screen. */
+@Composable
+private fun OneLine(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ServerCard(
-    p: Profile, isCurrent: Boolean, favourite: Boolean, latency: LatencyResult?,
-    onPick: () -> Unit, onFavourite: () -> Unit, onTest: () -> Unit, onEdit: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit,
+    p: Profile, isCurrent: Boolean, favourite: Boolean, latency: LatencyResult?, speed: SpeedResult?, speedBusy: Boolean, nowMs: Long,
+    onPick: () -> Unit, onFavourite: () -> Unit, onTest: () -> Unit, onSpeed: () -> Unit, onEdit: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Card(
@@ -224,7 +314,7 @@ private fun ServerCard(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(ltr(p.server), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                     InfoChip(
                         when (p.carrier) {
                             "" -> str("default_value")
@@ -237,6 +327,7 @@ private fun ServerCard(
                         container = MaterialTheme.colorScheme.primaryContainer, content = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
                 }
+                SpeedLines(speed, nowMs)
             }
             LatencyBadge(latency, onTest)
             IconButton(onClick = onFavourite) {
@@ -249,6 +340,8 @@ private fun ServerCard(
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, str("more")) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text(str("latency_test_one")) }, onClick = { menu = false; onTest() })
+                    DropdownMenuItem(text = { Text(str("speed_test_one")) }, enabled = !speedBusy, onClick = { menu = false; onSpeed() })
                     DropdownMenuItem(text = { Text(str("edit_profile")) }, onClick = { menu = false; onEdit() })
                     DropdownMenuItem(text = { Text(str("share_profile")) }, onClick = { menu = false; onShare() })
                     DropdownMenuItem(text = { Text(str("delete")) }, onClick = { menu = false; onDelete() })
@@ -258,7 +351,34 @@ private fun ServerCard(
     }
 }
 
-/** The handshake time of the last test (tap to test again), a spinner while it runs, or "no answer". */
+/** The bandwidth of the last speed test ("down 12.3 · up 4.1 Mbit/s", when it was measured), "testing", or its failure. */
+@Composable
+private fun SpeedLines(r: SpeedResult?, nowMs: Long) {
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    when {
+        r == null -> {}
+        r.testing -> Text(str("speed_testing"), style = MaterialTheme.typography.bodySmall, color = dim)
+        r.ok -> {
+            Text(
+                ltr("↓ ${formatMbit(r.downMbit)} · ↑ ${formatMbit(r.upMbit)} Mbit/s"),
+                // numbers and arrows read left to right in every language (the isolate alone is not honoured everywhere)
+                style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Ltr),
+                color = MaterialTheme.colorScheme.primary,
+            )
+            val (unit, n) = ageParts(nowMs - r.atMs)
+            val age = when (unit) {
+                "now" -> str("ago_now")
+                "min" -> str("ago_min", n)
+                "hour" -> str("ago_hour", n)
+                else -> str("ago_day", n)
+            }
+            Text(str("speed_measured", age), style = MaterialTheme.typography.bodySmall, color = dim)
+        }
+        else -> Text(str("speed_failed"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    }
+}
+
+/** The handshake time of the last ping test (tap to test again), a spinner while it runs, or "no answer". */
 @Composable
 private fun LatencyBadge(r: LatencyResult?, onTest: () -> Unit) {
     val sc = LocalStatusColors.current
@@ -270,17 +390,17 @@ private fun LatencyBadge(r: LatencyResult?, onTest: () -> Unit) {
     ) {
         val ms = r?.ms
         when {
-            r == null -> Text(str("latency_test"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            r == null -> Text(str("latency_test"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
             r.testing -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             ms != null -> Text(
-                ltr("$ms ms"), style = MaterialTheme.typography.labelLarge,
+                ltr("$ms ms"), style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
                 color = when {
                     ms < 300 -> sc.connected
                     ms < 800 -> sc.connecting
                     else -> MaterialTheme.colorScheme.error
                 },
             )
-            else -> Text(str("latency_failed"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
+            else -> Text(str("latency_failed"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
         }
     }
 }

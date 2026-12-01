@@ -34,6 +34,10 @@ data class AppSettings(
     /** Everything the tunnel moved, for good: carrier bytes received and sent. */
     val usageDown: Long = 0,
     val usageUp: Long = 0,
+    /** The language of the app: "" = the system's, otherwise one of [Languages.tags]. */
+    val language: String = "",
+    /** The last successful speed test of each profile (id to result), with its time, so they survive a restart. */
+    val speeds: Map<String, SpeedResult> = emptyMap(),
 ) {
     fun toJson(): String = buildJsonObject {
         put("theme", theme.name)
@@ -47,6 +51,8 @@ data class AppSettings(
         put("favorites", JsonArray(favorites.sorted().map { JsonPrimitive(it) }))
         put("usageDown", usageDown)
         put("usageUp", usageUp)
+        put("language", language)
+        put("speeds", JsonObject(speeds.filterValues { it.ok }.mapValues { (_, r) -> r.toJson() }))
     }.toString()
 
     companion object {
@@ -67,6 +73,10 @@ data class AppSettings(
                 favorites = buildSet { if (fav != null) for (i in 0 until fav.size) add(fav.strAt(i)) },
                 usageDown = o.long("usageDown").coerceAtLeast(0),
                 usageUp = o.long("usageUp").coerceAtLeast(0),
+                language = o.str("language").takeIf { it in Languages.tags } ?: d.language,
+                speeds = o.obj("speeds")?.let { m ->
+                    m.entries.mapNotNull { (id, v) -> (v as? JsonObject)?.let { SpeedResult.fromJson(it) }?.takeIf { it.ok }?.let { id to it } }.toMap()
+                } ?: d.speeds,
             )
         }
     }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The languages of PTunnel: Android 13+ lists them under Settings > Apps > PTunnel > Language. Keep in step with values-*. -->
+<locale-config xmlns:android="http://schemas.android.com/apk/res/android">
+    <locale android:name="en" />
+    <locale android:name="fa" />
+    <locale android:name="ar" />
+    <locale android:name="tr" />
+    <locale android:name="ru" />
+    <locale android:name="zh-CN" />
+</locale-config>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 仅桌面应用才有的文字；共用的文字来自 androidApp/src/main/res（构建时复制）。 -->
+<resources>
+    <string name="desktop_mode_vpn">VPN（所有程序，需要“以管理员身份运行”）</string>
+    <string name="desktop_vpn_hint">VPN 模式会创建一个 Wintun 网络适配器，并把每个程序的流量都送入隧道。为此请用“以管理员身份运行”启动 PTunnel。这是桌面应用中测试最少的部分；代理模式不需要任何权限。</string>
+    <string name="desktop_sysproxy">用作 Windows 系统代理</string>
+    <string name="desktop_sysproxy_hint">连接期间，遵循系统代理的浏览器（Edge、Chrome）会走隧道。HTTP 代理没有密码（系统代理设置无法提供密码），所以它只在 127.0.0.1 上监听，并且每次连接都使用新的随机端口。连接期间自动代理检测（WPAD）会被关闭。断开连接时，以及崩溃后的下次启动时，会恢复你之前的设置。</string>
+    <string name="desktop_sysproxy_on">系统代理已开启：127.0.0.1:%1$d</string>
+    <string name="desktop_sysproxy_failed">无法设置系统代理：%1$s</string>
+    <string name="desktop_http_proxy">HTTP 代理：127.0.0.1:%1$d</string>
+    <string name="desktop_open_image">打开二维码图片</string>
+    <string name="desktop_no_qr">在该图片中未找到二维码。</string>
+    <string name="desktop_import_help">粘贴你拿到的配对码，或打开其二维码图片，或包含它的文本文件。其中包含你的个人密钥。</string>
+    <string name="desktop_http_proxy_random">HTTP 代理：127.0.0.1，每次连接使用随机端口</string>
+    <string name="desktop_tray_show">显示 PTunnel</string>
+    <string name="desktop_tray_quit">退出</string>
+    <string name="desktop_auto_connect_hint">PTunnel 启动时连接所选配置。</string>
+    <string name="desktop_start_minimized">启动时最小化到托盘</string>
+    <string name="desktop_start_minimized_hint">启动时窗口保持隐藏；点击托盘图标即可打开。关闭窗口同样只是隐藏，隧道继续运行。</string>
+    <string name="desktop_no_tray">此系统没有托盘；窗口将正常打开。</string>
+    <string name="desktop_start_windows">随 Windows 启动</string>
+    <string name="desktop_start_windows_hint">把 PTunnel 加入你登录 Windows 时启动的程序（仅限你的账户）。</string>
+</resources>

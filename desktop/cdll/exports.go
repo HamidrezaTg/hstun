@@ -85,6 +85,15 @@ func ptn_exit_ip() *C.char { return out(desktop.ExitIP()) }
 //export ptn_latency
 func ptn_latency(profile *C.char) *C.char { return out(desktop.Latency(in(profile))) }
 
+// ptn_speed_test: bandwidth to the profile's exit (blocking, up to about 20 s):
+// {"ok", "down_mbit", "up_mbit", "ms", "carrier"} or {"error"}. ptn_speed_cancel ends it early.
+//
+//export ptn_speed_test
+func ptn_speed_test(profile *C.char) *C.char { return out(desktop.SpeedTest(in(profile))) }
+
+//export ptn_speed_cancel
+func ptn_speed_cancel() { desktop.SpeedCancel() }
+
 //export ptn_exit_info
 func ptn_exit_info() *C.char { return out(desktop.ExitInfo()) }
 

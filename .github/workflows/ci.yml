@@ -135,3 +135,10 @@ jobs:
           name: ptunnel-msi
           path: android/desktopApp/build/compose/binaries/main/msi/*.msi
           retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ptunnel-screens
+          path: android/desktopApp/build/render/*.png
+          retention-days: 14
+          if-no-files-found: ignore
