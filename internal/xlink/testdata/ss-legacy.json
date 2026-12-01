@@ -1,0 +1,15 @@
+{
+  "protocol": "shadowsocks",
+  "settings": {
+    "servers": [
+      {
+        "address": "198.51.100.2",
+        "level": 0,
+        "method": "chacha20-ietf-poly1305",
+        "password": "pw",
+        "port": 8389
+      }
+    ]
+  },
+  "tag": "proxy"
+}

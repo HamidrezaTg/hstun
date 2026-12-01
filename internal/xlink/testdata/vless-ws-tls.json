@@ -1,0 +1,35 @@
+{
+  "protocol": "vless",
+  "settings": {
+    "vnext": [
+      {
+        "address": "img.example.org",
+        "port": 443,
+        "users": [
+          {
+            "encryption": "none",
+            "id": "5783a3e7-e373-51cd-8642-c83782b807c5",
+            "level": 0
+          }
+        ]
+      }
+    ]
+  },
+  "streamSettings": {
+    "network": "ws",
+    "security": "tls",
+    "tlsSettings": {
+      "alpn": [
+        "h2",
+        "http/1.1"
+      ],
+      "fingerprint": "chrome",
+      "serverName": "img.example.org"
+    },
+    "wsSettings": {
+      "host": "img.example.org",
+      "path": "/ws?ed=2048"
+    }
+  },
+  "tag": "proxy"
+}
