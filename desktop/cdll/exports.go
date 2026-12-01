@@ -100,6 +100,12 @@ func ptn_exit_info() *C.char { return out(desktop.ExitInfo()) }
 //export ptn_parse_pair
 func ptn_parse_pair(code *C.char) *C.char { return out(desktop.ParsePair(in(code))) }
 
+// ptn_fetch_sub: downloads a subscription (blocking, up to 15 s; through the tunnel when it is up):
+// the JSON of mobile.FetchSub or {"error"}.
+//
+//export ptn_fetch_sub
+func ptn_fetch_sub(url *C.char) *C.char { return out(desktop.FetchSub(in(url))) }
+
 //export ptn_scan_edges
 func ptn_scan_edges(profile, addrs *C.char) *C.char {
 	return out(desktop.ScanEdges(in(profile), in(addrs)))

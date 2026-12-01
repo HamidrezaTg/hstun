@@ -97,13 +97,14 @@ func logger() *slog.Logger {
 }
 
 // ParsePair checks a pair or join code and returns what it says as JSON,
-// without the secret: {"server", "carrier", "tls", "has_secret"}.
+// without the secret: {"server", "carrier", "tls", "has_secret", "connect", "name"}.
+// It also takes a share line, hstun://<pair body>#<name> (name is its label).
 func ParsePair(code string) (string, error) {
 	c, err := pair.Parse(code)
 	if err != nil {
 		return "", err
 	}
-	b, _ := json.Marshal(map[string]any{"server": c.Server, "carrier": orStr(c.Carrier, "ws"), "tls": orStr(c.TLS, "system"), "has_secret": c.HasSecret(), "connect": c.Connect})
+	b, _ := json.Marshal(map[string]any{"server": c.Server, "carrier": orStr(c.Carrier, "ws"), "tls": orStr(c.TLS, "system"), "has_secret": c.HasSecret(), "connect": c.Connect, "name": c.Name})
 	return string(b), nil
 }
 

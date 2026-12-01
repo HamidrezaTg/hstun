@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -125,6 +126,30 @@ func TestProxyModeWithHTTPProxy(t *testing.T) {
 	}
 	if _, err := net.Dial("tcp", httpAddr); err == nil {
 		t.Fatal("http proxy still listening after Stop")
+	}
+}
+
+func TestFetchSubJSON(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ok" {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, "vless://u@h.example.com:443#X\n")
+	}))
+	defer srv.Close()
+	var ok struct {
+		Entries []map[string]string `json:"entries"`
+	}
+	if err := json.Unmarshal([]byte(FetchSub(srv.URL+"/ok")), &ok); err != nil || len(ok.Entries) != 1 || ok.Entries[0]["name"] != "X" {
+		t.Fatalf("ok: %v %+v", err, ok)
+	}
+	var bad map[string]any
+	if err := json.Unmarshal([]byte(FetchSub(srv.URL+"/missing")), &bad); err != nil || bad["error"] == nil {
+		t.Fatalf("404: %v %v", err, bad)
+	}
+	if err := json.Unmarshal([]byte(FetchSub("ftp://x/y")), &bad); err != nil || bad["error"] == nil {
+		t.Fatalf("ftp: %v %v", err, bad)
 	}
 }
 
