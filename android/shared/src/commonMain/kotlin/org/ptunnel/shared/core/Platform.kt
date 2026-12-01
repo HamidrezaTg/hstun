@@ -93,4 +93,4 @@ class QrMatrix(val size: Int, private val bits: BooleanArray) {
 val LocalPlatform = staticCompositionLocalOf<Platform> { error("no Platform provided") }
 
 /** Keeps an address like 1.2.3.4:443 left-to-right inside Persian text (Unicode LRI ... PDI). */
-fun ltr(s: String) = "⁦$s⁩"
+fun ltr(s: String) = "\u2066\u200E$s\u200E\u2069" // isolate + left-to-right marks: Skia ignores the isolate alone
