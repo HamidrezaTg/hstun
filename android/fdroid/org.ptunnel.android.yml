@@ -14,9 +14,9 @@ Repo: https://github.com/HamidrezaTg/hstun.git
 Binaries: https://github.com/HamidrezaTg/hstun/releases/download/ptunnel-%v/PTunnel-%v-universal.apk
 
 Builds:
-  - versionName: 0.6.4
-    versionCode: 12
-    commit: 5d9b44cf0498ddebdcdd5af53e98bb3b4090bf73
+  - versionName: 0.7.0
+    versionCode: 13
+    commit: 5a71db73238cad413b321c289bc98a5cdd7b83f7
     subdir: android
     sudo:
       - echo 'deb https://deb.debian.org/debian trixie-backports main' > /etc/apt/sources.list.d/trixie-backports.list
@@ -42,5 +42,5 @@ AllowedAPKSigningKeys: b33581765bfadd465eaad504bc6599782384799e3970fa3d763de6ce2
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^ptunnel-[0-9.]+$
 UpdateCheckData: android/androidApp/build.gradle.kts|versionCode = (\d+)|.|ptunnel-([0-9.]+)
-CurrentVersion: 0.6.4
-CurrentVersionCode: 12
+CurrentVersion: 0.7.0
+CurrentVersionCode: 13
