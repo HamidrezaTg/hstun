@@ -288,13 +288,13 @@
     <string name="pool_turn_on">Turn on pool mode</string>
     <string name="pool_find_exits">Find exit IPs</string>
     <string name="pool_finding">Finding exits: %1$d of %2$d</string>
-    <string name="pool_unknown_exits">%1$d servers have no known exit yet. Tap Find exit IPs to group them by where they leave from.</string>
+    <string name="pool_unknown_exits">Servers with no known exit yet: %1$d. Tap Find exit IPs to group them by where they leave from.</string>
     <string name="pool_any">Any exit · all servers</string>
     <string name="pool_favs">Favourites</string>
     <string name="pool_sub">Subscription: %1$s</string>
     <string name="pool_exit_group">Exit %1$s · %2$s</string>
     <string name="pool_exit_group_nocountry">Exit %1$s</string>
-    <string name="pool_servers_count">%1$d servers</string>
+    <string name="pool_servers_count">Servers: %1$d</string>
     <string name="pool_same_exit">same exit IP</string>
     <string name="pool_connect">Connect pool</string>
     <string name="pool_home_title">Pool: %1$d of %2$d servers active</string>
@@ -309,5 +309,5 @@
     <string name="pool_state_draining">finishing</string>
     <string name="pool_state_down">down</string>
     <string name="pool_state_idle">idle</string>
-    <string name="notif_pool_active">%1$d servers active</string>
+    <string name="notif_pool_active">Servers active: %1$d</string>
 </resources>
