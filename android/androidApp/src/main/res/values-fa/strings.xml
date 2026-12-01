@@ -170,13 +170,12 @@
     <string name="diagnostics">عیب‌یابی</string>
     <string name="servers_search">جستجوی سرورها</string>
     <string name="add_short">افزودن</string>
-    <string name="test_all">آزمایش همه</string>
+    <string name="test_all">پینگ همه</string>
     <string name="connect_fastest">اتصال به سریع‌ترین</string>
-    <string name="sort_latency">سریع‌ترین اول</string>
-    <string name="no_fastest">هیچ سروری پاسخ نداد.</string>
+    <string name="no_fastest">هیچ سروری قابل اندازه‌گیری نبود.</string>
     <string name="no_results">سروری مطابقت ندارد.</string>
-    <string name="latency_test">آزمایش</string>
-    <string name="latency_test_one">آزمایش این سرور</string>
+    <string name="latency_test">پینگ</string>
+    <string name="latency_test_one">آزمایش پینگ</string>
     <string name="latency_failed">بدون پاسخ</string>
     <string name="fav_add">سنجاق به بالا</string>
     <string name="fav_remove">برداشتن سنجاق</string>
@@ -223,4 +222,19 @@
     <string name="ob_body_2">از کسی که سرور شما را اداره می‌کند یک کد اتصال (که با hstun-pair: شروع می‌شود) بگیرید. آن را اسکن کنید، بچسبانید یا از یک فایل باز کنید.</string>
     <string name="ob_title_3">اجازهٔ اتصال</string>
     <string name="ob_body_3">اندروید یک بار می‌پرسد که PTunnel اجازهٔ ساخت VPN داشته باشد و برای نمایش اعلان. هنوز چیزی روشن نمی‌شود.</string>
+    <string name="speed_test_all">آزمایش سرعت همه</string>
+    <string name="speed_test_one">آزمایش سرعت</string>
+    <string name="sort_speed">سریع‌ترین اول</string>
+    <string name="sort_ping">کمترین پینگ اول</string>
+    <string name="speed_progress">آزمایش سرعت: %1$d از %2$d</string>
+    <string name="speed_shared_note">تونل وصل است، پس آزمایش سرعت پهنای باند را با آن تقسیم می‌کند و کمتر از توان واقعی سرور نشان می‌دهد.</string>
+    <string name="speed_testing">در حال آزمایش سرعت…</string>
+    <string name="speed_measured">اندازه‌گیری: %1$s</string>
+    <string name="speed_failed">آزمایش سرعت ناموفق بود</string>
+    <string name="ago_now">همین الان</string>
+    <string name="ago_min">%1$d دقیقه پیش</string>
+    <string name="ago_hour">%1$d ساعت پیش</string>
+    <string name="ago_day">%1$d روز پیش</string>
+    <string name="language">زبان</string>
+    <string name="language_system">پیش‌فرض سیستم</string>
 </resources>

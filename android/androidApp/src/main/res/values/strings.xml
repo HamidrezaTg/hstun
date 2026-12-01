@@ -170,13 +170,12 @@
     <string name="diagnostics">Diagnostics</string>
     <string name="servers_search">Search servers</string>
     <string name="add_short">Add</string>
-    <string name="test_all">Test all</string>
+    <string name="test_all">Ping all</string>
     <string name="connect_fastest">Connect to the fastest</string>
-    <string name="sort_latency">Fastest first</string>
-    <string name="no_fastest">No server answered.</string>
+    <string name="no_fastest">No server could be measured.</string>
     <string name="no_results">No server matches.</string>
-    <string name="latency_test">Test</string>
-    <string name="latency_test_one">Test this server</string>
+    <string name="latency_test">Ping</string>
+    <string name="latency_test_one">Test ping</string>
     <string name="latency_failed">No answer</string>
     <string name="fav_add">Pin on top</string>
     <string name="fav_remove">Unpin</string>
@@ -223,4 +222,19 @@
     <string name="ob_body_2">Ask the person who runs your server for a pair code (it starts with hstun-pair:). Scan it, paste it or open it from a file.</string>
     <string name="ob_title_3">Allow the connection</string>
     <string name="ob_body_3">Android asks once to let PTunnel set up a VPN, and for permission to show its notification. Nothing is turned on yet.</string>
+    <string name="speed_test_all">Speed test all</string>
+    <string name="speed_test_one">Speed test</string>
+    <string name="sort_speed">Fastest first</string>
+    <string name="sort_ping">Lowest ping first</string>
+    <string name="speed_progress">Speed test: %1$d of %2$d</string>
+    <string name="speed_shared_note">The tunnel is connected, so a speed test shares its bandwidth and shows less than the server can do.</string>
+    <string name="speed_testing">Testing speed…</string>
+    <string name="speed_measured">Measured %1$s</string>
+    <string name="speed_failed">Speed test failed</string>
+    <string name="ago_now">just now</string>
+    <string name="ago_min">%1$d min ago</string>
+    <string name="ago_hour">%1$d h ago</string>
+    <string name="ago_day">%1$d d ago</string>
+    <string name="language">Language</string>
+    <string name="language_system">System default</string>
 </resources>
