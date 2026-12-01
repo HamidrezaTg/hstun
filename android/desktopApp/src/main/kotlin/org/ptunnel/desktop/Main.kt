@@ -116,7 +116,10 @@ fun main() {
                 runCatching { SubRefresher.refreshDue(platform) }
             }
         }
-        LaunchedEffect(state.isMinimized, windowVisible) { AppState.uiVisible.value = windowVisible && !state.isMinimized }
+        LaunchedEffect(state.isMinimized, windowVisible) {
+            AppState.uiVisible.value = windowVisible && !state.isMinimized
+            runCatching { DesktopCore.poolSetVisible(AppState.uiVisible.value) } // a running pool re-ranks idle servers more often while on screen
+        }
         if (trayOk) PTunnelTray(language, onShow = { windowVisible = true; state.isMinimized = false }, onQuit = quit)
         Window(
             visible = windowVisible,

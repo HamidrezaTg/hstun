@@ -5,6 +5,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.serialization.json.JsonObject
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.data.errorObject
 import org.ptunnel.shared.update.UpdateBackend
 
 /** The Go core as the shared screens use it (Android: gomobile binding; desktop: ptunnel-core.dll through JNA). */
@@ -49,6 +50,15 @@ interface CoreApi {
      * {"entries": [{"kind", "raw", "name", "key"}], "skipped", "title", "interval_s", "userinfo": {...} | null} or {"error"}.
      */
     fun fetchSub(url: String): JsonObject
+
+    /**
+     * Where one profile's server comes out (blocking, up to about 20 s): {"ip", "country", "code"} or {"error"}. No tunnel
+     * needed; several can run at once. Used by "Find exit IPs" (see Pool.kt).
+     */
+    fun exitInfoFor(profileJson: String): JsonObject = errorObject("this core cannot look up exits")
+
+    /** Tells a running pool whether the app is on screen (idle servers are re-ranked every 10 minutes then, every 30 otherwise). */
+    fun poolSetVisible(visible: Boolean) {}
 
     /** Ends the speed test that is running, so [speedTest] returns an error at once. Harmless when none runs. */
     fun speedCancel()

@@ -1,0 +1,1 @@
+VLESS, VMess, Trojan and Shadowsocks servers (built-in Xray core), from 3x-ui subscriptions or pasted links, next to hstun servers. Pool mode: keep several servers connected at once, spread connections over them and switch instantly if one fails; pools by exit IP so traffic always leaves from the same address. "Iran sites direct" setting.

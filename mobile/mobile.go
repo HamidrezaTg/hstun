@@ -26,6 +26,9 @@
 //
 // The embedded Xray core (package xrun) is then the upstream of the TUN stack and the local proxy, in place of
 // the hstun client. Probe and ScanEdges do not apply to it; Latency and SpeedTest do (see their comments).
+//
+// A profile can also be a pool of servers of either kind, with a "pool" object in place of "code" or "xray": see pool.go and the
+// README of this package.
 package mobile
 
 import (
@@ -88,6 +91,8 @@ type profile struct {
 	// proxy. ProxyPrivate also sends private addresses to the proxy (tests).
 	IranDirect   *bool `json:"iran_direct"`
 	ProxyPrivate bool  `json:"proxy_private"`
+	// Pool makes the profile a pool of servers (see pool.go): "code" and "xray" of the outer profile are then ignored.
+	Pool *poolSpec `json:"pool"`
 	// PingURL (xray profiles) is the page Latency fetches through the proxy; "" = xrayPingURL.
 	PingURL string `json:"ping_url"`
 }

@@ -49,6 +49,12 @@ func exitWith(t *testing.T, users bool) string { return exitUDP(t, users, "") }
 
 // exitUDP is exitWith with a [socks_exit] udp mode ("" = the default, dns).
 func exitUDP(t *testing.T, users bool, udp string) string {
+	code, _ := exitUDPStop(t, users, udp)
+	return code
+}
+
+// exitUDPStop is exitUDP that also returns the function that kills the exit at once (its streams are cut after 100 ms).
+func exitUDPStop(t *testing.T, users bool, udp string) (string, func()) {
 	t.Helper()
 	certPath, keyPath := testutil.Cert(t)
 	secret := filepath.Join(t.TempDir(), "secret")
@@ -60,7 +66,7 @@ func exitUDP(t *testing.T, users bool, udp string) string {
 		Server: config.ServerSection{
 			Role: config.RoleExit, Listen: "127.0.0.1:0", TLSCert: certPath, TLSKey: keyPath,
 			Carriers: []string{"ws", "http"}, WSPath: "/m1/ws", HTTPPath: "/m1/h", SecretFiles: []string{secret},
-			MaxConns: 256, MaxSessionsPerKey: 16, MaxStreamsPerSession: 256, AuthFailPerMinPerIP: 50, IdleTimeout: "30s",
+			MaxConns: 256, MaxSessionsPerKey: 16, MaxStreamsPerSession: 256, AuthFailPerMinPerIP: 50, IdleTimeout: "30s", DrainTimeout: "100ms",
 		},
 		SocksExit: config.SocksExit{Enabled: true, DenyPrivate: false, UDP: udp},
 	}
@@ -84,7 +90,8 @@ func exitUDP(t *testing.T, users bool, udp string) string {
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() { defer wg.Done(); _ = srv.Serve(ctx) }()
-	t.Cleanup(func() { cancel(); wg.Wait() })
+	stop := func() { cancel(); wg.Wait() }
+	t.Cleanup(stop)
 	raw, _ := os.ReadFile(certPath)
 	blk, _ := pem.Decode(raw)
 	cert, err := x509.ParseCertificate(blk.Bytes)
@@ -97,7 +104,7 @@ func exitUDP(t *testing.T, users bool, udp string) string {
 		tok, _ := auth.NewUserToken(time.Now().Add(time.Hour), 0)
 		code.Secret, code.User = hex.EncodeToString(auth.UserKey(master, tok)), tok.Hex()
 	}
-	return code.String()
+	return code.String(), stop
 }
 
 func profileJSON(t *testing.T, m map[string]any) string {

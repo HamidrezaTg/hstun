@@ -75,3 +75,10 @@ An `xray` entry's `Raw` is a share link or one 3x-ui JSON config object. The dev
   fastest" like an hstun profile's.
 - **Limits**: the path test (probe) and the edge scan are hstun-only; a link cannot be edited beyond the profile's name, mode, UDP and QUIC
   options and DNS (change the server side and refresh the subscription instead).
+
+## Pools
+
+A subscription can also be used as a pool: with Settings > Pool mode on, "Connect pool" next to a subscription on the Servers screen keeps
+several of its servers (hstun and VLESS, VMess, Trojan, Shadowsocks mixed) connected at once and spreads connections over them. Servers
+can also be grouped by the exit address they leave from ("Find exit IPs"), so a pool can be limited to one address. See "Pool mode" in
+`android/README.md` and `mobile/README.md`.

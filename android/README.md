@@ -106,6 +106,31 @@ parsing: `docs/subscriptions.md` in the hstun repository (`internal/sub`).
   URL can hold a panel token. The screens show only the host, and Android blocks screenshots of the Subscriptions screen unless
   "Allow screenshots" is on.
 
+## Pool mode
+
+Settings > Pool mode (off by default: one server, as before) keeps several servers connected at once, spreads new connections over
+them and moves new connections to another at once when one fails. "Servers connected at once" is 1 to 4 (default 2); the others wait
+and take over when one fails or is clearly slower. It costs more data and battery than one server. The core side is `mobile/pool.go`
+(`mobile/README.md`, "Pool mode"); hstun and VLESS/VMess/Trojan/Shadowsocks servers can be mixed in one pool.
+
+- **Pools** (top of Servers; with pool mode off it offers to turn it on): the servers grouped by where they leave from ("Exit
+  46.0.0.1 · Germany", the count and a badge per kind), plus "Any exit", the favourites and each subscription. "Connect pool" saves
+  that choice (`poolTarget` in the settings: `any`, `exit:<ip>`, `sub:<id>`, `favs`) and connects; a connect then uses the pool, with
+  the selected server (or the first of the group) giving the mode (VPN or proxy), split tunnelling, DNS and proxy port. A group by exit
+  address is a "same exit IP" pool: only its servers are used, failover stays inside it, and when all are down the pool says so and
+  carries nothing (it never leaves from another address). Any exit, a subscription and the favourites can leave from different addresses.
+- **Find exit IPs** looks up the exit address and country of every server (`CoreApi.exitInfoFor`, `mobile.ExitInfoFor`: its own
+  short-lived connection, 4 at a time, at most 30 s each) and stores them (`exits` in the settings). A running pool also learns an
+  address in its first probe and moves a server whose address changed to the right group.
+- **Home** shows a pool card: servers active of the wanted number, the exit address of the pool (or that the servers leave from several
+  addresses, or that none is up), and each server with its state (active, connecting, finishing, down), streams and ping. The
+  notification says "2 servers active".
+- The speed and ping results of the servers rank them: the pool starts with the best (the app passes at most 40, best first).
+
+Code: `shared/.../data/Pool.kt` (targets, groups, the pool JSON, `connectJson` which the Android services and the desktop `Tunnel`
+connect with, `ExitFinder`), `shared/.../core/PoolState.kt` (the core's pool figures), `shared/.../ui/PoolUi.kt`; tests `PoolTest`
+and `PoolRenderTest` in `desktopApp`.
+
 ## VLESS, VMess, Trojan, Shadowsocks
 
 Besides hstun exits, a profile can be a **VLESS, VMess, Trojan or Shadowsocks** server: from a subscription (3x-ui and others), or one link

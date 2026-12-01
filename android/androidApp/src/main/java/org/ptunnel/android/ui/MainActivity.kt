@@ -166,10 +166,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         AppState.uiVisible.value = true
+        runCatching { Core.poolSetVisible(true) } // a running pool re-ranks its idle servers more often while the app is on screen
     }
 
     override fun onStop() {
         AppState.uiVisible.value = false
+        runCatching { Core.poolSetVisible(false) }
         super.onStop()
     }
 

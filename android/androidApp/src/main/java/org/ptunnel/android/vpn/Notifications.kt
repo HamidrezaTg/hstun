@@ -31,7 +31,8 @@ object Notifications {
         val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(ctx, 1, Intent(ctx, service).setAction(stopAction), PendingIntent.FLAG_IMMUTABLE)
         val text = when (s.phase) {
-            Phase.CONNECTED -> ctx.getString(R.string.notif_connected, s.carrier, s.sessions)
+            // pool mode: "2 servers active"
+            Phase.CONNECTED -> s.pool?.let { ctx.getString(R.string.notif_pool_active, it.hot) } ?: ctx.getString(R.string.notif_connected, s.carrier, s.sessions)
             Phase.FAILED -> s.error ?: ctx.getString(R.string.state_failed)
             else -> if (s.switchingTo != null) ctx.getString(R.string.notif_switching, s.switchingTo) else ctx.getString(R.string.state_connecting)
         }

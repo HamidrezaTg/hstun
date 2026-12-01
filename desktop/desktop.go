@@ -152,6 +152,13 @@ func ParsePair(code string) string {
 	return s
 }
 
+// ExitInfoFor is mobile.ExitInfoFor without a protector: the exit address and country of one profile without a running
+// tunnel, {"ip", "country", "code"} or {"error"}. Blocking, up to about 20 s.
+func ExitInfoFor(profileJSON string) string { return mobile.ExitInfoFor(profileJSON, nil) }
+
+// PoolSetVisible is mobile.PoolSetVisible: tells a running pool whether the app is on screen.
+func PoolSetVisible(visible bool) { mobile.PoolSetVisible(visible) }
+
 // ParseLink is mobile.ParseLink: what a VLESS, VMess, Trojan or Shadowsocks share link says, or {"error": "..."}.
 func ParseLink(link string) string {
 	s, err := mobile.ParseLink(link)

@@ -16,6 +16,7 @@ import org.ptunnel.shared.core.Phase
 import org.ptunnel.shared.core.ProxySession
 import org.ptunnel.shared.core.portOf
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.data.connectJson
 import org.ptunnel.shared.data.ProxyCredentials
 import org.ptunnel.android.data.load
 import org.ptunnel.shared.data.Store
@@ -72,7 +73,7 @@ class ProxyService : Service() {
         try {
             // new credentials for every session; other apps on the device cannot guess them (audit F3-02)
             val creds = if (p.proxyAuth) ProxyCredentials.random() else null
-            Core.start(p.coreJson(creds), -1, null)
+            Core.start(p.connectJson(creds), -1, null)
             val port = portOf(Core.proxyAddr())
             AppState.proxy.value = ProxySession(port, user = creds?.user ?: "", pass = creds?.pass ?: "")
             Core.addLog("proxy up: SOCKS5 on 127.0.0.1:$port" + if (creds != null) " (username and password on the home screen)" else " (no authentication)")

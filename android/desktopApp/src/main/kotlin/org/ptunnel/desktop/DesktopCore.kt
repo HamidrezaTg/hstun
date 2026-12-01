@@ -53,6 +53,11 @@ object DesktopCore : CoreApi {
     override fun speedTest(profileJson: String): JsonObject =
         runCatching { requireObject(s(lib.ptn_speed_test(profileJson))) }.getOrElse { errorObject(it.message) }
 
+    override fun exitInfoFor(profileJson: String): JsonObject =
+        runCatching { requireObject(s(lib.ptn_exit_info_for(profileJson))) }.getOrElse { errorObject(it.message) }
+
+    override fun poolSetVisible(visible: Boolean) = lib.ptn_pool_set_visible(if (visible) 1 else 0)
+
     override fun speedCancel() = lib.ptn_speed_cancel()
 
     override fun fetchSub(url: String): JsonObject =

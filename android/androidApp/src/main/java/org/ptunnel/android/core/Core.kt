@@ -84,6 +84,11 @@ object Core : CoreApi {
     override fun speedTest(profileJson: String): JsonObject =
         runCatching { requireObject(Mobile.speedTest(profileJson, protector)) }.getOrElse { errorObject(it.message) }
 
+    override fun exitInfoFor(profileJson: String): JsonObject =
+        runCatching { requireObject(Mobile.exitInfoFor(profileJson, protector)) }.getOrElse { errorObject(it.message) }
+
+    override fun poolSetVisible(visible: Boolean) = Mobile.poolSetVisible(visible)
+
     override fun speedCancel() = Mobile.speedCancel()
 
     override fun fetchSub(url: String): JsonObject =

@@ -364,3 +364,48 @@ func TestXrayProfileProxyModeWithHTTPProxy(t *testing.T) {
 		t.Fatalf("ParseLink of junk: %v", l)
 	}
 }
+
+// A pool of two Xray profiles serves the HTTP proxy, and the pool shows in the stats.
+func TestPoolProfileProxyModeWithHTTPProxy(t *testing.T) {
+	socks, httpAddr, org := freeAddr(t), freeAddr(t), origin(t)
+	ping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
+	t.Cleanup(ping.Close)
+	member := func(id string) map[string]any {
+		return map[string]any{"id": id, "name": id, "profile": map[string]any{"xray": xruntest.VLESS(t), "proxy_private": true, "ping_url": ping.URL}}
+	}
+	prof, _ := json.Marshal(map[string]any{"proxy_listen": socks, "http_listen": httpAddr,
+		"pool": map[string]any{"hot": 2, "members": []any{member("a"), member("b")}}})
+	if e := Start(string(prof)); e != "" {
+		t.Fatal(e)
+	}
+	defer Stop()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var s struct {
+			Pool struct {
+				Hot int `json:"hot"`
+			} `json:"pool"`
+		}
+		_ = json.Unmarshal([]byte(Stats()), &s)
+		if s.Pool.Hot == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pool never got two hot members: %s", Stats())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	pu, _ := url.Parse("http://" + httpAddr)
+	hc := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}, Timeout: 10 * time.Second}
+	r, err := hc.Get("http://" + org + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	if string(b) != "origin-ok" {
+		t.Fatalf("http proxy over the pool: %q", b)
+	}
+	PoolSetVisible(false)
+	PoolSetVisible(true)
+}
