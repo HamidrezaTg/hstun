@@ -23,6 +23,8 @@ interface CoreLib : Library {
     fun ptn_probe(profile: String, carrier: String): Pointer
     fun ptn_probe_summary(probe: String): Pointer
     fun ptn_exit_ip(): Pointer
+    fun ptn_latency(profile: String): Pointer
+    fun ptn_exit_info(): Pointer
     fun ptn_parse_pair(code: String): Pointer
     fun ptn_scan_edges(profile: String, addrs: String): Pointer
     fun ptn_log_poll(): Pointer

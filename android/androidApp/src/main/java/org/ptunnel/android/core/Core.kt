@@ -71,6 +71,11 @@ object Core : CoreApi {
 
     override fun exitIp(): String = Mobile.exitIP()
 
+    override fun latency(profileJson: String): JsonObject =
+        runCatching { requireObject(Mobile.latency(profileJson, protector)) }.getOrElse { errorObject(it.message) }
+
+    override fun exitInfo(): JsonObject = requireObject(Mobile.exitInfo())
+
     override fun scanEdges(profileJson: String): JsonObject =
         runCatching { requireObject(Mobile.scanEdges(profileJson, "", protector)) }.getOrElse { errorObject(it.message) }
 }

@@ -41,6 +41,15 @@ object DesktopCore : CoreApi {
         return o.str("ip")
     }
 
+    override fun latency(profileJson: String): JsonObject =
+        runCatching { requireObject(s(lib.ptn_latency(profileJson))) }.getOrElse { errorObject(it.message) }
+
+    override fun exitInfo(): JsonObject {
+        val o = requireObject(s(lib.ptn_exit_info()))
+        o.str("error").takeIf { it.isNotEmpty() }?.let { throw IllegalStateException(it) }
+        return o
+    }
+
     override fun scanEdges(profileJson: String): JsonObject =
         runCatching { requireObject(s(lib.ptn_scan_edges(profileJson, ""))) }.getOrElse { errorObject(it.message) }
 

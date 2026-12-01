@@ -29,6 +29,8 @@ class RenderTest {
         override fun parsePair(code: String) = JsonObject(mapOf("server" to JsonPrimitive("a.example:443"), "has_secret" to JsonPrimitive(true)))
         override fun probeSummary(profileJson: String, carrier: String) = JsonObject(mapOf("state" to JsonPrimitive("works")))
         override fun exitIp() = "192.0.2.1"
+        override fun latency(profileJson: String) = JsonObject(mapOf("ms" to JsonPrimitive(42)))
+        override fun exitInfo() = JsonObject(mapOf("ip" to JsonPrimitive("192.0.2.1"), "country" to JsonPrimitive("Finland"), "code" to JsonPrimitive("FI")))
         override fun scanEdges(profileJson: String) = JsonObject(emptyMap())
     }
 

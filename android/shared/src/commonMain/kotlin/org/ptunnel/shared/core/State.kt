@@ -2,6 +2,7 @@ package org.ptunnel.shared.core
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.ptunnel.shared.data.Traffic
 import org.ptunnel.shared.data.bool
 import org.ptunnel.shared.data.int
 import org.ptunnel.shared.data.long
@@ -23,6 +24,9 @@ data class Status(
     val streamErrors: Long = 0,
     val dnsQueries: Long = 0,
     val uptime: Long = 0,
+    /** What the carrier sessions received and sent since this core started (0 from an older core). */
+    val bytesDown: Long = 0,
+    val bytesUp: Long = 0,
     /** The exit's UDP level (0 none, 1 DNS only, 2 all); null when the core does not report it (older core). */
     val udpLevel: Int? = null,
     /** UDP flows (VPN mode) or associations (proxy mode), datagrams out and in, datagrams dropped. */
@@ -76,6 +80,17 @@ object CoreState {
 
     fun setPhase(p: Phase, profileId: String? = _status.value.profileId, error: String? = null) {
         _status.value = _status.value.copy(phase = p, profileId = profileId, error = error)
+        when (p) {
+            Phase.STARTING -> {
+                Traffic.startSession()
+                ExitState.clear()
+            }
+            Phase.STOPPING, Phase.STOPPED, Phase.FAILED -> {
+                Traffic.endSession()
+                ExitState.clear()
+            }
+            else -> {}
+        }
     }
 
     /** Reads the core's Stats JSON into [status]. */
@@ -92,9 +107,11 @@ object CoreState {
             phase = phase, carrier = o.str("carrier"), sessions = sessions,
             streams = o.long("streams"), streamErrors = o.long("stream_errors"),
             dnsQueries = o.long("dns_queries"), uptime = o.long("uptime_s"),
+            bytesDown = o.long("bytes_down"), bytesUp = o.long("bytes_up"),
             udpLevel = if (o.containsKey("udp_level")) o.int("udp_level") else null,
             udpFlows = if (o.containsKey("udp_flows")) o.long("udp_flows") else o.long("udp_assocs"),
             udpOut = o.long("udp_out"), udpIn = o.long("udp_in"), udpDrops = o.long("udp_drops"),
         )
+        if (o.containsKey("bytes_down")) Traffic.onStats(o.long("bytes_down"), o.long("bytes_up"))
     }
 }

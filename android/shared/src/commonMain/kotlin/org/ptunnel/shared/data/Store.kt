@@ -72,6 +72,15 @@ object Store {
         if (_selected.value == id) select(_profiles.value.firstOrNull()?.id)
     }
 
+    /** Puts a deleted profile back at its old place (the "Undo" of a delete). */
+    fun restore(p: Profile, index: Int, select: Boolean) {
+        val list = _profiles.value.toMutableList()
+        if (list.any { it.id == p.id }) return
+        list.add(index.coerceIn(0, list.size), p)
+        save(list)
+        if (select || _selected.value == null) select(p.id)
+    }
+
     fun select(id: String?) {
         backend.writeSelected(id)
         _selected.value = id

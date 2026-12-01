@@ -58,3 +58,16 @@ class FileBackend(private val dir: File = appDir) : StoreBackend {
         Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
     }
 }
+
+/** The app's settings (not secrets) as settings.json next to the profiles. */
+class SettingsFile(private val dir: File = appDir) : org.ptunnel.shared.data.SettingsBackend {
+    private val f = File(dir, "settings.json")
+
+    override fun read(): String? = f.takeIf { it.exists() }?.readText()
+
+    override fun write(json: String) {
+        val tmp = File(dir, "settings.json.new")
+        tmp.writeText(json)
+        Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+    }
+}
