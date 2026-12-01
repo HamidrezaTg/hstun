@@ -47,6 +47,8 @@ class LogicTest {
         assertNull(fastest(l, emptyMap()))
     }
 
+    private fun sp(down: Double, up: Double = 1.0) = SpeedResult(downMbit = down, upMbit = up, ms = 50, atMs = 1_000)
+
     @Test
     fun sortsAndPicksBySpeed() {
         val l = listOf(p("a"), p("b"), p("c"), p("d"), p("e"))
