@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import org.ptunnel.shared.core.LocalPlatform
 import org.ptunnel.shared.core.QrMatrix
 import org.ptunnel.shared.core.str
+import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.data.shareLine
 
@@ -63,10 +64,15 @@ fun ShareProfileScreen(modifier: Modifier, id: String) {
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             OutlinedButton(onClick = { pf.copyText("pair code", p.code); copied = true }) { Text(str("share_copy")) }
-            OutlinedButton(onClick = { pf.copyText("hstun line", shareLine(p.code, p.name)); copied = true }) { Text(str("share_copy_line")) }
+            // a share line is an hstun thing; an Xray profile's code already is a share link
+            if (p.kind == Profile.KIND_HSTUN) {
+                OutlinedButton(onClick = { pf.copyText("hstun line", shareLine(p.code, p.name)); copied = true }) { Text(str("share_copy_line")) }
+            }
             pf.shareText?.let { share -> OutlinedButton(onClick = { share(p.code) }) { Text(str("share_text")) } }
         }
-        Text(str("share_line_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (p.kind == Profile.KIND_HSTUN) {
+            Text(str("share_line_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (copied) Text(str("share_copied"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

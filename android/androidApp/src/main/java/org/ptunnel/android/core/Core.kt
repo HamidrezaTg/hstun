@@ -60,6 +60,9 @@ object Core : CoreApi {
     /** Checks a code; returns the server, or throws with the reason. */
     override fun parsePair(code: String): JsonObject = requireObject(Mobile.parsePair(code))
 
+    /** Checks a VLESS, VMess, Trojan or Shadowsocks link (or a 3x-ui JSON entry); throws with the reason. */
+    override fun parseLink(link: String): JsonObject = requireObject(Mobile.parseLink(link))
+
     /** Path test (blocking, up to about a minute): JSON from the core. */
     fun probe(profileJson: String, carrier: String): JsonObject =
         runCatching { requireObject(Mobile.probe(profileJson, carrier, protector)) }.getOrElse { errorObject(it.message) }

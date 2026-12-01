@@ -57,6 +57,8 @@
     <string name="scan_qr">扫描二维码</string>
     <string name="paste">粘贴</string>
     <string name="pair_code">配对码（hstun-pair:…）</string>
+    <string name="pair_code_or_link">配对码或链接</string>
+    <string name="import_links_hint">也可以粘贴以 vless://、vmess://、trojan:// 或 ss:// 开头的链接。</string>
     <string name="profile_name">名称</string>
     <string name="err_no_secret">此代码没有密钥（它是加入码）。请索取配对码。</string>
     <string name="err_bad_code">这不是有效的配对码。</string>
@@ -202,6 +204,8 @@
     <string name="auto_connect_hint">手机启动后。必须事先已授予 VPN 权限（先在应用中连接一次），否则启动时不会发生任何事。</string>
     <string name="auto_reconnect">网络变化后重新连接</string>
     <string name="auto_reconnect_hint">当 Wi-Fi 或移动数据变化或恢复时，隧道会立即重新拨号，并以越来越长的间隔（4 秒到 60 秒）继续尝试。在 VPN 模式下，期间流量保持被阻止，绝不会发送到隧道之外。</string>
+    <string name="iran_direct">伊朗网站直连</string>
+    <string name="iran_direct_hint">适用于 VLESS、VMess、Trojan 和 Shadowsocks 服务器：伊朗网站和地址（.ir）绕过代理直接连接，速度更快，也不消耗你的流量。</string>
     <string name="kill_switch">断网保护</string>
     <string name="kill_switch_hint">只要 VPN 没有运行，Android 就可以阻止所有流量，包括 PTunnel 启动之前。请打开 VPN 设置，点按 PTunnel 旁边的齿轮，开启“始终开启的 VPN”和“阻止没有 VPN 的连接”。</string>
     <string name="kill_switch_open">打开 VPN 设置</string>
@@ -269,7 +273,7 @@
     <string name="sub_err_unknown">更新失败。</string>
     <string name="sub_no_qr">在这张图片中未找到二维码。</string>
     <string name="servers_manual">我的服务器</string>
-    <string name="xray_needs_later">需要更新版本的 PTunnel</string>
+    <string name="xray_needs_later">不支持此服务器类型或其中的某个选项</string>
     <string name="xray_unsupported_snack">此版本暂不支持这种服务器类型。</string>
     <string name="share_copy_line">复制为 hstun:// 行</string>
     <string name="share_line_hint">hstun:// 行是同一个密钥，格式可被订阅列出。请像对待代码一样保密。</string>

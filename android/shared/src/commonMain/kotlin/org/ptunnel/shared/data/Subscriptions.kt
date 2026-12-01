@@ -251,7 +251,7 @@ data class MergeResult(val profiles: List<Profile>, val added: Int, val updated:
 private fun entryCode(e: SubEntry): String = if (e.kind == Profile.KIND_HSTUN) toPairCode(e.raw) else e.raw
 
 private fun entryServer(e: SubEntry, code: String): String =
-    if (e.kind == Profile.KIND_HSTUN) codeFields(code)["server"] ?: "" else e.key.substringAfterLast('@', "")
+    if (e.kind == Profile.KIND_HSTUN) codeFields(code)["server"] ?: "" else parseXrayLink(code)?.server?.takeIf { it.isNotEmpty() } ?: e.key.substringAfterLast('@', "")
 
 private fun entryName(e: SubEntry, server: String): String =
     e.name.ifBlank { server.substringBeforeLast(':').ifEmpty { e.kind } }
@@ -260,7 +260,7 @@ private fun entryName(e: SubEntry, server: String): String =
  * The profiles after a refresh of [sub] that returned [entries]. A profile of the subscription whose key is listed keeps its
  * id (so favourites, speed results and the selection stay), its settings and a name the user changed; the code, the server
  * and the edge addresses follow the subscription (the edge addresses unless the user edited them). New entries are added at
- * the end (an Xray entry too, as a profile that cannot connect yet). A profile the subscription no longer lists is removed,
+ * the end (an Xray entry too: it runs on the embedded core, or stays greyed out when the core cannot run it). A profile the subscription no longer lists is removed,
  * except [connectedId]: that one stays marked [Profile.stale] and is removed by the first refresh after it was disconnected.
  * Profiles of other subscriptions and the ones added by hand are never touched.
  */

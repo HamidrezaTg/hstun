@@ -22,6 +22,8 @@ data class AppSettings(
     val autoConnect: Boolean = false,
     /** Drop and redial the sessions after a change of network, and keep trying with a growing pause. */
     val autoReconnect: Boolean = true,
+    /** VLESS, VMess, Trojan and Shadowsocks servers: Iranian addresses and .ir names go direct, around the proxy. */
+    val iranDirect: Boolean = true,
     /** Look up the exit's address and country right after connecting (a request to a lookup service, through the tunnel). */
     val showExitAfterConnect: Boolean = false,
     /** Android: allow screenshots and the Recents thumbnail on the screens that show a pair code (off: they are blocked). */
@@ -46,6 +48,7 @@ data class AppSettings(
         put("dynamicColor", dynamicColor)
         put("autoConnect", autoConnect)
         put("autoReconnect", autoReconnect)
+        put("iranDirect", iranDirect)
         put("showExitAfterConnect", showExitAfterConnect)
         put("allowScreenshots", allowScreenshots)
         put("onboardingDone", onboardingDone)
@@ -69,6 +72,7 @@ data class AppSettings(
                 dynamicColor = flag("dynamicColor", d.dynamicColor),
                 autoConnect = flag("autoConnect", d.autoConnect),
                 autoReconnect = flag("autoReconnect", d.autoReconnect),
+                iranDirect = flag("iranDirect", d.iranDirect),
                 showExitAfterConnect = flag("showExitAfterConnect", d.showExitAfterConnect),
                 allowScreenshots = flag("allowScreenshots", d.allowScreenshots),
                 onboardingDone = flag("onboardingDone", d.onboardingDone),

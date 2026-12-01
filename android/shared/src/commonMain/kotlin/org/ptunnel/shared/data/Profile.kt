@@ -61,25 +61,38 @@ data class Profile(
     val subKey: String = "",
     /** The name the subscription last gave it: when [name] still equals it, the user has not renamed the profile. */
     val subName: String = "",
-    /** [KIND_HSTUN] runs in this version; [KIND_XRAY] (a vless, vmess, ... link) is kept but cannot connect yet. */
+    /**
+     * [KIND_HSTUN] is an hstun exit ([code] is its pair code); [KIND_XRAY] a VLESS, VMess, Trojan or Shadowsocks server
+     * ([code] is its share link, or one 3x-ui JSON entry), run by the embedded Xray core. A link of another kind (Hysteria,
+     * TUIC) or with options the core cannot run is kept but greyed out ([supported] is false).
+     */
     val kind: String = KIND_HSTUN,
     /** Its subscription no longer lists it, but it is in use, so it stays until the next refresh after it was disconnected. */
     val stale: Boolean = false,
 ) {
-    /** False for a profile of a kind this version cannot run: the screens show it greyed and never connect to it. */
-    val supported: Boolean get() = kind == KIND_HSTUN
+    /** What the badges show about an Xray profile (null for an hstun one); read from [code] once. */
+    val xray: XrayInfo? by lazy(LazyThreadSafetyMode.NONE) { if (kind == KIND_XRAY) parseXrayLink(code) else null }
+
+    /** False for a profile this version cannot run: the screens show it greyed and never connect to it. */
+    val supported: Boolean get() = kind == KIND_HSTUN || (kind == KIND_XRAY && xray?.supported == true)
 
     /**
      * The profile JSON the Go core reads (mobile/mobile.go); [creds] are the SOCKS5's for this session: the proxy mode's
      * own, or in VPN mode the core's internal SOCKS5 (random port, these credentials) that the update check goes through.
      */
-    fun coreJson(creds: ProxyCredentials? = null): String = buildJsonObject {
-        put("code", code)
-        if (carrier.isNotEmpty()) put("carrier", carrier)
-        if (fingerprint.isNotEmpty()) put("fingerprint", fingerprint)
-        if (padding.isNotEmpty()) put("padding", padding)
+    fun coreJson(creds: ProxyCredentials? = null, iranDirect: Boolean = Settings.current().iranDirect): String = buildJsonObject {
+        if (kind == KIND_XRAY) {
+            // an Xray profile: the link, and whether Iranian addresses go around the proxy
+            put("xray", code)
+            put("iran_direct", iranDirect)
+        } else {
+            put("code", code)
+            if (carrier.isNotEmpty()) put("carrier", carrier)
+            if (fingerprint.isNotEmpty()) put("fingerprint", fingerprint)
+            if (padding.isNotEmpty()) put("padding", padding)
+            if (connect.isNotEmpty()) put("connect", connect)
+        }
         if (dns.isNotEmpty()) put("dns", dns)
-        if (connect.isNotEmpty()) put("connect", connect)
         if (mode == Mode.PROXY) put("proxy_listen", "127.0.0.1:$proxyPort")
         else if (creds != null) put("proxy_listen", "127.0.0.1:0")
         if (creds != null) { put("proxy_user", creds.user); put("proxy_pass", creds.pass) }

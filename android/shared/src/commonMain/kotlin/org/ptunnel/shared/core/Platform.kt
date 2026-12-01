@@ -15,6 +15,12 @@ interface CoreApi {
     fun parsePair(code: String): JsonObject
 
     /**
+     * Checks a vless://, vmess://, trojan:// or ss:// link (or one 3x-ui JSON entry); returns {"name", "protocol", "address",
+     * "port", "transport", "security"}, or throws with the reason (a protocol or option the core cannot run).
+     */
+    fun parseLink(link: String): JsonObject = throw UnsupportedOperationException("this core cannot check links")
+
+    /**
      * Path test turned into a verdict for people (blocking, up to about a minute): JSON with state (works, slow, unstable,
      * blocked, error), hint (none, try_chunk, try_other_network, check_code), carrier, connect_ms, down_mbit, up_mbit, error.
      */

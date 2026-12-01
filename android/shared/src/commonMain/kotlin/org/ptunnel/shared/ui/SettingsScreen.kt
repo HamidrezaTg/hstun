@@ -58,6 +58,7 @@ fun SettingsScreen(
         Header(str("connection"))
         SwitchRow(str("auto_connect"), autoConnectHint, s.autoConnect) { v -> Settings.update { it.copy(autoConnect = v) } }
         SwitchRow(str("auto_reconnect"), str("auto_reconnect_hint"), s.autoReconnect) { v -> Settings.update { it.copy(autoReconnect = v) } }
+        SwitchRow(str("iran_direct"), str("iran_direct_hint"), s.iranDirect) { v -> Settings.update { it.copy(iranDirect = v) } }
         extras()
         Header(str("privacy"))
         SwitchRow(str("show_exit_after"), str("show_exit_hint"), s.showExitAfterConnect) { v -> Settings.update { it.copy(showExitAfterConnect = v) } }

@@ -57,6 +57,8 @@
     <string name="scan_qr">QR kodu tara</string>
     <string name="paste">Yapıştır</string>
     <string name="pair_code">Eşleştirme kodu (hstun-pair:…)</string>
+    <string name="pair_code_or_link">Eşleştirme kodu veya bağlantı</string>
+    <string name="import_links_hint">vless://, vmess://, trojan:// veya ss:// ile başlayan bir bağlantıyı da yapıştırabilirsiniz.</string>
     <string name="profile_name">Ad</string>
     <string name="err_no_secret">Bu kodda anahtar yok (katılım kodu). Eşleştirme kodu isteyin.</string>
     <string name="err_bad_code">Bu geçerli bir eşleştirme kodu değil.</string>
@@ -202,6 +204,8 @@
     <string name="auto_connect_hint">Telefon açıldıktan sonra. VPN izni daha önce verilmiş olmalı (uygulamadan bir kez bağlanın); izin yoksa açılışta hiçbir şey olmaz.</string>
     <string name="auto_reconnect">Ağ değişince yeniden bağlan</string>
     <string name="auto_reconnect_hint">Wi-Fi ya da mobil veri değişince veya geri gelince tünel hemen yeniden bağlanır ve giderek uzayan aralıklarla (4 sn’den 60 sn’ye) denemeye devam eder. VPN modunda bu sırada trafik engelli kalır, tünel dışına asla gönderilmez.</string>
+    <string name="iran_direct">İran siteleri doğrudan</string>
+    <string name="iran_direct_hint">VLESS, VMess, Trojan ve Shadowsocks sunucuları için: İran web siteleri ve adresleri (.ir) vekil sunucuyu atlayıp doğrudan bağlanır; bu daha hızlıdır ve veri kotanızdan düşmez.</string>
     <string name="kill_switch">Acil kesme anahtarı</string>
     <string name="kill_switch_hint">Android, VPN çalışmadığı her an, PTunnel başlamadan önce bile tüm trafiği engelleyebilir. VPN ayarlarını açın, PTunnel yanındaki dişliye dokunun ve «Her zaman açık VPN» ile «VPN olmayan bağlantıları engelle» seçeneklerini açın.</string>
     <string name="kill_switch_open">VPN ayarlarını aç</string>
@@ -269,7 +273,7 @@
     <string name="sub_err_unknown">Güncelleme başarısız oldu.</string>
     <string name="sub_no_qr">Bu resimde QR kodu bulunamadı.</string>
     <string name="servers_manual">Sunucularım</string>
-    <string name="xray_needs_later">Daha yeni bir PTunnel sürümü gerekir</string>
+    <string name="xray_needs_later">Bu sunucu türü ya da seçeneklerinden biri desteklenmiyor</string>
     <string name="xray_unsupported_snack">Bu sunucu türü bu sürümde henüz desteklenmiyor.</string>
     <string name="share_copy_line">hstun:// satırı olarak kopyala</string>
     <string name="share_line_hint">hstun:// satırı aynı anahtardır, bir aboneliğin listeleyebileceği biçimde. Kod kadar gizli tutun.</string>
