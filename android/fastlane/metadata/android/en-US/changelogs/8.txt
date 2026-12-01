@@ -1,0 +1,1 @@
+New design: big connect button, live speed and data used, server list with latency test and "connect to fastest", favourites, share as QR, clipboard import. Switching profile while connected now works. In-app updates, auto-connect at boot, reconnect after network changes, onboarding. New faster, forward-secret handshake.
