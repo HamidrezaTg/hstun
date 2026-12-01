@@ -2,6 +2,7 @@ package org.ptunnel.shared.core
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.bool
 import org.ptunnel.shared.data.int
 import org.ptunnel.shared.data.long
