@@ -297,3 +297,19 @@ func (u *Users) Keys(id byte, tokenBytes []byte) ([][]byte, UserToken, error) {
 	}
 	return out, t, nil
 }
+
+// NumMasters is the number of master keys (two during a rotation).
+func (u *Users) NumMasters() int { return len(u.masters) }
+
+// HelloKeyOf is the hello key (UserHelloKey) of master i.
+func (u *Users) HelloKeyOf(i int) []byte { return UserHelloKey(u.masters[i]) }
+
+// KeyFor derives the user key of a token from master i without any policy check; the
+// caller checks Allowed once the handshake proved the client holds the key.
+func (u *Users) KeyFor(i int, tokenBytes []byte) ([]byte, UserToken, error) {
+	t, err := ParseUserToken(tokenBytes)
+	if err != nil {
+		return nil, t, err
+	}
+	return UserKey(u.masters[i], t), t, nil
+}

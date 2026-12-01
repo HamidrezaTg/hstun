@@ -173,7 +173,7 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 	}
 	base := "https://" + o.Server + o.HTTPPath
 
-	st, hello, err := proto.ClientBegin(key, proto.CarrierHTTP, name)
+	st, hello, err := proto.NewClientState(key, proto.ClientConfig{Carrier: proto.CarrierHTTP, Name: name, Version: o.Hello.Version, HelloKey: o.Hello.Key, Now: o.Hello.Now})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -185,6 +185,13 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 	cid, chal, err := post(ctx, hc, base+pathHello, hello, helloHdr)
 	if err != nil {
 		closeIdle()
+		var se *StatusError
+		if errors.As(err, &se) {
+			o.Hello.ObserveDate(se.Header)
+			if se.Code == http.StatusNotFound { // the answer to a hello the exit will not take: a 0.9.x exit to a v3 hello, among others
+				err = &proto.NoAnswerError{Err: err}
+			}
+		}
 		return nil, nil, fmt.Errorf("hello: %w", err)
 	}
 	cidVal, useCookie := names.responseID(cid)
@@ -287,10 +294,18 @@ func post(ctx context.Context, hc *http.Client, url string, body []byte, hdr htt
 		return nil, nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, nil, fmt.Errorf("status %d", resp.StatusCode)
+		return nil, nil, &StatusError{Code: resp.StatusCode, Header: resp.Header}
 	}
 	return resp.Header, b, nil
 }
+
+// StatusError is a handshake request answered with something other than 200.
+type StatusError struct {
+	Code   int
+	Header http.Header
+}
+
+func (e *StatusError) Error() string { return fmt.Sprintf("status %d", e.Code) }
 
 func (c *clientConn) newReq(ctx context.Context, path string, body []byte, seq, ack uint64) (*http.Request, error) {
 	mx := 0

@@ -48,6 +48,16 @@ Per-key limits and stopping (server; `0` = off unless the table says otherwise):
 | `max_buffered_mb` | `160` | exit role: the same for all keys; over it the stream holding the most is reset. Sized for the installer's `MemoryMax=512M`; raise both with `MemoryMax`. `0` = default, `-1` = off |
 | `drain_timeout` | `10s` | how long a stopping process lets the streams in flight finish. See "Stopping" in [operations](operations.md). `0s` stops at once; also a key of `[client]` |
 
+Handshake version (0.10, see [protocol-v3.md](protocol-v3.md)):
+
+| key | section | default | meaning |
+|---|---|---|---|
+| `min_protocol` | `[server]` | `2` | `2` accepts the v2 hello of 0.9.x peers and v3; `3` refuses v2 hellos with the answer a missing path gets. Set it once every client is 0.10 or later (`hstun-ctl ... --min-protocol 3`). A refused client, an old one, sees the exit as "not there" |
+| `hello_window` | `[server]` | `120s` | how far a v3 hello's timestamp may be from the exit's clock (10s to 1h). Clients with a wrong clock correct themselves from the exit's `Date` header, so this rarely needs a change; keep the exit's own clock right (NTP) |
+| `min_protocol` | `[client]` | `2` | `2` tries v3 and falls back to v2 against an exit that does not know it (remembered for the process); `3` never falls back, and refuses to talk to an exit that cannot do v3 or a middlebox that forces the downgrade |
+| `max_protocol` | `[client]` | `3` | `2` sends only the legacy v2 hello (to tell whether a problem is the new handshake); cannot be combined with `min_protocol = 3` |
+| `hello_key` | `[client]` | none | 64 hex characters, per-user clients only (the pair code's `hello_key=` line from `hstun-ctl user add`): the user token is sealed in the hello. Without it the token is sent in clear inside the authenticated hello |
+
 Traffic shaping (see [security](security.md) and [stealth plan](stealth-plan.md)); the first three apply to the client, `padding` to both ends:
 
 | key | default | meaning |

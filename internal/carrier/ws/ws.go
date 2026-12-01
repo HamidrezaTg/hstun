@@ -74,10 +74,13 @@ func Dial(ctx context.Context, o carrier.Options) (net.Conn, error) {
 		// Chrome's upgrade request, in Chrome's header order (see upgrade.go).
 		hc = &http.Client{Transport: &upgradeTransport{o: o, dial: tr.DialTLSContext}}
 	}
-	c, _, err := websocket.Dial(ctx, "wss://"+o.Server+o.WSPath, &websocket.DialOptions{
+	c, resp, err := websocket.Dial(ctx, "wss://"+o.Server+o.WSPath, &websocket.DialOptions{
 		HTTPClient:      hc,
 		CompressionMode: websocket.CompressionDisabled,
 	})
+	if resp != nil {
+		o.Hello.ObserveDate(resp.Header)
+	}
 	if err != nil {
 		tr.CloseIdleConnections()
 		return nil, err

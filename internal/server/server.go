@@ -39,6 +39,7 @@ type Server struct {
 	cfg  *config.ServerFile
 	log  *slog.Logger
 	kr   *auth.Keyring
+	acc  *proto.Acceptor // the handshake (both versions, replay cache)
 	hub  *entry.Hub
 	fail *failLimiter
 	cf   ranges
@@ -120,6 +121,7 @@ func New(cfg *config.ServerFile, logger *slog.Logger) (*Server, error) {
 	}
 	idle, _ := time.ParseDuration(cfg.Server.IdleTimeout)
 	drain, _ := time.ParseDuration(cfg.Server.DrainTimeout)
+	window, _ := time.ParseDuration(cfg.Server.HelloWindow) // 0 = the default
 	s := &Server{
 		drain:   drain,
 		limits:  map[string]*keyLimit{},
@@ -127,6 +129,7 @@ func New(cfg *config.ServerFile, logger *slog.Logger) (*Server, error) {
 		log:     logger,
 		started: time.Now(),
 		kr:      kr,
+		acc:     proto.NewAcceptor(kr, proto.AcceptorConfig{MinProtocol: cfg.Server.MinProtocol, Window: window}),
 		hub:     entry.NewHub(cfg.Server.MaxSessionsPerKey, cfg.Server.MaxStreamsPerSession),
 		fail:    newFailLimiter(cfg.Server.AuthFailPerMinPerIP),
 		idle:    idle,
@@ -264,6 +267,7 @@ func (s *Server) Serve(ctx context.Context) error {
 			Allow:     s.fail.allow,
 			Fail:      s.fail.fail,
 			Path:      s.cfg.Server.HTTPPath,
+			Proto:     s.acc,
 		}, s.log)
 		mux.Handle(s.cfg.Server.HTTPPath+"/", http.StripPrefix(s.cfg.Server.HTTPPath, s.httpSrv.Handler()))
 	}
@@ -470,7 +474,7 @@ func (s *Server) onWS(c net.Conn, r *http.Request) {
 		return
 	}
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-	res, err := proto.ServerHandshake(c, s.kr)
+	res, err := s.acc.Handshake(c)
 	if err != nil {
 		s.hsFail.Add(1)
 		s.fail.fail(ip)
@@ -539,7 +543,7 @@ func (s *Server) runSession(c net.Conn, res *proto.ServerResult, ip string) {
 		s.log.Error("mux setup failed", "err", err)
 		return
 	}
-	sess := &entry.Session{Name: res.Name, KeyID: res.KeyID, LimitKey: res.LimitKey(), User: res.User, Carrier: res.Carrier, IP: ip, Since: time.Now(), Mux: ms, Padding: padSeen.Load,
+	sess := &entry.Session{Name: res.Name, KeyID: res.KeyID, LimitKey: res.LimitKey(), User: res.User, Carrier: res.Carrier, Proto: res.Version, IP: ip, Since: time.Now(), Mux: ms, Padding: padSeen.Load,
 		UDP: func() int { return int(udpLevel.Load()) }}
 	sessRef.Store(sess)
 	if rtSeen.Load() {
@@ -551,7 +555,7 @@ func (s *Server) runSession(c net.Conn, res *proto.ServerResult, ip string) {
 		return
 	}
 	s.hsOK.Add(1)
-	s.log.Info("session up", "name", res.Name, "ip", ip, "role", s.cfg.Server.Role, "sessions", s.hub.Count())
+	s.log.Info("session up", "name", res.Name, "ip", ip, "proto", res.Version, "role", s.cfg.Server.Role, "sessions", s.hub.Count())
 	if s.exit != nil {
 		mux.AnnounceCaps(ms, mux.WithVPad(s.exit.Caps(), padding))
 	} else {

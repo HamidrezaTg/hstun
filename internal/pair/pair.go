@@ -31,6 +31,9 @@ type Code struct {
 	SPKI     string // hex sha256 of the exit's public key, with TLS = spki
 	Secret   string // hex key; empty in a join code
 	User     string // hex user token (hstun-ctl user add); the secret is then that user's key
+	// HelloKey (64 hex characters, optional) is the exit's per-master hello key: with it a per-user
+	// client seals its token in the v3 hello (hstun-ctl user add puts it in the code).
+	HelloKey string
 	// Connect is a comma list of ip:port to dial instead of resolving Server (clean CDN edge
 	// addresses, see hstun-ctl scan-edges); empty = resolve the name.
 	Connect string
@@ -88,6 +91,8 @@ func Parse(s string) (*Code, error) {
 			c.Secret = v
 		case "user":
 			c.User = v
+		case "hello_key":
+			c.HelloKey = v
 		case "connect":
 			c.Connect = v
 		}
@@ -132,6 +137,11 @@ func (c *Code) Validate() error {
 			return fmt.Errorf("pair: user: %w", err)
 		}
 	}
+	if c.HelloKey != "" {
+		if _, err := auth.ParseHexKey(c.HelloKey); err != nil {
+			return errors.New("pair: hello_key must be 64 hex characters")
+		}
+	}
 	for _, a := range strings.Split(c.Connect, ",") {
 		if a = strings.TrimSpace(a); a == "" {
 			continue
@@ -155,6 +165,9 @@ func (c *Code) String() string {
 	if c.User != "" {
 		fmt.Fprintf(&b, "user=%s\n", c.User)
 	}
+	if c.HelloKey != "" {
+		fmt.Fprintf(&b, "hello_key=%s\n", c.HelloKey)
+	}
 	if c.Connect != "" {
 		fmt.Fprintf(&b, "connect=%s\n", c.Connect)
 	}
@@ -164,6 +177,6 @@ func (c *Code) String() string {
 // Join returns the code without the secret.
 func (c *Code) Join() string {
 	d := *c
-	d.Secret = ""
+	d.Secret, d.HelloKey = "", ""
 	return d.String()
 }

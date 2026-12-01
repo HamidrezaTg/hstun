@@ -28,6 +28,8 @@ type Hooks struct {
 	// Allow and Fail implement the per-IP failed-handshake limit.
 	Allow func(ip string) bool
 	Fail  func(ip string)
+	// Proto is the handshake (both versions, the replay cache); nil makes a default one.
+	Proto *proto.Acceptor
 	// Path is the secret http_path; it names the cookies that carry the request metadata.
 	Path string
 }
@@ -91,6 +93,9 @@ func sourceKeys(ip string) (src, wide string) {
 }
 
 func NewServer(kr *auth.Keyring, h Hooks, log *slog.Logger) *Server {
+	if h.Proto == nil {
+		h.Proto = proto.NewAcceptor(kr, proto.AcceptorConfig{})
+	}
 	s := &Server{kr: kr, h: h, log: log, names: namesFor(h.Path), pending: map[string]*pendingHS{}, sessions: map[string]*srvSession{}, gone: map[string]time.Time{}}
 	go s.reaper()
 	return s
@@ -140,7 +145,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	st, chal, err := proto.ServerBegin(body, s.kr)
+	st, chal, err := s.h.Proto.Begin(body)
 	if err != nil {
 		s.h.Fail(ip)
 		s.log.Warn("handshake failed", "ip", ip, "carrier", "http", "reason", err.Error())

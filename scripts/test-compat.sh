@@ -109,8 +109,9 @@ sys.exit(0 if got == want else 1)
 PY
 
 # $1 = exit binary, $2 = entry binary, $3 = carrier, $4 = label
+# $5 / $6 = extra lines for the exit's [server] / the entry's [client] section; $7 = expected protocol (2, 3 or refused)
 scenario() {
-  local xbin=$1 ebin=$2 carrier=$3 label=$4 i port fwd
+  local xbin=$1 ebin=$2 carrier=$3 label=$4 sx=${5:-} cx=${6:-} want=${7:-} i port fwd
   i=$((i_next++)); port=$((base + 10 + i * 4)); fwd=$((port + 1))
   cat >"$T/s$i.toml" <<EOF
 [server]
@@ -122,6 +123,7 @@ carriers     = ["ws", "http"]
 ws_path      = "/q1/ws$i"
 http_path    = "/q1/h$i"
 secret_files = ["$T/secret"]
+$sx
 [[forward]]
 name   = "x1"
 target = "127.0.0.1:$((base + 1))"
@@ -138,6 +140,7 @@ secret_file = "$T/secret"
 name        = "compat"
 tls_verify  = "ca_file"
 ca_file     = "$T/cert.pem"
+$cx
 [[forward]]
 name   = "x1"
 listen = "127.0.0.1:$fwd"
@@ -145,17 +148,28 @@ EOF
   "$xbin" server -config "$T/s$i.toml" >"$T/s$i.log" 2>&1 & local sp=$!; pids+=("$sp")
   sleep 0.7
   "$ebin" client -config "$T/c$i.toml" >"$T/c$i.log" 2>&1 & local cp=$!; pids+=("$cp")
-  local up=0
-  for _ in $(seq 1 40); do
+  local up=0 tries=40
+  if [ "$want" = refused ]; then tries=14; fi
+  for _ in $(seq 1 "$tries"); do
     if python3 "$T/rt.py" "$fwd" 2048 2>/dev/null; then up=1; break; fi
     sleep 0.5
   done
+  if [ "$want" = refused ]; then
+    kill "$cp" "$sp" 2>/dev/null || true; wait "$cp" "$sp" 2>/dev/null || true
+    [ "$up" = 0 ] || fail "$label ($carrier): traffic flowed, it should have been refused"
+    ok "$label, carrier $carrier: refused as expected"
+    return
+  fi
   [ "$up" = 1 ] || { cat "$T/s$i.log" "$T/c$i.log" | tail -n 20; fail "$label ($carrier): no traffic"; }
   python3 "$T/rt.py" "$fwd" 1048576 || { tail -n 20 "$T/s$i.log" "$T/c$i.log"; fail "$label ($carrier): 1 MB did not come back intact"; }
   # a second burst after a pause: the capability stream and padding must not disturb a running session
   sleep 2; python3 "$T/rt.py" "$fwd" 300000 || fail "$label ($carrier): second transfer failed"
   kill "$cp" "$sp" 2>/dev/null || true; wait "$cp" "$sp" 2>/dev/null || true
-  ok "$label, carrier $carrier"
+  # which handshake did this pair use? the newer end logs it ("proto=N" on "session up")
+  local nlog="$T/c$i.log"; [ "$xbin" = "$NEW" ] && nlog="$T/s$i.log"
+  local used; used=$(grep -o 'proto=[0-9]' "$nlog" | tail -1 | cut -d= -f2)
+  [ -z "$want" ] || [ "$used" = "$want" ] || fail "$label ($carrier): used protocol ${used:-?}, expected $want"
+  ok "$label, carrier $carrier, protocol ${used:-?}"
 }
 # UDP through the SOCKS exit. $1 = exit binary, $2 = entry binary, $3 = carrier, $4 = expect (echo|refused), $5 = label
 udp_scenario() {
@@ -275,12 +289,19 @@ assert len(x["sessions"]) == 2, x["sessions"]
 PY
 i_next=0
 old_udp="refused"; if [ "$OLD_UDP" = 1 ]; then old_udp="echo"; fi
+# 0.9.x and older speak protocol 2 only; 0.10 prefers 3. The exit's min_protocol / the entry's min_protocol = 3
+# refuse the old peer instead of talking protocol 2 to it.
 for c in ws http chunk; do
-  scenario "$NEW" "$HSTUN_OLD" "$c" "new exit, old entry"
-  scenario "$HSTUN_OLD" "$NEW" "$c" "old exit, new entry"
+  scenario "$NEW" "$HSTUN_OLD" "$c" "new exit, old entry" "" "" 2
+  scenario "$HSTUN_OLD" "$NEW" "$c" "old exit, new entry" "" "" 2
+  scenario "$NEW" "$HSTUN_OLD" "$c" "new exit min_protocol=3, old entry" "min_protocol = 3" "" refused
+  scenario "$HSTUN_OLD" "$NEW" "$c" "old exit, new entry min_protocol=3" "" "min_protocol = 3" refused
   udp_scenario "$NEW" "$HSTUN_OLD" "$c" "$old_udp" "new exit (udp on), old entry"
   udp_scenario "$HSTUN_OLD" "$NEW" "$c" "$old_udp" "old exit, new entry"
 done
+scenario "$NEW" "$NEW" ws "new exit, new entry" "" "" 3
+scenario "$NEW" "$NEW" http "new exit, new entry" "min_protocol = 3" "min_protocol = 3" 3
+scenario "$NEW" "$NEW" chunk "new exit, new entry" "min_protocol = 3" "min_protocol = 3" 3
 udp_scenario "$NEW" "$NEW" ws echo "new exit, new entry"
 udp_scenario "$NEW" "$NEW" chunk echo "new exit, new entry"
 if python3 -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", 3478))' 2>/dev/null; then
