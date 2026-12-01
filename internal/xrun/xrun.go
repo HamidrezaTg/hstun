@@ -75,7 +75,7 @@ import (
 //go:embed iran-cidrs.txt
 var iranCIDRs string
 
-// privateCIDRs always go direct (a variable only so that the tests, whose servers are on 127.0.0.1, can empty it).
+// privateCIDRs go direct unless Options.ProxyPrivate is set.
 var privateCIDRs = []string{
 	"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
 	"192.168.0.0/16", "224.0.0.0/4", "255.255.255.255/32", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8",
@@ -89,6 +89,12 @@ type Options struct {
 	// are its credentials; "" = random ones (see Instance.SocksAuth).
 	SocksListen          string
 	SocksUser, SocksPass string
+	// SocksNoAuth makes the inbound accept anyone (it listens on loopback only unless SocksListen says
+	// otherwise); SocksUser and SocksPass are then ignored.
+	SocksNoAuth bool
+	// ProxyPrivate sends private and loopback addresses to the outbound too (tests, or a server that reaches
+	// a LAN the device is not on).
+	ProxyPrivate bool
 	// DNS lists resolvers ("1.1.1.1", "8.8.8.8:53") for the names the core resolves itself; empty = system.
 	DNS []string
 	// Resolver finds the outbound's server when it is given as a name; nil = the system resolver.
@@ -176,12 +182,14 @@ func Start(outbound json.RawMessage, o Options) (*Instance, error) {
 
 	user, pass := o.SocksUser, o.SocksPass
 	var err error
-	if user == "" {
+	if o.SocksNoAuth {
+		user, pass = "", ""
+	} else if user == "" {
 		if user, err = randHex(8); err != nil {
 			return nil, err
 		}
 	}
-	if pass == "" {
+	if pass == "" && !o.SocksNoAuth {
 		if pass, err = randHex(16); err != nil {
 			return nil, err
 		}
@@ -289,7 +297,9 @@ func (in *Instance) Dial(ctx context.Context, network, addr string) (net.Conn, e
 	a := xnet.ParseAddress(host)
 	switch {
 	case strings.HasPrefix(network, "tcp"):
-		return core.Dial(ctx, in.core, xnet.TCPDestination(a, xnet.Port(port)))
+		// core.Dial returns at once (the outbound connects behind the pipe); the context given to it would
+		// end the connection when it is cancelled, but callers cancel their dial context after Dial returns.
+		return core.Dial(context.WithoutCancel(ctx), in.core, xnet.TCPDestination(a, xnet.Port(port)))
 	case strings.HasPrefix(network, "udp"):
 		var ip netip.Addr
 		if ip, err = netip.ParseAddr(host); err != nil {
@@ -299,7 +309,7 @@ func (in *Instance) Dial(ctx context.Context, network, addr string) (net.Conn, e
 			}
 			ip = ips[0]
 		}
-		pc, err := core.DialUDP(ctx, in.core)
+		pc, err := in.OpenPacket(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -311,7 +321,7 @@ func (in *Instance) Dial(ctx context.Context, network, addr string) (net.Conn, e
 // OpenPacket opens an unconnected UDP socket through the routing rules: WriteTo any address, ReadFrom the
 // replies.
 func (in *Instance) OpenPacket(ctx context.Context) (net.PacketConn, error) {
-	return core.DialUDP(ctx, in.core)
+	return core.DialUDP(context.WithoutCancel(ctx), in.core) // see Dial
 }
 
 type udpConn struct {

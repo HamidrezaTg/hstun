@@ -17,6 +17,15 @@
 //
 // The exit must have [socks_exit] enabled: the device sends every app
 // connection to its own destination, not to a fixed forward.
+//
+// A profile can instead be an Xray one (VLESS, VMess, Trojan, Shadowsocks, from a subscription or pasted):
+//
+//	{"xray": "vless://...",               // a share link, or one 3x-ui JSON entry (package xlink)
+//	 "iran_direct": true,                 // default true: Iranian addresses and .ir names go direct
+//	 "dns", "bootstrap_dns", "proxy_listen", "proxy_user", "proxy_pass", "mtu", "udp", "quic": as above}
+//
+// The embedded Xray core (package xrun) is then the upstream of the TUN stack and the local proxy, in place of
+// the hstun client. Probe and ScanEdges do not apply to it; Latency and SpeedTest do (see their comments).
 package mobile
 
 import (
@@ -26,6 +35,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -71,7 +81,20 @@ type profile struct {
 	QUIC         string   `json:"quic"`
 	// MinProtocol (optional, 2 or 3): 3 never falls back to the legacy handshake.
 	MinProtocol int `json:"min_protocol"`
+	// Xray makes the profile an Xray one: a vless://, vmess://, trojan:// or ss:// link, or one 3x-ui JSON
+	// entry (see package xlink). "code" and the hstun fields are then ignored.
+	Xray string `json:"xray"`
+	// IranDirect (xray profiles; default true) sends Iranian addresses and .ir names direct, outside the
+	// proxy. ProxyPrivate also sends private addresses to the proxy (tests).
+	IranDirect   *bool `json:"iran_direct"`
+	ProxyPrivate bool  `json:"proxy_private"`
+	// PingURL (xray profiles) is the page Latency fetches through the proxy; "" = xrayPingURL.
+	PingURL string `json:"ping_url"`
 }
+
+func (p *profile) isXray() bool { return strings.TrimSpace(p.Xray) != "" }
+
+func (p *profile) iranDirect() bool { return p.IranDirect == nil || *p.IranDirect }
 
 var (
 	mu      sync.Mutex
@@ -108,22 +131,45 @@ func ParsePair(code string) (string, error) {
 	return string(b), nil
 }
 
-// buildConfig turns a profile into a client config (entry role).
-func buildConfig(profileJSON string) (*config.ClientFile, *profile, error) {
+// parseProfile reads a profile's JSON (nothing is checked beyond the syntax).
+func parseProfile(profileJSON string) (*profile, error) {
 	var p profile
 	if err := json.Unmarshal([]byte(profileJSON), &p); err != nil {
-		return nil, nil, fmt.Errorf("profile: %w", err)
+		return nil, fmt.Errorf("profile: %w", err)
 	}
-	c, err := pair.Parse(p.Code)
+	return &p, nil
+}
+
+// buildConfig turns an hstun profile into a client config (entry role).
+func buildConfig(profileJSON string) (*config.ClientFile, *profile, error) {
+	p, err := parseProfile(profileJSON)
 	if err != nil {
 		return nil, nil, err
 	}
+	if p.isXray() {
+		return nil, nil, errXrayProfile
+	}
+	f, err := buildClientConfig(p)
+	if err != nil {
+		return nil, nil, err
+	}
+	return f, p, nil
+}
+
+// errXrayProfile is what the hstun-only calls (Probe, ScanEdges) answer for an Xray profile.
+var errXrayProfile = errors.New("this works on hstun profiles only, not on VLESS, VMess, Trojan or Shadowsocks ones")
+
+func buildClientConfig(p *profile) (*config.ClientFile, error) {
+	c, err := pair.Parse(p.Code)
+	if err != nil {
+		return nil, err
+	}
 	if !c.HasSecret() {
-		return nil, nil, errors.New("profile: the code has no secret; ask the exit's operator for a pair code (hstun-pair:)")
+		return nil, errors.New("profile: the code has no secret; ask the exit's operator for a pair code (hstun-pair:)")
 	}
 	key, err := c.Key()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	f := config.DefaultClient()
 	cl := &f.Client
@@ -164,20 +210,20 @@ func buildConfig(profileJSON string) (*config.ClientFile, *profile, error) {
 	switch p.UDP {
 	case "", "auto", "off":
 	default:
-		return nil, nil, fmt.Errorf("profile: udp must be auto or off, got %q", p.UDP)
+		return nil, fmt.Errorf("profile: udp must be auto or off, got %q", p.UDP)
 	}
 	switch p.QUIC {
 	case "", "block", "allow":
 	default:
-		return nil, nil, fmt.Errorf("profile: quic must be block or allow, got %q", p.QUIC)
+		return nil, fmt.Errorf("profile: quic must be block or allow, got %q", p.QUIC)
 	}
 	if p.ProxyListen != "" {
 		f.Socks = config.SocksSection{Enabled: true, Listen: p.ProxyListen, QUIC: p.QUIC, Username: p.ProxyUser, Password: p.ProxyPass}
 	}
 	if err := f.Validate(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return f, &p, nil
+	return f, nil
 }
 
 // dialHooks builds the socket Control (protect) and the resolver that finds

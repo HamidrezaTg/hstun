@@ -152,6 +152,15 @@ func ParsePair(code string) string {
 	return s
 }
 
+// ParseLink is mobile.ParseLink: what a VLESS, VMess, Trojan or Shadowsocks share link says, or {"error": "..."}.
+func ParseLink(link string) string {
+	s, err := mobile.ParseLink(link)
+	if err != nil {
+		return errJSON(err)
+	}
+	return s
+}
+
 // FetchSub is mobile.FetchSub (through the tunnel when it is up, else direct): the subscription as
 // JSON, or {"error": "..."}.
 func FetchSub(url string) string {

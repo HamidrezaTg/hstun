@@ -38,6 +38,18 @@ import (
 	"hstun/internal/proto"
 )
 
+// Assoc is one UDP association through the tunnel: *dgram.Assoc for an hstun exit, an adapter for other upstreams.
+// Send never blocks; Recv waits for the next datagram and returns an error once the association has ended.
+type Assoc interface {
+	Send(d dgram.Datagram)
+	Recv() (dgram.Datagram, error)
+	Done() <-chan struct{}
+	Idle() time.Duration
+	Close()
+}
+
+var _ Assoc = (*dgram.Assoc)(nil)
+
 // Config says where the packets come from and where the flows go.
 type Config struct {
 	FD  int    // TUN file descriptor (IP packets, no ethernet header); Linux and Android, New only
@@ -47,7 +59,7 @@ type Config struct {
 	// DNS answers one DNS query (wire format) over TCP; nil refuses DNS unless it can go as UDP.
 	DNS func(ctx context.Context, query []byte) ([]byte, error)
 	// OpenUDP opens one UDP association through the tunnel; nil = no UDP streams.
-	OpenUDP func(ctx context.Context, first proto.UDPDest, flags byte) (*dgram.Assoc, error)
+	OpenUDP func(ctx context.Context, first proto.UDPDest, flags byte) (Assoc, error)
 	// UDPLevel is what the exit announced (proto.UDPNone, UDPDNS or UDPAll); nil = none.
 	UDPLevel func() int
 	// IsRealtime says whether a flow to dst is a call (the entry's realtime rule,
@@ -334,7 +346,7 @@ func (t *Stack) endpoint(r *udp.ForwarderRequest) *gonet.UDPConn {
 
 // serveUDP carries one app UDP flow over one association until either side ends
 // or it is quiet for UDPIdle.
-func (t *Stack) serveUDP(c *gonet.UDPConn, as *dgram.Assoc, dst proto.UDPDest) {
+func (t *Stack) serveUDP(c *gonet.UDPConn, as Assoc, dst proto.UDPDest) {
 	defer c.Close()
 	defer as.Close()
 	stopOnClose := context.AfterFunc(t.ctx, func() { _ = c.Close(); as.Close() })
@@ -373,13 +385,13 @@ func (t *Stack) serveDNS(c *gonet.UDPConn) {
 	var wmu sync.Mutex
 	var inflight sync.WaitGroup
 	defer inflight.Wait()
-	var as *dgram.Assoc
+	var as Assoc
 	defer func() {
 		if as != nil {
 			as.Close()
 		}
 	}()
-	answers := func(a *dgram.Assoc) {
+	answers := func(a Assoc) {
 		defer inflight.Done()
 		for {
 			d, err := a.Recv()
@@ -438,7 +450,7 @@ func (t *Stack) serveDNS(c *gonet.UDPConn) {
 	}
 }
 
-func isDone(a *dgram.Assoc) bool {
+func isDone(a Assoc) bool {
 	select {
 	case <-a.Done():
 		return true

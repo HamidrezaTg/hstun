@@ -103,13 +103,6 @@ func udpEcho(t *testing.T) string {
 	return pc.LocalAddr().String()
 }
 
-// noPrivateDirect makes 127.0.0.1 go to the outbound, as the servers of these tests are there.
-func noPrivateDirect(t *testing.T) {
-	old := privateCIDRs
-	privateCIDRs = nil
-	t.Cleanup(func() { privateCIDRs = old })
-}
-
 func roundTripTCP(t *testing.T, in *Instance, echo string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -166,7 +159,6 @@ func roundTripUDP(t *testing.T, in *Instance, echo string) {
 }
 
 func TestProtocols(t *testing.T) {
-	noPrivateDirect(t)
 	tcpAddr, udpAddr := tcpEcho(t), udpEcho(t)
 	ssKey := "YctPZ6U7xPPcU+gp3u+0tx/tRizJN9K8y+uKlW2qjlI="
 	cases := []struct {
@@ -226,7 +218,7 @@ func TestProtocols(t *testing.T) {
 				t.Skip("Xray's splithttp transport has data races of its own (upload queue, WaitReadCloser)")
 			}
 			logs := &logBuf{}
-			in, err := Start(ob, Options{Logger: slog.New(slog.NewTextHandler(logs, nil))})
+			in, err := Start(ob, Options{ProxyPrivate: true, Logger: slog.New(slog.NewTextHandler(logs, nil))})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -259,7 +251,6 @@ func (l *logBuf) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock()
 func (l *logBuf) String() string              { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
 
 func TestTLSSelfSigned(t *testing.T) {
-	noPrivateDirect(t)
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "xrun.test"}, DNSNames: []string{"xrun.test"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
@@ -280,7 +271,7 @@ func TestTLSSelfSigned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in, err := Start(ob, Options{})
+	in, err := Start(ob, Options{ProxyPrivate: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +295,7 @@ func TestTLSSelfSigned(t *testing.T) {
 	json.Unmarshal(ob, &m)
 	m["streamSettings"].(map[string]any)["tlsSettings"].(map[string]any)["pinnedPeerCertSha256"] = hex.EncodeToString(sum[:])
 	ob, _ = json.Marshal(m)
-	in, err = Start(ob, Options{})
+	in, err = Start(ob, Options{ProxyPrivate: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,10 +304,9 @@ func TestTLSSelfSigned(t *testing.T) {
 }
 
 func TestSocksInbound(t *testing.T) {
-	noPrivateDirect(t)
 	port := startServer(t, map[string]any{"protocol": "vless", "settings": map[string]any{"clients": []any{map[string]any{"id": uuid}}, "decryption": "none"}})
 	ob, _, _ := xlink.ToOutbound(fmt.Sprintf("vless://%s@127.0.0.1:%d?type=tcp&encryption=none&security=none#v", uuid, port))
-	in, err := Start(ob, Options{})
+	in, err := Start(ob, Options{ProxyPrivate: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -465,7 +455,6 @@ func TestPinServerKeepsName(t *testing.T) {
 }
 
 func TestCloseTwiceAndParallel(t *testing.T) {
-	noPrivateDirect(t)
 	port := startServer(t, map[string]any{"protocol": "vless", "settings": map[string]any{"clients": []any{map[string]any{"id": uuid}}, "decryption": "none"}})
 	ob, _, _ := xlink.ToOutbound(fmt.Sprintf("vless://%s@127.0.0.1:%d?type=tcp&encryption=none&security=none#v", uuid, port))
 	echo := tcpEcho(t)
@@ -474,7 +463,7 @@ func TestCloseTwiceAndParallel(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			in, err := Start(ob, Options{})
+			in, err := Start(ob, Options{ProxyPrivate: true})
 			if err != nil {
 				t.Error(err)
 				return
@@ -489,3 +478,58 @@ func TestCloseTwiceAndParallel(t *testing.T) {
 
 func b64(s string) string    { return strings.TrimRight(base64Std(s), "") }
 func b64url(s string) string { return base64URLRaw(s) }
+
+// Callers (the TUN stack, http.Transport) cancel their dial context once Dial has returned; the connection must
+// outlive it.
+func TestConnectionOutlivesTheDialContext(t *testing.T) {
+	port := startServer(t, map[string]any{"protocol": "vless", "settings": map[string]any{"clients": []any{map[string]any{"id": uuid}}, "decryption": "none"}})
+	ob, _, _ := xlink.ToOutbound(fmt.Sprintf("vless://%s@127.0.0.1:%d?type=tcp&encryption=none&security=none#v", uuid, port))
+	in, err := Start(ob, Options{ProxyPrivate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	for _, nw := range []string{"tcp", "udp"} {
+		echo := tcpEcho(t)
+		if nw == "udp" {
+			echo = udpEcho(t)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		c, err := in.Dial(ctx, nw, echo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		time.Sleep(50 * time.Millisecond)
+		c.SetDeadline(time.Now().Add(5 * time.Second))
+		if _, err := c.Write([]byte("still here")); err != nil {
+			t.Fatal(nw, err)
+		}
+		buf := make([]byte, 20)
+		if n, err := c.Read(buf); err != nil || string(buf[:n]) != "still here" {
+			t.Fatalf("%s: %q %v", nw, buf[:n], err)
+		}
+		c.Close()
+	}
+}
+
+func TestSocksNoAuth(t *testing.T) {
+	port := startServer(t, map[string]any{"protocol": "vless", "settings": map[string]any{"clients": []any{map[string]any{"id": uuid}}, "decryption": "none"}})
+	ob, _, _ := xlink.ToOutbound(fmt.Sprintf("vless://%s@127.0.0.1:%d?type=tcp&encryption=none&security=none#v", uuid, port))
+	in, err := Start(ob, Options{ProxyPrivate: true, SocksNoAuth: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	c, err := net.Dial("tcp", in.SocksAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	c.Write([]byte{5, 1, 0})
+	r := make([]byte, 2)
+	if _, err := io.ReadFull(c, r); err != nil || r[0] != 5 || r[1] != 0 {
+		t.Fatalf("method reply %v %v", r, err)
+	}
+}

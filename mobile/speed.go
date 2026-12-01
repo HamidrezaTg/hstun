@@ -24,6 +24,28 @@ var (
 	speedNext int
 )
 
+// registerSpeed makes cancel reachable by SpeedCancel; the returned func unregisters it.
+func registerSpeed(cancel context.CancelFunc) func() {
+	speedMu.Lock()
+	speedNext++
+	id := speedNext
+	speedRuns[id] = cancel
+	speedMu.Unlock()
+	return func() {
+		speedMu.Lock()
+		delete(speedRuns, id)
+		speedMu.Unlock()
+	}
+}
+
+// speedTestXray runs the speed test of an Xray profile within the same budget and cancellation.
+func speedTestXray(p *profile, prot Protector) string {
+	ctx, cancel := context.WithTimeout(context.Background(), speedBudget+2*speedWindow)
+	defer cancel()
+	defer registerSpeed(cancel)()
+	return xraySpeed(ctx, p, prot)
+}
+
 // SpeedCancel stops the speed tests that are running (each returns {"error":"context canceled"}). It is safe to call
 // when none is running.
 func SpeedCancel() {
@@ -40,8 +62,15 @@ func SpeedCancel() {
 // (after the first chunk), not the handshake. It returns JSON {"down_mbit", "up_mbit", "ms" (session setup time),
 // "carrier", "ok": true} or {"error"}; the whole call is limited to about 20 s and SpeedCancel ends it early. With
 // carrier "auto" it tries ws, http, chunk in turn until one connects. An exit older than 0.5.0 (or with probes off)
-// cannot be tested.
+// cannot be tested. An Xray profile has no probe streams: it starts a core of its own and downloads from
+// https://speed.cloudflare.com/__down and uploads to /__up through the proxy (each at most 6 s, the upload rate
+// is what the proxy accepted, so it reads a little high on a fast start), "ms" is the time to the first byte and
+// "carrier" says "xray:<protocol>/<transport>".
 func SpeedTest(profileJSON string, prot Protector) string {
+	xp, perr := parseProfile(profileJSON)
+	if perr == nil && xp.isXray() {
+		return speedTestXray(xp, prot)
+	}
 	cfg, p, err := buildConfig(profileJSON)
 	if err != nil {
 		return errJSON(err)
@@ -49,16 +78,7 @@ func SpeedTest(profileJSON string, prot Protector) string {
 	control, resolver := dialHooks(p, prot)
 	ctx, cancel := context.WithTimeout(context.Background(), speedBudget)
 	defer cancel()
-	speedMu.Lock()
-	speedNext++
-	id := speedNext
-	speedRuns[id] = cancel
-	speedMu.Unlock()
-	defer func() {
-		speedMu.Lock()
-		delete(speedRuns, id)
-		speedMu.Unlock()
-	}()
+	defer registerSpeed(cancel)()
 
 	carriers := []string{cfg.Client.Carrier}
 	if cfg.Client.Carrier == "auto" {

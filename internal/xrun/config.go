@@ -161,13 +161,18 @@ func buildConfig(outbound map[string]any, o Options, host string, port int, user
 			},
 		}},
 	}
+	if o.SocksNoAuth {
+		in := cfg["inbounds"].([]any)[0].(map[string]any)["settings"].(map[string]any)
+		in["auth"] = "noauth"
+		delete(in, "accounts")
+	}
 	freedom := map[string]any{"tag": "direct", "protocol": "freedom"}
 	if len(o.DNS) > 0 {
 		cfg["dns"] = map[string]any{"servers": o.DNS, "tag": "dns-in", "queryStrategy": "UseIP"}
 		freedom["settings"] = map[string]any{"domainStrategy": "UseIP"}
 		direct(map[string]any{"inboundTag": []string{"dns-in"}})
 	}
-	if len(privateCIDRs) > 0 {
+	if !o.ProxyPrivate {
 		direct(map[string]any{"ip": privateCIDRs})
 	}
 	if o.IranDirect {

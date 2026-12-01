@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"hstun/desktop/localexit"
+	"hstun/internal/xrun/xruntest"
 )
 
 func freeAddr(t *testing.T) string {
@@ -327,4 +328,39 @@ func TestSpeedTestAgainstALocalExit(t *testing.T) {
 		t.Fatalf("speed test of a bad code: %v %+v", err, r)
 	}
 	SpeedCancel() // nothing running: harmless
+}
+
+// An xray profile (a VLESS link to a local Xray server) serves the same SOCKS5 and HTTP proxies.
+func TestXrayProfileProxyModeWithHTTPProxy(t *testing.T) {
+	socks, httpAddr, org := freeAddr(t), freeAddr(t), origin(t)
+	prof, _ := json.Marshal(map[string]any{"xray": xruntest.VLESS(t), "proxy_private": true, "proxy_listen": socks, "http_listen": httpAddr})
+	if e := Start(string(prof)); e != "" {
+		t.Fatal(e)
+	}
+	defer Stop()
+	if !Running() {
+		t.Fatal("not running")
+	}
+	pu, _ := url.Parse("http://" + httpAddr)
+	hc := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}, Timeout: 10 * time.Second}
+	r, err := hc.Get("http://" + org + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	if string(b) != "origin-ok" {
+		t.Fatalf("http proxy over xray: %q", b)
+	}
+	var s map[string]any
+	if err := json.Unmarshal([]byte(Stats()), &s); err != nil || s["carrier"] != "xray:vless/tcp" {
+		t.Fatalf("stats %s", Stats())
+	}
+	var l map[string]any
+	if err := json.Unmarshal([]byte(ParseLink("vless://x@h.example.org:1?type=tcp")), &l); err != nil || l["protocol"] != "vless" {
+		t.Fatalf("ParseLink: %v %v", l, err)
+	}
+	if err := json.Unmarshal([]byte(ParseLink("nope")), &l); err != nil || l["error"] == nil {
+		t.Fatalf("ParseLink of junk: %v", l)
+	}
 }

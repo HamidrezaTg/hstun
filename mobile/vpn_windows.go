@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 
-	"hstun/internal/client"
 	"hstun/internal/tun"
 	"hstun/internal/wintun"
 )
@@ -45,7 +44,7 @@ func StartVPN(profileJSON, optionsJSON string) error {
 	if err := wintun.LoadDLL(o.Wintun); err != nil {
 		return err
 	}
-	open := func(p *profile, c *client.Client, log *slog.Logger) (closer, func() map[string]int64, error) {
+	open := func(p *profile, up upstream, log *slog.Logger) (closer, func() map[string]int64, error) {
 		mtu := p.MTU
 		if mtu == 0 {
 			mtu = 1420 // leaves room for the physical path's headers
@@ -54,7 +53,7 @@ func StartVPN(profileJSON, optionsJSON string) error {
 		if err != nil {
 			return nil, nil, err
 		}
-		cfg := tunConfig(p, c, log)
+		cfg := tunConfig(p, up, log)
 		cfg.MTU = uint32(mtu)
 		st, err := tun.NewWithDevice(a, cfg)
 		if err != nil {

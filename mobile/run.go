@@ -11,7 +11,7 @@ import (
 )
 
 type instance struct {
-	c      *client.Client
+	up     upstream
 	stack  closer
 	tunSt  func() map[string]int64
 	cancel context.CancelFunc
@@ -28,20 +28,20 @@ type closer interface{ Close() }
 func Start(profileJSON string, tunFd int, prot Protector) error {
 	var open tunOpener
 	if tunFd >= 0 {
-		open = func(p *profile, c *client.Client, log *slog.Logger) (closer, func() map[string]int64, error) {
-			return startTUN(tunFd, p, c, log)
+		open = func(p *profile, up upstream, log *slog.Logger) (closer, func() map[string]int64, error) {
+			return startTUN(tunFd, p, up, log)
 		}
 	}
 	return start(profileJSON, open, prot)
 }
 
 // tunOpener starts the packet side of the VPN mode on a client that is listening.
-type tunOpener func(p *profile, c *client.Client, log *slog.Logger) (closer, func() map[string]int64, error)
+type tunOpener func(p *profile, up upstream, log *slog.Logger) (closer, func() map[string]int64, error)
 
 // start runs the tunnel; open is nil in proxy mode.
 func start(profileJSON string, open tunOpener, prot Protector) error {
 	Stop()
-	cfg, p, err := buildConfig(profileJSON)
+	p, err := parseProfile(profileJSON)
 	if err != nil {
 		return err
 	}
@@ -49,34 +49,44 @@ func start(profileJSON string, open tunOpener, prot Protector) error {
 		return errors.New("profile: neither a TUN device nor proxy_listen: nothing to serve")
 	}
 	log := logger()
-	c, err := client.New(cfg, log)
-	if err != nil {
-		return err
-	}
-	control, resolver := dialHooks(p, prot)
-	c.SetDialer(control, resolver)
-	if err := c.Listen(); err != nil {
-		return err
+	var up upstream
+	var what string // for the log line
+	if p.isXray() {
+		xu, err := newXrayUpstream(p, prot, log)
+		if err != nil {
+			return err
+		}
+		up, what = xu, "xray "+xu.meta.Protocol+"/"+xu.meta.Transport
+	} else {
+		cfg, err := buildClientConfig(p)
+		if err != nil {
+			return err
+		}
+		if up, err = newHstunUpstream(cfg, p, prot, log); err != nil {
+			return err
+		}
+		what = "hstun " + cfg.Client.Server + " " + cfg.Client.Carrier
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	in := &instance{c: c, cancel: cancel, done: make(chan struct{}), start: time.Now()}
+	in := &instance{up: up, cancel: cancel, done: make(chan struct{}), start: time.Now()}
 	if open != nil {
-		st, stats, err := open(p, c, log)
+		st, stats, err := open(p, up, log)
 		if err != nil {
 			cancel()
+			stopUpstream(up)
 			return err
 		}
 		in.stack, in.tunSt = st, stats
 	}
-	go func() { defer close(in.done); c.Run(ctx) }()
+	go func() { defer close(in.done); up.Run(ctx) }()
 	mu.Lock()
 	cur = in
 	mu.Unlock()
 	proxy := ""
-	if a := c.SocksAddr(); a != nil {
+	if a := up.SocksAddr(); a != nil {
 		proxy = a.String()
 	}
-	log.Info("hstun started", "server", cfg.Client.Server, "carrier", cfg.Client.Carrier, "vpn", open != nil, "proxy", proxy, "proxy_auth", p.ProxyUser != "")
+	log.Info("tunnel started", "upstream", what, "vpn", open != nil, "proxy", proxy, "proxy_auth", p.ProxyUser != "")
 	return nil
 }
 
@@ -109,7 +119,7 @@ func ProxyAddr() string {
 	if in == nil {
 		return ""
 	}
-	if a := in.c.SocksAddr(); a != nil {
+	if a := in.up.SocksAddr(); a != nil {
 		return a.String()
 	}
 	return ""
@@ -129,7 +139,7 @@ func Reconnect() {
 	in := cur
 	mu.Unlock()
 	if in != nil {
-		in.c.Reconnect()
+		in.up.Reconnect()
 	}
 }
 
@@ -144,18 +154,8 @@ func Stats() string {
 	mu.Unlock()
 	out := map[string]any{"running": in != nil}
 	if in != nil {
-		opened, failed := in.c.StreamCounts()
-		out["carrier"] = in.c.Carrier()
-		out["sessions"] = in.c.Sessions()
-		out["streams"] = opened
-		out["stream_errors"] = failed
 		out["uptime_s"] = int64(time.Since(in.start).Seconds())
-		out["bytes_down"], out["bytes_up"] = in.c.ByteCounts()
-		out["udp_level"] = in.c.UDPLevel()
-		if u := in.c.UDPStats(); u != nil {
-			out["udp_assocs"], out["udp_out"], out["udp_in"] = u["associations"], u["datagrams_out"], u["datagrams_in"]
-			out["udp_drops"], out["udp_denied"] = u["drops"], u["denied"]
-		}
+		in.up.FillStats(out)
 		if in.tunSt != nil {
 			for k, v := range in.tunSt() {
 				out[k] = v

@@ -28,7 +28,7 @@ func ExitIP() (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return exitIPVia(ctx, func(ctx context.Context, addr string) (net.Conn, error) { return in.c.Dial(ctx, addr) }, exitIPURL)
+	return exitIPVia(ctx, func(ctx context.Context, addr string) (net.Conn, error) { return in.up.Dial(ctx, addr) }, exitIPURL)
 }
 
 func exitIPVia(ctx context.Context, dial func(context.Context, string) (net.Conn, error), url string) (string, error) {
