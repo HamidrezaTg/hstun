@@ -50,9 +50,9 @@ dependencies, all vendored with their license files. MPL-2.0 is file-level (see 
 | github.com/juju/ratelimit | v1.0.2 | LGPL-3.0 with a linking exception for Go programs | `vendor/github.com/juju/ratelimit/LICENSE` |
 | go4.org/netipx | v0.0.0-20231129151722-fdeea329fbba | BSD-3-Clause | `vendor/go4.org/netipx/LICENSE` |
 
-The list of Iranian address ranges in `internal/xrun/iran-cidrs.txt` was extracted from the `geoip.dat` of the Arch Linux `v2ray-geoip` package
-(github.com/v2fly/geoip, country code IR). Its provenance and licence terms are NOT yet verified: before a release it is to be regenerated from
-the address registries' own public delegation data (see the header of the file).
+The list of Iranian address ranges in `internal/xrun/iran-cidrs.txt` is generated from RIPE NCC's public delegation statistics
+(`delegated-ripencc-extended-latest`, country IR, allocated and assigned), with `internal/xrun/gen-iran-cidrs.go`. These are
+registry facts, published by RIPE NCC for anyone to use.
 
 The Windows app (`android/desktopApp`, packaged as `PTunnel-X.Y.Z.msi`) adds:
 
