@@ -253,11 +253,14 @@ func streamSettings(get func(string) string, defSecurity string) (map[string]any
 		if v := get("ech"); v != "" {
 			t["echConfigList"] = v
 		}
-		if b := get("allowInsecure"); b == "1" || b == "true" {
-			t["allowInsecure"] = true
-		} else if b := get("insecure"); b == "1" || b == "true" {
-			t["allowInsecure"] = true
+		if v := get("pcs"); v != "" {
+			t["pinnedPeerCertSha256"] = v
 		}
+		if v := get("vcn"); v != "" {
+			t["verifyPeerCertByName"] = v
+		}
+		// allowInsecure / insecure are ignored on purpose: Xray 26 removed the option, and the certificate
+		// is always verified.
 		ss["security"] = "tls"
 		ss["tlsSettings"] = t
 	case "reality":
