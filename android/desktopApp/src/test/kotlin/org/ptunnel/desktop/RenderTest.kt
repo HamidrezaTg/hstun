@@ -24,7 +24,17 @@ import org.ptunnel.shared.ui.PTunnelTheme
 import org.ptunnel.shared.ui.Screen
 import java.nio.file.Files
 import java.util.Locale
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.ptunnel.shared.core.ClipboardOffer
+import org.ptunnel.shared.ui.QrImage
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import org.ptunnel.shared.ui.OnboardingScreen
+import org.ptunnel.shared.ui.SwitchRow
 import kotlin.test.Test
+import kotlin.test.assertTrue
 
 /** Draws every shared screen off screen (no window, no core library): catches crashes in composition. */
 class RenderTest {
@@ -33,6 +43,8 @@ class RenderTest {
         override fun parsePair(code: String) = JsonObject(mapOf("server" to JsonPrimitive("a.example:443"), "has_secret" to JsonPrimitive(true)))
         override fun probeSummary(profileJson: String, carrier: String) = JsonObject(mapOf("state" to JsonPrimitive("works")))
         override fun exitIp() = "192.0.2.1"
+        override fun latency(profileJson: String) = JsonObject(mapOf("ms" to JsonPrimitive(42)))
+        override fun exitInfo() = JsonObject(mapOf("ip" to JsonPrimitive("192.0.2.1"), "country" to JsonPrimitive("Finland"), "code" to JsonPrimitive("FI")))
         override fun scanEdges(profileJson: String) = JsonObject(emptyMap())
     }
 
@@ -55,13 +67,26 @@ class RenderTest {
             val p = Profile(name = "test", code = "hstun-pair:x", server = "a.example:443", mode = Mode.PROXY)
             Store.upsert(p)
             Store.select(p.id)
-            val pf = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null })
+            val pf = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null }, qr = { encodeQr(it) })
             val slots = AppSlots(
                 control = { TunnelControl({}, {}) },
                 vpnLabel = { "VPN" },
+                settingsExtras = { SwitchRow("extra", "hint", true) {} },
+                autoConnectHint = { "when it starts" },
+                onboardingPermission = { Text("permission") },
             )
+            // the first-run pages, with and without a permission page
+            for (page in 0..2) for (perm in listOf<(@Composable () -> Unit)?>(null, { Text("permission") })) {
+                ImageComposeScene(460, 820) {
+                    PTunnelTheme {
+                        CompositionLocalProvider(LocalPlatform provides pf) {
+                            OnboardingScreen(go = {}, permission = perm, initialPage = if (perm == null) minOf(page, 1) else page)
+                        }
+                    }
+                }.use { it.render() }
+            }
             // the About screen with the update section, in a state that shows a release
-            val withUpdates = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null }, FakeUpdates)
+            val withUpdates = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null }, updates = FakeUpdates)
             ImageComposeScene(460, 820) {
                 PTunnelTheme {
                     CompositionLocalProvider(LocalPlatform provides withUpdates) {
@@ -69,7 +94,8 @@ class RenderTest {
                     }
                 }
             }.use { it.render() }
-            for (s in listOf(Screen.Home, Screen.Profiles, Screen.Import("hstun-pair:x"), Screen.Edit(p.id), Screen.Logs, Screen.About)) {
+            ClipboardOffer.offer("hstun-pair:abc" + lang, false) // the Home screen draws its banner
+            for (s in listOf(Screen.Home, Screen.Profiles, Screen.Import("hstun-pair:x"), Screen.Edit(p.id), Screen.Logs, Screen.About, Screen.Settings, Screen.ShareProfile(p.id))) {
                 ImageComposeScene(460, 820) {
                     PTunnelTheme {
                         CompositionLocalProvider(LocalPlatform provides pf) {
@@ -79,5 +105,13 @@ class RenderTest {
                 }.use { it.render() }
             }
         }
+    }
+
+    @Test
+    fun qrCodeEncodesAndDraws() {
+        val m = encodeQr("hstun-pair:" + "A".repeat(200))!!
+        assertTrue(m.size in 21..177)
+        S.impl = XmlStrings(Locale.ENGLISH)
+        ImageComposeScene(300, 300) { QrImage(m, Modifier.size(280.dp)) }.use { it.render() }
     }
 }

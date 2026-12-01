@@ -20,10 +20,12 @@ looked up through protected "bootstrap" resolvers, so the tunnel never loops int
 | `Stop()`, `Running() bool` | stop (waits up to 5 s; the TUN descriptor stays open, the app closes it) / state |
 | `ProxyAddr() string` | the proxy mode's SOCKS5 address, with the real port when `proxy_listen` asked for port 0; "" when none runs |
 | `Reconnect()` | drop all sessions now (call on a network change) |
-| `Stats() string` | JSON: running, carrier, sessions, streams, stream_errors, uptime_s, udp_level (0 none, 1 DNS only, 2 all), udp_assocs, udp_out, udp_in, udp_drops, udp_denied, and in VPN mode tcp_opened, tcp_failed, ipv6_refused, dns_queries, dns_failed, udp_dropped, dns_udp, quic_blocked, udp_flows |
+| `Stats() string` | JSON: running, carrier, sessions, streams, stream_errors, uptime_s, bytes_down, bytes_up (carrier bytes), udp_level (0 none, 1 DNS only, 2 all), udp_assocs, udp_out, udp_in, udp_drops, udp_denied, and in VPN mode tcp_opened, tcp_failed, ipv6_refused, dns_queries, dns_failed, udp_dropped, dns_udp, quic_blocked, udp_flows |
 | `Probe(profileJSON, carrier, protector) string` | path test (echo ladder, soak, speed) as JSON, without a running tunnel |
 | `ProbeSummary(probeJSON) string` | the probe result for people, as JSON: `state` (works, slow, unstable, blocked, error), one `hint` (none, try_chunk, try_other_network, check_code), the speeds |
 | `ExitIP() (string, error)` | the public IP of the exit, by one HTTPS request to `api.ipify.org` through the running tunnel (10 s); only when the user asks |
+| `ExitInfo() (string, error)` | `ExitIP` plus the exit's country: JSON `ip`, `country`, `code` (one HTTPS request to `ipwho.is` through the tunnel, falls back to `api.ipify.org` with no country); only when the user asks or turned "show the exit after connecting" on |
+| `Latency(profileJSON, protector) string` | how fast the profile's exit answers, no tunnel needed: 3 TLS handshakes (with the carriers' SNI and fingerprint) to the profile's edge list or server name, JSON `ms` (median), `addr`, `ok`, `tries`, `loss`, or `error`; at most 15 s |
 | `ScanEdges(profileJSON, addrs, protector) string` | ranks CDN edge addresses from the device (TLS handshakes with the profile's name), JSON with `results` and a `suggest` list for `connect` |
 | `ParsePair(code) (string, error)` | check a code, JSON without the secret |
 | `SetLogger(logger)`, `Version()` | log lines to the app / core version |

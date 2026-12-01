@@ -23,6 +23,12 @@ interface CoreApi {
     /** The exit's public IP, looked up through the running tunnel (blocking, up to 10 s). Throws with the reason. */
     fun exitIp(): String
 
+    /** How fast the profile's exit answers (blocking, up to 15 s): {"ms", "addr", "ok", "tries", "loss"} or {"error"}. No tunnel needed. */
+    fun latency(profileJson: String): JsonObject
+
+    /** The exit's public IP and country, through the running tunnel (blocking, up to 10 s): {"ip", "country", "code"}. Throws with the reason. */
+    fun exitInfo(): JsonObject
+
     /** Ranks CDN edge addresses from this device (blocking, up to about 45 s): {"results": [...], "suggest": "a:443,b:443"}. */
     fun scanEdges(profileJson: String): JsonObject
 }
@@ -55,9 +61,23 @@ class Platform(
     val licenses: String,
     val copyText: (label: String, text: String) -> Unit,
     val pasteText: () -> String?,
+    /** A QR code for a text (modules, no margin); null on a platform without an encoder. */
+    val qr: ((String) -> QrMatrix?)? = null,
+    /** Hands a text to the system's share sheet (Android); null where there is none. */
+    val shareText: ((String) -> Unit)? = null,
+    /**
+     * The clipboard's text only when it changed since the last call (Android: without touching the content otherwise, which
+     * would show the "pasted from clipboard" notice each time); null = use [pasteText].
+     */
+    val pasteIfNew: (() -> String?)? = null,
     /** The in-app updater; null where an app must not update itself (the F-Droid build). */
     val updates: UpdateBackend? = null,
 )
+
+/** A QR code: [size] x [size] modules, row by row. */
+class QrMatrix(val size: Int, private val bits: BooleanArray) {
+    fun get(x: Int, y: Int): Boolean = bits[y * size + x]
+}
 
 val LocalPlatform = staticCompositionLocalOf<Platform> { error("no Platform provided") }
 

@@ -14,6 +14,7 @@ import org.ptunnel.android.R
 import org.ptunnel.shared.core.Phase
 import org.ptunnel.shared.core.Status
 import org.ptunnel.android.ui.MainActivity
+import org.ptunnel.shared.data.Store
 
 object Notifications {
     const val CHANNEL = "tunnel"
@@ -34,7 +35,7 @@ object Notifications {
             Phase.FAILED -> s.error ?: ctx.getString(R.string.state_failed)
             else -> if (s.switchingTo != null) ctx.getString(R.string.notif_switching, s.switchingTo) else ctx.getString(R.string.state_connecting)
         }
-        return NotificationCompat.Builder(ctx, CHANNEL)
+        val b = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_tile)
             .setContentTitle(profileName)
             .setContentText(text)
@@ -42,7 +43,15 @@ object Notifications {
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
             .addAction(0, ctx.getString(R.string.disconnect), stop)
-            .build()
+        // "Switch": the next profile with the same mode (SwitchReceiver); only when there is another one to switch to
+        val current = Store.profiles.value.firstOrNull { it.id == s.profileId }
+        if (Store.profiles.value.count { current == null || it.mode == current.mode } > 1) {
+            val sw = PendingIntent.getBroadcast(
+                ctx, 2, Intent(ctx, SwitchReceiver::class.java).setAction(SwitchReceiver.ACTION), PendingIntent.FLAG_IMMUTABLE,
+            )
+            b.addAction(0, ctx.getString(R.string.notif_switch), sw)
+        }
+        return b.build()
     }
 
     /** startForeground with the type the manifest declares (types exist from Android 10, these two from 14). */

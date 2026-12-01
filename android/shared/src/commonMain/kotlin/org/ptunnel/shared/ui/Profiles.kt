@@ -57,40 +57,6 @@ import org.ptunnel.shared.data.int
 import org.ptunnel.shared.data.objAt
 import org.ptunnel.shared.data.str
 
-@Composable
-fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit) {
-    val profiles by Store.profiles.collectAsState()
-    val selected by Store.selected.collectAsState()
-    var deleting by remember { mutableStateOf<Profile?>(null) }
-    Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button(onClick = { go(Screen.Import()) }, modifier = Modifier.fillMaxWidth()) { Text(str("add_profile")) }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(profiles, key = { it.id }) { p ->
-                Card(Modifier.fillMaxWidth().clickable { Store.choose(p.id); go(Screen.Home) }) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = p.id == (selected ?: profiles.firstOrNull()?.id), onClick = { Store.choose(p.id) })
-                        Column(Modifier.weight(1f)) {
-                            Text(p.name, style = MaterialTheme.typography.titleMedium)
-                            Text("${p.server} · ${if (p.mode == Mode.VPN) str("mode_vpn") else str("mode_proxy")}", style = MaterialTheme.typography.bodySmall)
-                        }
-                        IconButton(onClick = { go(Screen.Edit(p.id)) }) { Icon(Icons.Filled.Edit, str("edit_profile")) }
-                        IconButton(onClick = { deleting = p }) { Icon(Icons.Filled.Delete, str("delete")) }
-                    }
-                }
-            }
-        }
-    }
-    deleting?.let { p ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text(str("delete_title", p.name)) },
-            text = { Text(str("delete_text")) },
-            confirmButton = { TextButton(onClick = { Store.delete(p.id); deleting = null }) { Text(str("delete")) } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text(str("cancel")) } },
-        )
-    }
-}
-
 /**
  * Add a profile from a pair code: scanned (Android) or read from an image (desktop) by [sources], pasted, or handed over
  * by a link. [done] gets the new id, or null.

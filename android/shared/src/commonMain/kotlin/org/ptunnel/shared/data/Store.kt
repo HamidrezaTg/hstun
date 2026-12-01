@@ -76,6 +76,15 @@ object Store {
         if (_selected.value == id) select(_profiles.value.firstOrNull()?.id)
     }
 
+    /** Puts a deleted profile back at its old place (the "Undo" of a delete). */
+    fun restore(p: Profile, index: Int, select: Boolean) {
+        val list = _profiles.value.toMutableList()
+        if (list.any { it.id == p.id }) return
+        list.add(index.coerceIn(0, list.size), p)
+        save(list)
+        if (select || _selected.value == null) select(p.id)
+    }
+
     /**
      * The user picks a profile in the list. Besides selecting it, a tunnel that is up (or showing a failure with its
      * service still there) reconnects to the new profile, so the tunnel never stays on the old one.

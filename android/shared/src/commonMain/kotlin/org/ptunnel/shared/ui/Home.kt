@@ -1,7 +1,18 @@
 package org.ptunnel.shared.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,8 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -29,25 +40,42 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import org.ptunnel.shared.core.AppState
+import org.ptunnel.shared.core.ClipboardOffer
 import org.ptunnel.shared.core.CoreState
+import org.ptunnel.shared.core.ExitState
 import org.ptunnel.shared.core.LocalPlatform
 import org.ptunnel.shared.core.Phase
 import org.ptunnel.shared.core.S
 import org.ptunnel.shared.core.TunnelControl
+import org.ptunnel.shared.core.flagEmoji
 import org.ptunnel.shared.core.isActive
 import org.ptunnel.shared.core.ltr
 import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.Store
+import org.ptunnel.shared.data.Traffic
 import org.ptunnel.shared.data.double
+import org.ptunnel.shared.data.findPairCode
+import org.ptunnel.shared.data.formatBytes
+import org.ptunnel.shared.data.formatClock
+import org.ptunnel.shared.data.formatSpeed
 import org.ptunnel.shared.data.str
+import org.ptunnel.shared.update.UpdateState
+import org.ptunnel.shared.update.Updates
 
 @Composable
 fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl, extras: @Composable (Profile) -> Unit = {}) {
@@ -55,41 +83,53 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl,
     val status by CoreState.status.collectAsState()
     val vpnAlive by AppState.vpnAlive.collectAsState()
     val proxyAlive by AppState.proxyAlive.collectAsState()
-    val proxy by AppState.proxy.collectAsState()
     val profiles by Store.profiles.collectAsState()
     val selectedId by Store.selected.collectAsState()
+    val settings by Settings.state.collectAsState()
+    val update by Updates.state.collectAsState()
     val profile = profiles.firstOrNull { it.id == selectedId } ?: profiles.firstOrNull()
     val scope = rememberCoroutineScope()
     var probe by remember { mutableStateOf<List<String>?>(null) }
     var probing by remember { mutableStateOf(false) }
-    var exitIp by remember { mutableStateOf<String?>(null) }
-    var lookingUp by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf(false) }
 
     // A service that is gone cannot be connected, whatever the last phase said (Android may have killed it).
     val alive = vpnAlive || proxyAlive
     val phase = if (!alive && status.phase != Phase.FAILED) Phase.STOPPED else status.phase
     val connected = alive && phase == Phase.CONNECTED
-    LaunchedEffect(connected) { if (!connected) exitIp = null }
+    // the exit lookup runs by itself only when the user turned that on; otherwise only on a tap
+    LaunchedEffect(connected, settings.showExitAfterConnect) {
+        if (connected && settings.showExitAfterConnect && ExitState.info.value == null) ExitState.lookup(pf)
+    }
 
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier.verticalScroll(rememberScrollState()).padding(Space.l),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(Space.l),
     ) {
+        ClipboardBanner(go)
+        (update as? UpdateState.Available)?.let { a ->
+            Card(
+                Modifier.fillMaxWidth().clickable { go(Screen.About) },
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(Space.l), verticalAlignment = Alignment.CenterVertically) {
+                    Text(str("update_banner", a.release.version), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Text(str("update_view"), style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
         if (profile == null) {
-            Text(str("no_profile"), style = MaterialTheme.typography.bodyLarge)
+            Spacer(Modifier.height(Space.xl))
+            Box(Modifier.size(120.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+                PowerGlyph(MaterialTheme.colorScheme.outline, Modifier.size(64.dp))
+            }
+            Text(str("no_profile"), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
             Button(onClick = { go(Screen.Import()) }) { Text(str("add_profile")) }
             return@Column
         }
         ProfileCard(profile, onClick = { go(Screen.Profiles) })
-        Button(
-            onClick = { if (alive) control.stop() else control.start(profile) },
-            modifier = Modifier.size(180.dp),
-            shape = CircleShape,
-            colors = if (alive) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary) else ButtonDefaults.buttonColors(),
-        ) {
-            Text(str(if (alive) "disconnect" else "connect"), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-        }
+        ConnectButton(phase, alive, onClick = { if (alive) control.stop() else control.start(profile) })
         Text(
             when (phase) {
                 Phase.STOPPED -> str("state_stopped")
@@ -100,62 +140,18 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl,
             },
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
+            color = if (phase == Phase.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
         )
+        if (connected) {
+            Text(formatClock(status.uptime), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+            SpeedCard()
+            ExitCard(onLookup = { scope.launch { ExitState.lookup(pf) } })
+        }
         if (alive && isActive(phase)) {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(str("stat_carrier", ltr(status.carrier)))
-                    Text(str("stat_sessions", status.sessions))
-                    Text(str("stat_streams", status.streams, status.streamErrors))
-                    if (profile.mode == Mode.VPN) Text(str("stat_dns", status.dnsQueries))
-                    // an older core reports no udp_level: show nothing about UDP then
-                    status.udpLevel?.let { level ->
-                        val udpOff = profile.mode == Mode.VPN && profile.udp == Profile.UDP_OFF
-                        val udpState = when {
-                            udpOff -> "stat_udp_off"
-                            level >= 2 -> "stat_udp_on"
-                            level == 1 -> "stat_udp_dns"
-                            else -> "stat_udp_none"
-                        }
-                        Text(str(udpState))
-                        if (!udpOff && level > 0 && (status.udpFlows > 0 || status.udpOut > 0 || status.udpIn > 0)) {
-                            Text(
-                                str("stat_udp_counts", status.udpFlows, status.udpOut, status.udpIn, status.udpDrops),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                    if (profile.mode == Mode.PROXY) proxy?.let { ps ->
-                        Text(str("stat_proxy", ps.socksPort))
-                        if (ps.user.isNotEmpty()) {
-                            Text(str("stat_proxy_auth", ltr(ps.user), ltr(ps.pass)), style = MaterialTheme.typography.bodySmall)
-                        }
-                        TextButton(onClick = {
-                            val auth = if (ps.user.isEmpty()) "" else "${ps.user}:${ps.pass}@"
-                            pf.copyText("proxy", "socks5://${auth}127.0.0.1:${ps.socksPort}")
-                        }) { Text(str("copy_proxy")) }
-                    }
-                    Text(str("stat_uptime", status.uptime / 60, status.uptime % 60))
-                }
-            }
+            TextButton(onClick = { details = !details }) { Text(str(if (details) "details_hide" else "details_show")) }
+            if (details) DetailsCard(profile)
         }
         extras(profile)
-        if (connected) {
-            // opt-in: nothing is looked up unless the user taps this
-            OutlinedButton(enabled = !lookingUp, onClick = {
-                lookingUp = true
-                exitIp = S.get("exit_ip_running")
-                scope.launch {
-                    exitIp = withContext(pf.io) {
-                        runCatching { S.get("exit_ip_is", ltr(pf.core.exitIp())) }
-                            .getOrElse { S.get("exit_ip_failed", it.message ?: "") }
-                    }
-                    lookingUp = false
-                }
-            }) { Text(str("exit_ip_show")) }
-            exitIp?.let { Text(it, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center) }
-            Text(str("exit_ip_note"), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-        }
         OutlinedButton(enabled = !probing, onClick = {
             probing = true
             probe = listOf(S.get("probe_running"))
@@ -166,40 +162,184 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl,
             }
         }) { Text(str("test_path")) }
         probe?.let { lines ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                     lines.forEachIndexed { i, l ->
                         Text(l, style = if (i == 0) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { go(Screen.Profiles) }) { Text(str("profiles")) }
-            TextButton(onClick = { go(Screen.Logs) }) { Text(str("logs")) }
-            TextButton(onClick = { go(Screen.About) }) { Text(str("about")) }
-        }
-        Text(str("limits_note"), style = MaterialTheme.typography.bodySmall)
+        Text(str("limits_note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-/** Which profile, which server, which mode: tap to change. */
+/** The big round button: grey off, pulsing while connecting, green on, red after a failure. */
+@Composable
+private fun ConnectButton(phase: Phase, alive: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val sc = LocalStatusColors.current
+    val connecting = alive && (phase == Phase.STARTING || phase == Phase.CONNECTING)
+    val connected = alive && phase == Phase.CONNECTED
+    val target = when {
+        connected -> sc.connected
+        connecting -> sc.connecting
+        phase == Phase.FAILED -> colors.error
+        else -> colors.outline
+    }
+    val accent by animateColorAsState(target, tween(400), label = "accent")
+    val fill by animateColorAsState(if (connected) target else colors.surfaceContainerHigh, tween(400), label = "fill")
+    val glyph by animateColorAsState(if (connected) Color.White else target, tween(400), label = "glyph")
+    val label = str(if (alive) "disconnect" else "connect")
+    Box(Modifier.size(232.dp), contentAlignment = Alignment.Center) {
+        if (connecting) Pulse(accent)
+        if (connected) Box(Modifier.size(212.dp).clip(CircleShape).background(accent.copy(alpha = 0.12f)))
+        Box(
+            Modifier.size(176.dp).clip(CircleShape).background(fill).border(4.dp, accent, CircleShape)
+                .clickable(onClickLabel = label, role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { PowerGlyph(glyph, Modifier.size(84.dp)) }
+    }
+}
+
+/** Two rings that grow and fade, one after the other (only composed while connecting, so nothing animates otherwise). */
+@Composable
+private fun Pulse(color: Color) {
+    val t = rememberInfiniteTransition(label = "pulse")
+    val a by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "a")
+    val b by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing), initialStartOffset = StartOffset(800)), label = "b")
+    Canvas(Modifier.size(232.dp)) {
+        for (p in listOf(a, b)) {
+            drawCircle(color.copy(alpha = (1f - p) * 0.45f), radius = lerp(88.dp.toPx(), size.minDimension / 2, p), style = Stroke(3.dp.toPx()))
+        }
+    }
+}
+
+/** Live speeds, the last minute as a graph, and the data of this session and in total. */
+@Composable
+private fun SpeedCard() {
+    val points by Traffic.tracker.points.collectAsState()
+    val session by Traffic.tracker.session.collectAsState()
+    val settings by Settings.state.collectAsState()
+    val last = points.lastOrNull()
+    val downColor = MaterialTheme.colorScheme.primary
+    val upColor = MaterialTheme.colorScheme.tertiary
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    Text(str("speed_down"), style = MaterialTheme.typography.labelMedium, color = downColor)
+                    Text(ltr(formatSpeed(last?.down ?: 0.0)), style = MaterialTheme.typography.titleLarge)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(str("speed_up"), style = MaterialTheme.typography.labelMedium, color = upColor)
+                    Text(ltr(formatSpeed(last?.up ?: 0.0)), style = MaterialTheme.typography.titleLarge)
+                }
+            }
+            Sparkline(
+                points.map { it.down.toFloat() }, points.map { it.up.toFloat() }, downColor, upColor,
+                MaterialTheme.colorScheme.outlineVariant, Modifier.fillMaxWidth().height(64.dp),
+            )
+            Text(str("usage_session", ltr(formatBytes(session.first)), ltr(formatBytes(session.second))), style = MaterialTheme.typography.bodyMedium)
+            Text(
+                str("usage_total", ltr(formatBytes(settings.usageDown)), ltr(formatBytes(settings.usageUp))),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Where the tunnel comes out: flag, country and address; looked up only when asked (a tap, or the setting). */
+@Composable
+private fun ExitCard(onLookup: () -> Unit) {
+    val info by ExitState.info.collectAsState()
+    val busy by ExitState.busy.collectAsState()
+    val error by ExitState.error.collectAsState()
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+            val i = info
+            if (i != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                    val flag = flagEmoji(i.code)
+                    if (flag.isNotEmpty()) Text(flag, style = MaterialTheme.typography.headlineMedium)
+                    Column {
+                        val place = listOf(i.country, i.code).filter { it.isNotEmpty() }.joinToString(" · ")
+                        if (place.isNotEmpty()) Text(place, style = MaterialTheme.typography.titleMedium)
+                        Text(str("exit_ip_is", ltr(i.ip)), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            } else {
+                OutlinedButton(enabled = !busy, onClick = onLookup) { Text(str(if (busy) "exit_ip_running" else "exit_ip_show")) }
+                error?.let { Text(str("exit_ip_failed", it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            }
+            Text(str("exit_ip_note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** The core's counters, as before. */
+@Composable
+private fun DetailsCard(profile: Profile) {
+    val pf = LocalPlatform.current
+    val status by CoreState.status.collectAsState()
+    val proxy by AppState.proxy.collectAsState()
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Text(str("stat_carrier", ltr(status.carrier)))
+            Text(str("stat_sessions", status.sessions))
+            Text(str("stat_streams", status.streams, status.streamErrors))
+            if (profile.mode == Mode.VPN) Text(str("stat_dns", status.dnsQueries))
+            // an older core reports no udp_level: show nothing about UDP then
+            status.udpLevel?.let { level ->
+                val udpOff = profile.mode == Mode.VPN && profile.udp == Profile.UDP_OFF
+                val udpState = when {
+                    udpOff -> "stat_udp_off"
+                    level >= 2 -> "stat_udp_on"
+                    level == 1 -> "stat_udp_dns"
+                    else -> "stat_udp_none"
+                }
+                Text(str(udpState))
+                if (!udpOff && level > 0 && (status.udpFlows > 0 || status.udpOut > 0 || status.udpIn > 0)) {
+                    Text(
+                        str("stat_udp_counts", status.udpFlows, status.udpOut, status.udpIn, status.udpDrops),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            if (profile.mode == Mode.PROXY) proxy?.let { ps ->
+                Text(str("stat_proxy", ps.socksPort))
+                if (ps.user.isNotEmpty()) {
+                    Text(str("stat_proxy_auth", ltr(ps.user), ltr(ps.pass)), style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = {
+                    val auth = if (ps.user.isEmpty()) "" else "${ps.user}:${ps.pass}@"
+                    pf.copyText("proxy", "socks5://${auth}127.0.0.1:${ps.socksPort}")
+                }) { Text(str("copy_proxy")) }
+            }
+        }
+    }
+}
+
+/** Which profile, which server, and its carrier and mode as chips: tap to change. */
 @Composable
 private fun ProfileCard(p: Profile, onClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = onClick), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             Text(p.name, style = MaterialTheme.typography.titleMedium)
-            if (p.server.isNotEmpty()) Text(str("server_is", ltr(p.server)), style = MaterialTheme.typography.bodyMedium)
-            val port = if (p.proxyPort == 0) str("proxy_port_random") else ltr("127.0.0.1:${p.proxyPort}")
-            val mode = if (p.mode == Mode.VPN) str("mode_vpn") else str("mode_proxy") + " · " + port
-            Text(str("mode_is", mode), style = MaterialTheme.typography.bodyMedium)
-            val carrier = when (p.carrier) {
-                "" -> str("default_value")
-                "auto" -> str("carrier_auto")
-                else -> ltr(p.carrier)
+            if (p.server.isNotEmpty()) Text(ltr(p.server), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s), modifier = Modifier.padding(top = Space.xs)) {
+                InfoChip(
+                    when (p.carrier) {
+                        "" -> str("default_value")
+                        "auto" -> str("carrier_auto_short")
+                        else -> ltr(p.carrier)
+                    },
+                )
+                InfoChip(
+                    if (p.mode == Mode.VPN) str("mode_vpn_short") else str("mode_proxy_short"),
+                    container = MaterialTheme.colorScheme.primaryContainer, content = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
             }
-            Text(str("stat_carrier", carrier), style = MaterialTheme.typography.bodySmall)
             Text(str("tap_to_change"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         }
     }
@@ -233,4 +373,43 @@ private fun probeLines(r: JsonObject): List<String> {
         out.add(S.get("probe_detail", err))
     }
     return out
+}
+
+/**
+ * "A pair code is on the clipboard": checked when the app comes to the front (a few tries, because Android only lets an app
+ * that has the focus read the clipboard). The code itself is never shown; Import opens the import screen with it.
+ */
+@Composable
+private fun ClipboardBanner(go: (Screen) -> Unit) {
+    val pf = LocalPlatform.current
+    val visible by AppState.uiVisible.collectAsState()
+    val profiles by Store.profiles.collectAsState()
+    val code by ClipboardOffer.code.collectAsState()
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
+        for (wait in listOf(0L, 600L, 1800L)) {
+            delay(wait)
+            val peek = pf.pasteIfNew
+            val text = if (peek != null) peek() else pf.pasteText()
+            val found = findPairCode(text)
+            if (found != null) {
+                ClipboardOffer.offer(found, profiles.any { it.code == found })
+                break
+            }
+        }
+    }
+    val c = code ?: return
+    if (profiles.any { it.code == c }) return
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+            Text(str("clip_found"), style = MaterialTheme.typography.bodyLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                Button(onClick = { ClipboardOffer.dismiss(); go(Screen.Import(c)) }) { Text(str("clip_import")) }
+                TextButton(onClick = { ClipboardOffer.dismiss() }) { Text(str("clip_dismiss")) }
+            }
+        }
+    }
 }
