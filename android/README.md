@@ -18,7 +18,9 @@ android/                      Gradle root (gradle -p android ...)
 
 The shared screens look their strings up by Android resource name (`str("stat_carrier", ...)`): the strings live in
 `androidApp/src/main/res/values*/strings.xml`, and the desktop build copies the same files in (desktop-only strings are in
-`desktopApp/src/main/resources/strings/desktop/`). `:desktopApp:test` checks that every key used exists in both languages.
+`desktopApp/src/main/resources/strings/desktop/`). `:desktopApp:test` checks that every key used exists in every language, that every
+language has exactly the keys of English with the same placeholders per key, and that the product names (PTunnel, hstun, VPN,
+Cloudflare, SOCKS5) are kept.
 
 - **Modes:** VPN (all apps, or only / all except chosen apps; "only" with no installed app refuses to connect) and proxy
   (SOCKS5 on 127.0.0.1 for apps that support a proxy). Proxy mode uses a new random port and a new username and password at
@@ -34,8 +36,24 @@ The shared screens look their strings up by Android resource name (`str("stat_ca
   decrypted is set aside, not overwritten.
 - **Home:** the profile's server and mode, connect button, status (carrier, sessions, connections, DNS queries, UDP state and
   counters, uptime); a log screen.
-- **Path test:** runs the core's probe and says in plain words (English, Persian) whether the path works, is slow, gets cut or is
+- **Path test:** runs the core's probe and says in plain words (English, Persian, Arabic, Turkish, Russian, Chinese) whether the path works, is slow, gets cut or is
   blocked, the speeds, and one suggestion (try the chunk carrier, try another network, check the code); `mobile.ProbeSummary`.
+- **Speed test:** on the Servers screen, "Speed test" in a card's menu and "Speed test all" (one server at a time, so the tests do not
+  take each other's bandwidth; progress "2 of 5" and Cancel). Each test opens its own session to the exit (no tunnel needed; one that is
+  up shares its bandwidth, and the screen says so), downloads and uploads up to 4 MB or 6 s per direction over the exit's probe streams
+  and times the steady part, not the handshake (`mobile.SpeedTest`, `ptn_speed_test`; at most 20 s; Cancel stops it through
+  `SpeedCancel`). Cards show the download and upload in Mbit/s and "Measured 5 min ago"; the last good result of each profile is kept
+  in the settings and survives a restart. The old latency test is the "Ping" (card badge, "Ping all", "Test ping"). "Connect to the
+  fastest" picks the highest measured download speed (equal speeds: the lower ping); results older than 30 minutes, and servers without
+  one, are measured first (with progress), then it connects as before. Sorting: "Fastest first" (download speed) or "Lowest ping first";
+  tap the chosen chip again for the saved order. The exit must be hstun 0.5.0 or later with probes on.
+- **Languages:** Settings > Language: System default, English, فارسی, العربية, Türkçe, Русский, 中文 (Simplified), each in its own
+  name; Persian and Arabic are laid out right to left. Android 13+ uses the system's per-app language (`LocaleManager`; the same list is
+  under Android Settings > Apps > PTunnel > Language through `res/xml/locales_config.xml`, and the app follows a change made there);
+  older Android saves the choice and puts the locale into the activity (`AppLocale`), which is recreated; notifications and the tile
+  stay in the system language there. The desktop reads the chosen language's `strings.xml` over English (a missing key shows in English)
+  and redraws at once. To add a language: a `values-xx/strings.xml` in both resource folders, an entry in `Languages`, `locales_config.xml`,
+  `XmlStrings.valuesDir`, the desktop copy list in `desktopApp/build.gradle.kts` and the test lists.
 - **Exit IP:** "Show exit location" while connected (or after every connect, if turned on in Settings): one HTTPS request to `ipwho.is` through the tunnel (address and country; falls back to `api.ipify.org`), nothing otherwise.
 - **Carrier:** default (the code's), automatic (ws, then http, then chunk), or one fixed; chunk is the one that crosses Cloudflare.
 - **Updates:** About has "Check for updates" and an automatic check at most once a day (a setting, on by default). It reads the

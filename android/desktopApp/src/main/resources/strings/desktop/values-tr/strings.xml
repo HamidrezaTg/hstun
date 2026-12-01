@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Yalnızca masaüstü uygulamasındaki metinler; ortak olanlar androidApp/src/main/res içinden gelir (derleme sırasında kopyalanır). -->
+<resources>
+    <string name="desktop_mode_vpn">VPN (tüm programlar, «Yönetici olarak çalıştır» gerekir)</string>
+    <string name="desktop_vpn_hint">VPN modu bir Wintun ağ bağdaştırıcısı oluşturur ve her programın trafiğini tünelden geçirir. Bunun için PTunnel’ı «Yönetici olarak çalıştır» ile başlatın. Masaüstü uygulamasının en az sınanmış bölümüdür; proxy modu için yetki gerekmez.</string>
+    <string name="desktop_sysproxy">Windows sistem proxy’si olarak kullan</string>
+    <string name="desktop_sysproxy_hint">Bağlıyken sistem proxy’sini izleyen tarayıcılar (Edge, Chrome) tünelden geçer. HTTP proxy’sinin parolası yoktur (sistem proxy ayarı parola veremez); bu yüzden yalnızca 127.0.0.1 üzerinde, her bağlanışta yeni bir rastgele bağlantı noktasında dinler. Bağlıyken otomatik proxy algılama (WPAD) kapalıdır. Önceki ayarınız bağlantıyı kestiğinizde ve bir çökmeden sonraki ilk açılışta geri gelir.</string>
+    <string name="desktop_sysproxy_on">Sistem proxy’si açık: 127.0.0.1:%1$d</string>
+    <string name="desktop_sysproxy_failed">Sistem proxy’si ayarlanamadı: %1$s</string>
+    <string name="desktop_http_proxy">HTTP proxy: 127.0.0.1:%1$d</string>
+    <string name="desktop_open_image">QR görüntüsü aç</string>
+    <string name="desktop_no_qr">Bu resimde QR kodu bulunamadı.</string>
+    <string name="desktop_import_help">Size verilen eşleştirme kodunu yapıştırın ya da QR kodunun resmini veya onu içeren bir metin dosyasını açın. Kişisel anahtarınızı içerir.</string>
+    <string name="desktop_http_proxy_random">HTTP proxy: 127.0.0.1, her bağlanışta rastgele bağlantı noktası</string>
+    <string name="desktop_tray_show">PTunnel’ı göster</string>
+    <string name="desktop_tray_quit">Çık</string>
+    <string name="desktop_auto_connect_hint">PTunnel başlarken seçili profile bağlanır.</string>
+    <string name="desktop_start_minimized">Sistem tepsisine küçültülmüş başlat</string>
+    <string name="desktop_start_minimized_hint">Pencere başlangıçta gizli kalır; açmak için tepsi simgesine tıklayın. Pencereyi kapatmak da gizler ve tünel çalışmaya devam eder.</string>
+    <string name="desktop_no_tray">Bu sistemde sistem tepsisi yok; pencere normal şekilde açılır.</string>
+    <string name="desktop_start_windows">Windows ile başlat</string>
+    <string name="desktop_start_windows_hint">PTunnel’ı Windows’ta oturum açtığınızda başlayan programlara ekler (yalnızca sizin hesabınız için).</string>
+</resources>

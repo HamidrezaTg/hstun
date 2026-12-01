@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Строки только для настольного приложения; общие берутся из androidApp/src/main/res (копируются при сборке). -->
+<resources>
+    <string name="desktop_mode_vpn">VPN (все программы, нужен запуск «от имени администратора»)</string>
+    <string name="desktop_vpn_hint">Режим VPN создаёт сетевой адаптер Wintun и направляет трафик всех программ через туннель. Для него запустите PTunnel «от имени администратора». Это наименее проверенная часть настольного приложения; режиму прокси права не нужны.</string>
+    <string name="desktop_sysproxy">Использовать как системный прокси Windows</string>
+    <string name="desktop_sysproxy_hint">Пока есть подключение, браузеры, следующие системному прокси (Edge, Chrome), работают через туннель. У HTTP-прокси нет пароля (системная настройка прокси не умеет его задавать), поэтому он слушает только 127.0.0.1 на новом случайном порту при каждом подключении. Автоматическое определение прокси (WPAD) на это время отключается. Прежняя настройка возвращается при отключении и при следующем запуске после сбоя.</string>
+    <string name="desktop_sysproxy_on">Системный прокси включён: 127.0.0.1:%1$d</string>
+    <string name="desktop_sysproxy_failed">Не удалось задать системный прокси: %1$s</string>
+    <string name="desktop_http_proxy">HTTP-прокси: 127.0.0.1:%1$d</string>
+    <string name="desktop_open_image">Открыть изображение с QR-кодом</string>
+    <string name="desktop_no_qr">На этом изображении не найден QR-код.</string>
+    <string name="desktop_import_help">Вставьте полученный код сопряжения или откройте изображение его QR-кода либо текстовый файл с ним. В нём содержится ваш личный ключ.</string>
+    <string name="desktop_http_proxy_random">HTTP-прокси: 127.0.0.1, случайный порт при каждом подключении</string>
+    <string name="desktop_tray_show">Показать PTunnel</string>
+    <string name="desktop_tray_quit">Выход</string>
+    <string name="desktop_auto_connect_hint">Подключает выбранный профиль при запуске PTunnel.</string>
+    <string name="desktop_start_minimized">Запускать свёрнутым в трей</string>
+    <string name="desktop_start_minimized_hint">При запуске окно остаётся скрытым; щёлкните значок в трее, чтобы открыть его. Закрытие окна тоже скрывает его, туннель продолжает работать.</string>
+    <string name="desktop_no_tray">В этой системе нет трея; окно открывается как обычно.</string>
+    <string name="desktop_start_windows">Запускать вместе с Windows</string>
+    <string name="desktop_start_windows_hint">Добавляет PTunnel в программы, которые запускаются при входе в Windows (только для вашей учётной записи).</string>
+</resources>
