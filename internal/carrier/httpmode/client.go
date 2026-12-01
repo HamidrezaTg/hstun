@@ -42,6 +42,7 @@ const (
 	DefaultChunkUp   = 12 << 10
 	DefaultChunkDown = 32 << 10
 	DefaultChunkPar  = 8
+	DefaultChunkWarm = 8 // chunk_warm: connections dialed ahead while payload moves
 
 	// A healthy chunk request takes 0.2-0.6 s (measured through Cloudflare), while a
 	// connection the path swallows never answers. A swallowed chunk holds up every
@@ -91,6 +92,10 @@ type clientConn struct {
 	recvBytes int // bytes held in recvBuf
 	recvBad   int // downstream frames refused (out of the window, or over recvBufMax)
 	lastData  time.Time
+	// Downstream payload per second (chunk_warm): bytes in the current and the
+	// previous one-second slot.
+	rateSlot  int64
+	rateBytes [2]int
 }
 
 // The downstream reorder buffer. /d responses are not authenticated at this layer
@@ -155,6 +160,10 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 			return dial(ctx, network, addr, d, tlsTimeout, wrap)
 		}, budget)
 		pool.h2, pool.addr = o.UseHTTP2(), serverAddr(o.Server)
+		pool.warmN = orDefault(o.ChunkWarm, DefaultChunkWarm)
+		if o.ChunkWarm < 0 {
+			pool.warmN = 0
+		}
 		hc = &http.Client{Transport: carrier.WithBrowserHeaders(pool, o)}
 	case o.UseHTTP2():
 		// Chrome's fetch hello, HTTP/2 if the server chooses it, else HTTP/1.1 on tr
@@ -235,6 +244,9 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 		ctx: cctx, cancel: cancel, recvNext: 1, recvBuf: map[uint64][]byte{}, lastData: time.Now(),
 		chunk: o.Chunk, upSize: upSize, downMax: downMax, attempt: attempt, born: time.Now(), failAfter: fail,
 		endDone: make(chan struct{}), pool: pool, req2: req2,
+	}
+	if pool != nil {
+		pool.setBusy(c.moving)
 	}
 	if o.Chunk {
 		c.tuning = o.Tuning
@@ -561,6 +573,34 @@ func (c *clientConn) ackValue() uint64 {
 	return c.recvNext - 1
 }
 
+// movingBytes is the downstream payload per second above which a session counts
+// as moving data for chunk_warm: far above keepalives and small interactive
+// traffic, below one full chunk per second.
+const movingBytes = 16 << 10
+
+// countRate adds n bytes received at now to the per-second slots; the caller holds rmu.
+func (c *clientConn) countRate(now time.Time, n int) {
+	slot := now.Unix()
+	switch {
+	case slot == c.rateSlot:
+	case slot == c.rateSlot+1:
+		c.rateBytes = [2]int{0, c.rateBytes[0]}
+	default:
+		c.rateBytes = [2]int{}
+	}
+	c.rateSlot = slot
+	c.rateBytes[0] += n
+}
+
+// moving reports whether downstream payload is arriving at a real rate (the warm
+// connections of chunk_warm are dialed only then).
+func (c *clientConn) moving() bool {
+	c.rmu.Lock()
+	defer c.rmu.Unlock()
+	c.countRate(time.Now(), 0)
+	return c.rateBytes[0]+c.rateBytes[1] >= movingBytes
+}
+
 func (c *clientConn) active() bool {
 	c.rmu.Lock()
 	defer c.rmu.Unlock()
@@ -776,6 +816,7 @@ func (c *clientConn) deliver(seq uint64, data []byte) {
 			c.recvBytes += len(data)
 		}
 		c.lastData = time.Now()
+		c.countRate(c.lastData, len(data))
 	}
 	var ready [][]byte
 	for {

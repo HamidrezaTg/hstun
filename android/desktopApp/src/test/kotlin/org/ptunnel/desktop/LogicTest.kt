@@ -195,7 +195,7 @@ class LogicTest {
 
     @Test
     fun settingsRoundTrip() {
-        val s = AppSettings(theme = ThemeMode.DARK, autoConnect = true, favorites = setOf("b", "a"), usageDown = 5, usageUp = 6, onboardingDone = true)
+        val s = AppSettings(theme = ThemeMode.DARK, autoConnect = true, favorites = setOf("b", "a"), usageDown = 5, usageUp = 6, onboardingDone = true, allowScreenshots = true)
         assertEquals(s, AppSettings.parse(s.toJson()))
         assertEquals(AppSettings(), AppSettings.parse("not json"))
         assertEquals(AppSettings(), AppSettings.parse(null))

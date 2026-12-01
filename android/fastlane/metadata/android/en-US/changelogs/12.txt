@@ -1,0 +1,1 @@
+New setting "Allow screenshots" (Settings, Privacy). Faster downloads over the Cloudflare (chunk) path: connections are opened ahead while data moves.

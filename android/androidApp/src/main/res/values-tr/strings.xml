@@ -240,4 +240,6 @@
     <string name="update_get_apk">APK\'yı indir</string>
     <string name="update_open_release">Sürüm sayfasını aç</string>
     <string name="update_hint_page">Denetim github.com\'a yalnızca en yeni sürümü sorar (tünel bağlıyken tünel üzerinden) ve başka bir şey göndermez. Güncellemeyi tarayıcı indirir, Android kurar; Android başka bir anahtarla imzalanmış güncellemeyi reddeder.</string>
+    <string name="allow_screenshots">Ekran görüntüsüne izin ver</string>
+    <string name="allow_screenshots_hint">Kapalı: eşleştirme kodunu gösteren ekranlarda ekran görüntüsü ve Son uygulamalar önizlemesi engellenir. Açık: her yerde izinli; bu ekranların görüntüsü anahtarınızı içerir.</string>
 </resources>

@@ -240,4 +240,6 @@
     <string name="update_get_apk">下载 APK</string>
     <string name="update_open_release">打开发布页面</string>
     <string name="update_hint_page">检查只向 github.com 查询最新版本（连接时通过隧道），不发送其他任何内容。由浏览器下载更新，Android 负责安装；Android 会拒绝使用其他密钥签名的更新。</string>
+    <string name="allow_screenshots">允许截屏</string>
+    <string name="allow_screenshots_hint">关闭：在显示配对码的界面上禁止截屏和最近任务预览。开启：所有界面都允许；这些界面的截图包含你的密钥。</string>
 </resources>

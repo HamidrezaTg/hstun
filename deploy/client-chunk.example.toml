@@ -15,6 +15,7 @@ http_path   = "/CHANGE-http-path"        # must match the exit; CHANGE from the 
 ws_path     = "/CHANGE-ws-path"
 conns       = 1                          # one session already runs chunk_parallel connections
 chunk_parallel   = 8                     # uploads and downloads in flight each (1..32); more did not measure faster
+chunk_warm       = 8                     # connections dialed ahead while data moves (-1 = off); doubled download via Cloudflare
 # chunk_up_bytes   = 12288               # upstream body per connection (default 12288; the path passed ~20 KB)
 # chunk_down_bytes = 32768               # downstream payload per connection (default 32768; the path passed ~48 KB)
 # chunk_reuse      = "on"                # one connection carries several requests up to a 16/40 KB byte budget (default on; "off" = one per request)

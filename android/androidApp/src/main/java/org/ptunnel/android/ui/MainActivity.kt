@@ -135,8 +135,10 @@ class MainActivity : ComponentActivity() {
                         else if (language != appliedTag) recreate()
                     }
                     BackHandler(enabled = screen != Screen.Home) { screen = backFrom(screen) }
-                    // the pair code (the user's key) shows on these: keep it out of screenshots and the Recents thumbnail
-                    val secret = screen is Screen.Import || screen is Screen.Edit || screen is Screen.ShareProfile
+                    // the pair code (the user's key) shows on these: keep it out of screenshots and the Recents thumbnail,
+                    // unless the user allowed screenshots in Settings
+                    val allowShots = Settings.state.collectAsState().value.allowScreenshots
+                    val secret = !allowShots && (screen is Screen.Import || screen is Screen.Edit || screen is Screen.ShareProfile)
                     LaunchedEffect(secret) {
                         if (secret) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -180,6 +182,7 @@ class MainActivity : ComponentActivity() {
         modeExtras = { p, set, go -> SplitChoice(p, set, go) },
         appsScreen = { m, id -> AppsScreen(m, id) },
         dynamicColorSupported = Build.VERSION.SDK_INT >= 31,
+        screenshotOption = true,
         settingsExtras = { AndroidSettingsExtras() },
         onboardingPermission = { OnboardingPermission() },
     )

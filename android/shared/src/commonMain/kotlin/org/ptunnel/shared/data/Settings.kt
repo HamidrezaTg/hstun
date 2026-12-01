@@ -24,6 +24,8 @@ data class AppSettings(
     val autoReconnect: Boolean = true,
     /** Look up the exit's address and country right after connecting (a request to a lookup service, through the tunnel). */
     val showExitAfterConnect: Boolean = false,
+    /** Android: allow screenshots and the Recents thumbnail on the screens that show a pair code (off: they are blocked). */
+    val allowScreenshots: Boolean = false,
     val onboardingDone: Boolean = false,
     /** Desktop: start hidden in the system tray. */
     val startMinimized: Boolean = false,
@@ -45,6 +47,7 @@ data class AppSettings(
         put("autoConnect", autoConnect)
         put("autoReconnect", autoReconnect)
         put("showExitAfterConnect", showExitAfterConnect)
+        put("allowScreenshots", allowScreenshots)
         put("onboardingDone", onboardingDone)
         put("startMinimized", startMinimized)
         put("startWithWindows", startWithWindows)
@@ -67,6 +70,7 @@ data class AppSettings(
                 autoConnect = flag("autoConnect", d.autoConnect),
                 autoReconnect = flag("autoReconnect", d.autoReconnect),
                 showExitAfterConnect = flag("showExitAfterConnect", d.showExitAfterConnect),
+                allowScreenshots = flag("allowScreenshots", d.allowScreenshots),
                 onboardingDone = flag("onboardingDone", d.onboardingDone),
                 startMinimized = flag("startMinimized", d.startMinimized),
                 startWithWindows = flag("startWithWindows", d.startWithWindows),

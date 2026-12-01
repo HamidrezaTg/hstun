@@ -240,4 +240,6 @@
     <string name="update_get_apk">Скачать APK</string>
     <string name="update_open_release">Открыть страницу выпуска</string>
     <string name="update_hint_page">Проверка только спрашивает github.com о новейшем выпуске (через туннель, если он подключён) и больше ничего не отправляет. Обновление скачивает браузер, а устанавливает Android; Android отклоняет обновление, подписанное другим ключом.</string>
+    <string name="allow_screenshots">Разрешить снимки экрана</string>
+    <string name="allow_screenshots_hint">Выкл.: на экранах с кодом подключения снимки экрана и превью в недавних приложениях запрещены. Вкл.: разрешены везде; снимок этих экранов содержит ваш ключ.</string>
 </resources>

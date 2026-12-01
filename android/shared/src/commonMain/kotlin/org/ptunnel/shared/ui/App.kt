@@ -73,6 +73,8 @@ class AppSlots(
     val appsScreen: @Composable (Modifier, String) -> Unit = { _, _ -> },
     /** The platform has wallpaper colours (Android 12+): the settings offer the switch. */
     val dynamicColorSupported: Boolean = false,
+    /** Android: the "Allow screenshots" switch (the app blocks screenshots of the screens with a pair code). */
+    val screenshotOption: Boolean = false,
     /** Settings only this platform has (Android: the kill switch; Windows: tray and start with Windows). */
     val settingsExtras: @Composable () -> Unit = {},
     /** What "connect automatically" means here (Android: after the phone starts; Windows: when PTunnel starts). */
@@ -158,7 +160,7 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
                 Screen.About -> AboutScreen(m)
                 is Screen.ShareProfile -> ShareProfileScreen(m, target.id)
                 Screen.Settings -> SettingsScreen(
-                    m, go = go, dynamicColorSupported = slots.dynamicColorSupported,
+                    m, go = go, dynamicColorSupported = slots.dynamicColorSupported, screenshotOption = slots.screenshotOption,
                     autoConnectHint = slots.autoConnectHint?.invoke() ?: str("auto_connect_hint"), extras = slots.settingsExtras,
                 )
             }

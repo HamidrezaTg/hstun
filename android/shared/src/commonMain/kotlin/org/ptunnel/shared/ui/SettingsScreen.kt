@@ -31,6 +31,7 @@ fun SettingsScreen(
     modifier: Modifier,
     go: (Screen) -> Unit,
     dynamicColorSupported: Boolean,
+    screenshotOption: Boolean = false,
     autoConnectHint: String = "",
     extras: @Composable () -> Unit = {},
 ) {
@@ -60,6 +61,9 @@ fun SettingsScreen(
         extras()
         Header(str("privacy"))
         SwitchRow(str("show_exit_after"), str("show_exit_hint"), s.showExitAfterConnect) { v -> Settings.update { it.copy(showExitAfterConnect = v) } }
+        if (screenshotOption) {
+            SwitchRow(str("allow_screenshots"), str("allow_screenshots_hint"), s.allowScreenshots) { v -> Settings.update { it.copy(allowScreenshots = v) } }
+        }
         Header(str("diagnostics"))
         OutlinedButton(onClick = { go(Screen.Logs) }) { Text(str("logs")) }
     }

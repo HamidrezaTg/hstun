@@ -59,6 +59,9 @@ type Options struct {
 	// until its byte budget (Tuning.Budget, counted on the wire in each direction)
 	// or its age runs out.
 	ChunkNoReuse bool
+	// ChunkWarm is how many connections the chunk_reuse pool keeps dialed ahead
+	// while traffic moves (chunk_warm; 0 = the default, -1 = none).
+	ChunkWarm int
 
 	// HTTP2 is the http2 client setting for the http and chunk carriers: "auto"
 	// (or empty) offers h2 with Chrome's fetch hello and speaks HTTP/2 when the
