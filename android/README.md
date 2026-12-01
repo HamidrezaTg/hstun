@@ -58,10 +58,11 @@ Cloudflare, SOCKS5) are kept.
 - **Carrier:** default (the code's), automatic (ws, then http, then chunk), or one fixed; chunk is the one that crosses Cloudflare.
 - **Updates:** About has "Check for updates" and an automatic check at most once a day (a setting, on by default). It reads the
   newest `ptunnel-X.Y.Z` release from GitHub (through the tunnel when it is connected, with the tunnel's SOCKS5 and its session
-  password; in VPN mode the core serves a second, internal SOCKS5 for the app alone), shows the notes and size, downloads the APK
-  for the device's ABI (or the Windows MSI) and `SHA256SUMS`, checks the SHA-256 and, on Android, that the APK is signed with the
-  installed app's certificate, then opens the system installer (Windows: `msiexec /i`, and the app quits). Android asks once to
-  allow "install unknown apps" for PTunnel. The F-Droid build (`-Pptunnel.fdroid=true`) has none of this.
+  password; in VPN mode the core serves a second, internal SOCKS5 for the app alone), shows the notes and size. On Android it then
+  opens the APK for the device's ABI (or the release page) in the browser, and Android's installer takes it from there: the app
+  has no `REQUEST_INSTALL_PACKAGES` permission (since 0.6.2; one risk signal less for Google Play Protect), and Android refuses an
+  update signed with another key. On Windows it downloads the MSI and `SHA256SUMS`, checks the SHA-256 and runs `msiexec /i` (the
+  app quits). The F-Droid build (`-Pptunnel.fdroid=true`) has no update check.
 - **System:** foreground notification with Disconnect, Quick Settings tile, always-on VPN, reconnect on a network change. The tile and
   the home screen take their state from the services actually running, so they are right after Android killed or restarted the app.
 - **Automation (Settings):** "connect automatically" (Android: after the phone starts, only if the VPN permission was granted before;

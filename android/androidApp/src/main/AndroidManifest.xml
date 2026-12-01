@@ -10,9 +10,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- "connect automatically": start the tunnel after the phone has started -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- the in-app updater; the F-Droid build (-Pptunnel.fdroid=true) swaps this for a permission AndroidX Core adds anyway,
-         so its merged manifest has no REQUEST_INSTALL_PACKAGES (see androidApp/build.gradle.kts) -->
-    <uses-permission android:name="${installPermission}" />
 
     <!-- the per-app list shows launchable apps only (no QUERY_ALL_PACKAGES) -->
     <queries>
@@ -78,17 +75,6 @@
                 android:value="Local SOCKS5 proxy that carries other apps' traffic through the user's own tunnel" />
         </service>
 
-        <!-- hands the downloaded update APK to the system installer; off in the F-Droid build -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.update"
-            android:enabled="${updaterEnabled}"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/update_paths" />
-        </provider>
 
         <receiver android:name=".vpn.BootReceiver" android:exported="false">
             <intent-filter>

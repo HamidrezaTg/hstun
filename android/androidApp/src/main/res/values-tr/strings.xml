@@ -237,4 +237,7 @@
     <string name="ago_day">%1$d gün önce</string>
     <string name="language">Dil</string>
     <string name="language_system">Sistem varsayılanı</string>
+    <string name="update_get_apk">APK\'yı indir</string>
+    <string name="update_open_release">Sürüm sayfasını aç</string>
+    <string name="update_hint_page">Denetim github.com\'a yalnızca en yeni sürümü sorar (tünel bağlıyken tünel üzerinden) ve başka bir şey göndermez. Güncellemeyi tarayıcı indirir, Android kurar; Android başka bir anahtarla imzalanmış güncellemeyi reddeder.</string>
 </resources>

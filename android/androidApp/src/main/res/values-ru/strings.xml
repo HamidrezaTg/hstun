@@ -237,4 +237,7 @@
     <string name="ago_day">%1$d дн. назад</string>
     <string name="language">Язык</string>
     <string name="language_system">Как в системе</string>
+    <string name="update_get_apk">Скачать APK</string>
+    <string name="update_open_release">Открыть страницу выпуска</string>
+    <string name="update_hint_page">Проверка только спрашивает github.com о новейшем выпуске (через туннель, если он подключён) и больше ничего не отправляет. Обновление скачивает браузер, а устанавливает Android; Android отклоняет обновление, подписанное другим ключом.</string>
 </resources>

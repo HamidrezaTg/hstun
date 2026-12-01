@@ -1,0 +1,1 @@
+Updates open in the browser: the app no longer asks for the "install apps" permission, so Google Play Protect warns less often. Android still refuses an update that is not signed with our key.

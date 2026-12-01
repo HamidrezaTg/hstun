@@ -45,6 +45,15 @@ interface UpdateBackend {
 
     /** Opens the system screen where the user allows installing from this app (Android). */
     fun openInstallPermission() {}
+
+    /**
+     * True where the app does not install updates itself (Android: no install permission, so Play Protect has one risk
+     * signal less): the update section then offers [openPage] with the APK link and the release page instead of a download.
+     */
+    val opensPage: Boolean get() = false
+
+    /** Opens [url] in the browser. */
+    fun openPage(url: String) {}
 }
 
 sealed interface UpdateState {

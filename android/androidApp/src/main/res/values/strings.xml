@@ -237,4 +237,7 @@
     <string name="ago_day">%1$d d ago</string>
     <string name="language">Language</string>
     <string name="language_system">System default</string>
+    <string name="update_get_apk">Download the APK</string>
+    <string name="update_open_release">Open the release page</string>
+    <string name="update_hint_page">The check asks github.com for the newest release (through the tunnel when it is connected) and sends nothing else. The browser downloads the update and Android installs it; Android refuses an update signed with another key.</string>
 </resources>

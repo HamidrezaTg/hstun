@@ -237,4 +237,7 @@
     <string name="ago_day">%1$d روز پیش</string>
     <string name="language">زبان</string>
     <string name="language_system">پیش‌فرض سیستم</string>
+    <string name="update_get_apk">دریافت APK</string>
+    <string name="update_open_release">باز کردن صفحهٔ انتشار</string>
+    <string name="update_hint_page">این بررسی فقط تازه‌ترین نسخه را از github.com می‌پرسد (اگر تونل وصل باشد از راه تونل) و چیز دیگری نمی‌فرستد. مرورگر به‌روزرسانی را دریافت می‌کند و اندروید آن را نصب می‌کند؛ اندروید به‌روزرسانی با امضای دیگر را نمی‌پذیرد.</string>
 </resources>

@@ -237,4 +237,7 @@
     <string name="ago_day">%1$d 天前</string>
     <string name="language">语言</string>
     <string name="language_system">跟随系统</string>
+    <string name="update_get_apk">下载 APK</string>
+    <string name="update_open_release">打开发布页面</string>
+    <string name="update_hint_page">检查只向 github.com 查询最新版本（连接时通过隧道），不发送其他任何内容。由浏览器下载更新，Android 负责安装；Android 会拒绝使用其他密钥签名的更新。</string>
 </resources>

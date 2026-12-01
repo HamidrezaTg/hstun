@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- The downloaded update APK (cache/updates) is the only thing the installer is given. -->
-<paths>
-    <cache-path name="updates" path="updates/" />
-</paths>

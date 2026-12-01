@@ -26,10 +26,9 @@ https://gitlab.com/fdroid/fdroiddata. How to send it: [FDROID-SUBMIT.md](FDROID-
   (21); CI and the release workflow use JDK 21 too.
 - **No self-updating:** F-Droid forbids apps that update themselves, so `-Pptunnel.fdroid=true` (`gradleprops`) sets
   `BuildConfig.FDROID`: `MainActivity` gives the UI no updater (`Platform.updates = null`, so the About screen only shows the
-  version), the core's internal SOCKS5 for the update check is not started in VPN mode, the update FileProvider is disabled, and the
-  manifest's `REQUEST_INSTALL_PACKAGES` is replaced by a permission AndroidX Core adds anyway (the merged manifest has no such
-  permission; check with `aapt2 dump permissions` on the built APK). The GitHub APK has the updater; F-Droid updates the F-Droid
-  build.
+  version), and the core's internal SOCKS5 for the update check is not started in VPN mode. Neither build has
+  `REQUEST_INSTALL_PACKAGES` (since 0.6.2 the GitHub build only opens the release page in the browser). F-Droid updates the
+  F-Droid build.
 - **Output:** `androidApp/build/outputs/apk/release/androidApp-universal-release-unsigned.apk` (the universal APK of the
   ABI splits; all splits have the same versionCode). Unsigned: without the `PTUNNEL_KEYSTORE` environment variable the
   release build type has no signing config.
@@ -37,7 +36,7 @@ https://gitlab.com/fdroid/fdroiddata. How to send it: [FDROID-SUBMIT.md](FDROID-
   versionCode read from `android/androidApp/build.gradle.kts`, `AutoUpdateMode: Version`.
 
 The first version F-Droid can build is the first tag that contains `scripts/build-aar.sh` (the `ptunnel-0.5.0` tag
-does not). The recipe is set to `ptunnel-0.6.1` (versionCode 9); `ptunnel-0.6.0` was the first byte-reproducible tag (0.5.1's AAR still embedded the
+does not). The recipe is set to `ptunnel-0.6.2` (versionCode 10); `ptunnel-0.6.0` was the first byte-reproducible tag (0.5.1's AAR still embedded the
 build directory in the Go build info; `scripts/build-aar.sh` now builds from `/tmp/hstun-aar-src`). F-Droid builds pass
 `ptunnel.fdroid=true`, which removes the in-app updater and the install permission.
 With every release set `versionName`, `versionCode`, `commit`, `CurrentVersion` and `CurrentVersionCode` to the

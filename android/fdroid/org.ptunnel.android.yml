@@ -13,9 +13,9 @@ RepoType: git
 Repo: https://github.com/HamidrezaTg/hstun.git
 
 Builds:
-  - versionName: 0.6.1
-    versionCode: 9
-    commit: ptunnel-0.6.1
+  - versionName: 0.6.2
+    versionCode: 10
+    commit: ptunnel-0.6.2
     subdir: android
     sudo:
       - echo 'deb https://deb.debian.org/debian trixie-backports main' > /etc/apt/sources.list.d/trixie-backports.list
@@ -40,5 +40,5 @@ Builds:
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^ptunnel-[0-9.]+$
 UpdateCheckData: android/androidApp/build.gradle.kts|versionCode = (\d+)|.|ptunnel-([0-9.]+)
-CurrentVersion: 0.6.1
-CurrentVersionCode: 9
+CurrentVersion: 0.6.2
+CurrentVersionCode: 10

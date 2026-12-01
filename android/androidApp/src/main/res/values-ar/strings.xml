@@ -237,4 +237,7 @@
     <string name="ago_day">قبل %1$d يوم</string>
     <string name="language">اللغة</string>
     <string name="language_system">افتراضي النظام</string>
+    <string name="update_get_apk">تنزيل ملف APK</string>
+    <string name="update_open_release">فتح صفحة الإصدار</string>
+    <string name="update_hint_page">يسأل الفحص github.com عن أحدث إصدار فقط (عبر النفق عند اتصاله) ولا يرسل شيئًا آخر. يقوم المتصفح بتنزيل التحديث ويثبّته Android؛ ويرفض Android أي تحديث موقّع بمفتاح آخر.</string>
 </resources>

@@ -7,8 +7,7 @@ plugins {
 // Release signing comes from the environment (CI secrets); without it the release APK stays unsigned.
 val keystorePath: String? = System.getenv("PTUNNEL_KEYSTORE")
 
-// -Pptunnel.fdroid=true (F-Droid's build, see ../FDROID.md): no in-app updater (F-Droid forbids self-updating apps) and no
-// REQUEST_INSTALL_PACKAGES permission.
+// -Pptunnel.fdroid=true (F-Droid's build, see ../FDROID.md): no update check (F-Droid updates the app itself).
 val fdroid = providers.gradleProperty("ptunnel.fdroid").orNull == "true"
 
 android {
@@ -21,14 +20,9 @@ android {
         targetSdk = 35
         // bump both for every release; the tag ptunnel-X.Y.Z must match versionName (checked by the release
         // workflow). A pre-release tag (ptunnel-X.Y.Z-test2) only changes the displayed name.
-        versionCode = 9
-        versionName = System.getenv("PTUNNEL_VERSION_NAME") ?: "0.6.1"
+        versionCode = 10
+        versionName = System.getenv("PTUNNEL_VERSION_NAME") ?: "0.6.2"
         buildConfigField("boolean", "FDROID", fdroid.toString())
-        // The manifest's install permission. The F-Droid build puts a permission there that AndroidX Core adds to every app
-        // anyway (the same element then merges into one), so the merged manifest has no REQUEST_INSTALL_PACKAGES.
-        manifestPlaceholders["installPermission"] =
-            if (fdroid) "org.ptunnel.android.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" else "android.permission.REQUEST_INSTALL_PACKAGES"
-        manifestPlaceholders["updaterEnabled"] = (!fdroid).toString()
     }
 
     signingConfigs {

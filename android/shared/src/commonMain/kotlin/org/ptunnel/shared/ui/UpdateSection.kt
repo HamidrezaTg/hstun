@@ -41,7 +41,14 @@ fun UpdateSection() {
             is UpdateState.Available -> {
                 Text(str("update_available", s.release.version, formatSize(s.asset.size)), style = MaterialTheme.typography.titleMedium)
                 if (s.release.notes.isNotEmpty()) Text(s.release.notes, style = MaterialTheme.typography.bodySmall)
-                Button(onClick = { Updates.download(b, pf.io) }) { Text(str("update_download")) }
+                if (b.opensPage) {
+                    // the browser downloads the APK and Android's installer takes it from there; Android refuses an update
+                    // signed with another key, so a forged APK cannot replace this app
+                    Button(onClick = { b.openPage(s.asset.url) }) { Text(str("update_get_apk")) }
+                    OutlinedButton(onClick = { b.openPage(releasePage(s.release.tag)) }) { Text(str("update_open_release")) }
+                } else {
+                    Button(onClick = { Updates.download(b, pf.io) }) { Text(str("update_download")) }
+                }
             }
             is UpdateState.Downloading -> {
                 Text(str("update_downloading", s.release.version, formatSize(s.done), formatSize(s.total)))
@@ -68,6 +75,9 @@ fun UpdateSection() {
             Checkbox(checked = auto, onCheckedChange = { auto = it; b.autoCheck = it })
             Text(str("update_auto"))
         }
-        Text(str("update_hint"), style = MaterialTheme.typography.bodySmall)
+        Text(str(if (b.opensPage) "update_hint_page" else "update_hint"), style = MaterialTheme.typography.bodySmall)
     }
 }
+
+/** The GitHub page of a release, where every file of it can be downloaded. */
+fun releasePage(tag: String) = "https://github.com/HamidrezaTg/hstun/releases/tag/$tag"
