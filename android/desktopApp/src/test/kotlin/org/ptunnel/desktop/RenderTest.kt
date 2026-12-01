@@ -63,7 +63,7 @@ class RenderTest {
                 vpnLabel = { "VPN" },
             )
             // the About screen with the update section, in a state that shows a release
-            val withUpdates = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null }, FakeUpdates)
+            val withUpdates = Platform(FakeCore, Dispatchers.IO, "test", "", { _, _ -> }, { null }, updates = FakeUpdates)
             ImageComposeScene(460, 820) {
                 PTunnelTheme {
                     CompositionLocalProvider(LocalPlatform provides withUpdates) {
