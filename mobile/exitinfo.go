@@ -28,7 +28,7 @@ func ExitInfo() (string, error) {
 	if in == nil {
 		return "", errors.New("not connected")
 	}
-	dial := func(ctx context.Context, addr string) (net.Conn, error) { return in.c.Dial(ctx, addr) }
+	dial := func(ctx context.Context, addr string) (net.Conn, error) { return in.up.Dial(ctx, addr) }
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if out, err := exitInfoVia(ctx, dial, exitInfoURL); err == nil {

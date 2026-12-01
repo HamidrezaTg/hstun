@@ -1,0 +1,25 @@
+{
+  "protocol": "trojan",
+  "settings": {
+    "servers": [
+      {
+        "address": "tw.example.org",
+        "level": 0,
+        "password": "pw123",
+        "port": 443
+      }
+    ]
+  },
+  "streamSettings": {
+    "network": "ws",
+    "security": "tls",
+    "tlsSettings": {
+      "serverName": "tw.example.org"
+    },
+    "wsSettings": {
+      "host": "tw.example.org",
+      "path": "/tr"
+    }
+  },
+  "tag": "proxy"
+}

@@ -51,6 +51,7 @@ class RenderTest {
     private object FakeCore : CoreApi {
         override fun version() = "test"
         override fun parsePair(code: String) = JsonObject(mapOf("server" to JsonPrimitive("a.example:443"), "has_secret" to JsonPrimitive(true)))
+        override fun parseLink(link: String) = JsonObject(mapOf("name" to JsonPrimitive("n"), "protocol" to JsonPrimitive("vless"), "address" to JsonPrimitive("a.example"), "port" to JsonPrimitive(443)))
         override fun probeSummary(profileJson: String, carrier: String) = JsonObject(mapOf("state" to JsonPrimitive("works")))
         override fun exitIp() = "192.0.2.1"
         override fun latency(profileJson: String) = JsonObject(mapOf("ms" to JsonPrimitive(42)))
@@ -158,7 +159,7 @@ class RenderTest {
         }
     }
 
-    /** Two subscriptions (one with usage and expiry, one failing) and their servers, among them an Xray entry that cannot connect. */
+    /** Two subscriptions (one with usage and expiry, one failing) and their servers, among them VLESS and Trojan entries (protocol badge, transport) and a Hysteria one that stays greyed out. */
     private fun addSampleSubscriptions() {
         Subs.upsert(
             Subscription(
@@ -168,7 +169,9 @@ class RenderTest {
         )
         Subs.upsert(Subscription(id = "sub-error", url = "https://other.example/s", lastUpdateMs = NOW - 90_000_000, lastTryMs = NOW - 60_000, lastError = "sub: the server answered HTTP 403", autoUpdate = false))
         Store.upsert(Profile(id = "sub-p1", name = "Paris", code = "hstun-pair:x", server = "paris.example:443", subId = "sub-render", subKey = "k1", subName = "Paris"))
-        Store.upsert(Profile(id = "sub-p2", name = "Berlin (VLESS)", code = "vless://u@berlin.example:443", server = "berlin.example:443", subId = "sub-render", subKey = "k2", subName = "Berlin (VLESS)", kind = Profile.KIND_XRAY))
+        Store.upsert(Profile(id = "sub-p2", name = "Berlin (VLESS)", code = "vless://u@berlin.example:443?type=ws&security=tls&path=%2Fws#Berlin", server = "berlin.example:443", subId = "sub-render", subKey = "k2", subName = "Berlin (VLESS)", kind = Profile.KIND_XRAY))
+        Store.upsert(Profile(id = "sub-p4", name = "Oslo (Trojan)", code = "trojan://pw@oslo.example:443?type=tcp&security=reality&pbk=abc", server = "oslo.example:443", subId = "sub-render", subKey = "k4", subName = "Oslo (Trojan)", kind = Profile.KIND_XRAY))
+        Store.upsert(Profile(id = "sub-p5", name = "Rome (Hysteria2)", code = "hysteria2://pw@rome.example:443", server = "rome.example:443", subId = "sub-render", subKey = "k5", subName = "Rome (Hysteria2)", kind = Profile.KIND_XRAY))
         Store.upsert(Profile(id = "sub-p3", name = "Old one", code = "hstun-pair:x", server = "old.example:443", subId = "sub-error", subKey = "k3", subName = "Old one", stale = true))
     }
 

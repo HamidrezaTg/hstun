@@ -47,7 +47,7 @@ export GOFLAGS="-mod=mod -buildvcs=false"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 mkdir -p "$out"
 gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi 24 -javapkg org.hstun -trimpath \
-  -ldflags "-s -w -buildid= -X hstun/mobile.version=${version}" \
+  -ldflags "-s -w -buildid= -checklinkname=0 -X hstun/mobile.version=${version}" \
   -o "$out/hstun-core.aar" ./mobile
 rm -f "$out/hstun-core-sources.jar"
 sha256sum "$out/hstun-core.aar"

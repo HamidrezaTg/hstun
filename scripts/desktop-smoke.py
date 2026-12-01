@@ -98,7 +98,7 @@ def main():
         st = json.loads(s(lib.ptn_stats()))
         assert st.get("streams", 0) >= 2, st
         log = json.loads(s(lib.ptn_log_poll()))
-        assert any("hstun started" in l for l in log), log
+        assert any("tunnel started" in l for l in log), log
         # nothing of ours to restore: must succeed and change nothing
         assert s(lib.ptn_sysproxy_restore()) == ""
         lib.ptn_stop()

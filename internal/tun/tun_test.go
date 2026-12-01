@@ -206,7 +206,7 @@ type fakeUDP struct {
 	level atomic.Int32
 }
 
-func (f *fakeUDP) open(ctx context.Context, first proto.UDPDest, flags byte) (*dgram.Assoc, error) {
+func (f *fakeUDP) open(ctx context.Context, first proto.UDPDest, flags byte) (Assoc, error) {
 	f.mu.Lock()
 	f.opens = append(f.opens, fmt.Sprintf("%d %s", flags, first))
 	f.mu.Unlock()

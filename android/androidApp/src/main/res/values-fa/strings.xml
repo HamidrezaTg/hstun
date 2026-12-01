@@ -57,6 +57,8 @@
     <string name="scan_qr">اسکن کد QR</string>
     <string name="paste">جای‌گذاری</string>
     <string name="pair_code">کد اتصال (hstun-pair:…)</string>
+    <string name="pair_code_or_link">کد اتصال یا پیوند</string>
+    <string name="import_links_hint">می‌توانید پیوندی را هم که با vless://، vmess://، trojan:// یا ss:// شروع می‌شود جای‌گذاری کنید.</string>
     <string name="profile_name">نام</string>
     <string name="err_no_secret">این کد کلید ندارد (کد join است). کد اتصال (pair) بخواهید.</string>
     <string name="err_bad_code">این کد اتصال معتبر نیست.</string>
@@ -202,6 +204,8 @@
     <string name="auto_connect_hint">پس از روشن شدن گوشی. مجوز VPN باید قبلاً داده شده باشد (یک بار از داخل برنامه وصل شوید)؛ بدون آن در شروع کاری انجام نمی‌شود.</string>
     <string name="auto_reconnect">اتصال دوباره پس از تغییر شبکه</string>
     <string name="auto_reconnect_hint">وقتی وای‌فای یا اینترنت همراه عوض می‌شود یا برمی‌گردد، تونل فوراً دوباره وصل می‌شود و با مکث‌های بلندتر (از ۴ تا ۶۰ ثانیه) تلاش می‌کند. در حالت VPN در این مدت ترافیک بسته می‌ماند و بیرون از تونل نمی‌رود.</string>
+    <string name="iran_direct">سایت‌های ایرانی مستقیم</string>
+    <string name="iran_direct_hint">برای سرورهای VLESS، VMess، Trojan و Shadowsocks: وب‌سایت‌ها و نشانی‌های ایرانی (.ir) از پروکسی رد نمی‌شوند و مستقیم وصل می‌شوند؛ این کار سریع‌تر است و از حجم اینترنت شما مصرف نمی‌کند.</string>
     <string name="kill_switch">قطع‌کنندهٔ اضطراری</string>
     <string name="kill_switch_hint">اندروید می‌تواند هر وقت VPN بالا نیست، حتی پیش از شروع PTunnel، همهٔ ترافیک را ببندد. تنظیمات VPN را باز کنید، چرخ‌دندهٔ کنار PTunnel را بزنید و «VPN همیشه روشن» و «مسدود کردن اتصال‌ها بدون VPN» را روشن کنید.</string>
     <string name="kill_switch_open">باز کردن تنظیمات VPN</string>
@@ -269,7 +273,7 @@
     <string name="sub_err_unknown">به‌روزرسانی ناموفق بود.</string>
     <string name="sub_no_qr">در این تصویر کد QR پیدا نشد.</string>
     <string name="servers_manual">سرورهای من</string>
-    <string name="xray_needs_later">به نسخهٔ جدیدتر PTunnel نیاز دارد</string>
+    <string name="xray_needs_later">این نوع سرور یا یکی از گزینه‌هایش پشتیبانی نمی‌شود</string>
     <string name="xray_unsupported_snack">این نوع سرور هنوز در این نسخه پشتیبانی نمی‌شود.</string>
     <string name="share_copy_line">کپی به‌شکل خط hstun://</string>
     <string name="share_line_hint">خط hstun:// همان کلید است، در قالبی که اشتراک می‌تواند فهرست کند. مثل خود کد آن را محرمانه نگه دارید.</string>

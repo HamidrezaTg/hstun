@@ -57,6 +57,8 @@
     <string name="scan_qr">مسح رمز QR</string>
     <string name="paste">لصق</string>
     <string name="pair_code">رمز الاقتران (hstun-pair:…)</string>
+    <string name="pair_code_or_link">رمز الاقتران أو الرابط</string>
+    <string name="import_links_hint">يمكنك أيضاً لصق رابط يبدأ بـ vless:// أو vmess:// أو trojan:// أو ss://.</string>
     <string name="profile_name">الاسم</string>
     <string name="err_no_secret">هذا الرمز بلا مفتاح (إنه رمز انضمام). اطلب رمز اقتران.</string>
     <string name="err_bad_code">هذا ليس رمز اقتران صالحاً.</string>
@@ -202,6 +204,8 @@
     <string name="auto_connect_hint">بعد تشغيل الهاتف. يجب أن يكون إذن VPN قد مُنح من قبل (اتصل مرة من التطبيق)، وبدونه لا يحدث شيء عند التشغيل.</string>
     <string name="auto_reconnect">إعادة الاتصال بعد تغيّر الشبكة</string>
     <string name="auto_reconnect_hint">عندما يتغير Wi-Fi أو بيانات الجوال أو يعودان، يعيد النفق الاتصال فوراً ويواصل المحاولة بفواصل أطول (من 4 ث إلى 60 ث). في وضع VPN تبقى الحركة محجوبة خلال ذلك، ولا تُرسل أبداً خارج النفق.</string>
+    <string name="iran_direct">المواقع الإيرانية مباشرةً</string>
+    <string name="iran_direct_hint">لخوادم VLESS وVMess وTrojan وShadowsocks: المواقع والعناوين الإيرانية (‎.ir) تتجاوز الوكيل وتتصل مباشرةً، وهذا أسرع ولا يستهلك باقة بياناتك.</string>
     <string name="kill_switch">مفتاح القطع</string>
     <string name="kill_switch_hint">يستطيع Android حجب كل الحركة كلما لم يكن VPN قيد العمل، حتى قبل بدء PTunnel. افتح إعدادات VPN، وانقر على رمز الترس بجانب PTunnel وفعّل «VPN دائم التشغيل» و«حظر الاتصالات بدون VPN».</string>
     <string name="kill_switch_open">فتح إعدادات VPN</string>
@@ -269,7 +273,7 @@
     <string name="sub_err_unknown">فشل التحديث.</string>
     <string name="sub_no_qr">لم يُعثر على رمز QR في هذه الصورة.</string>
     <string name="servers_manual">خوادمي</string>
-    <string name="xray_needs_later">يحتاج إلى إصدار أحدث من PTunnel</string>
+    <string name="xray_needs_later">نوع الخادم هذا أو أحد خياراته غير مدعوم</string>
     <string name="xray_unsupported_snack">نوع الخادم هذا غير مدعوم في هذا الإصدار بعد.</string>
     <string name="share_copy_line">نسخ كسطر hstun://</string>
     <string name="share_line_hint">سطر hstun:// هو المفتاح نفسه بصيغة يمكن أن يسردها اشتراك. أبقِه سرياً مثل الرمز.</string>

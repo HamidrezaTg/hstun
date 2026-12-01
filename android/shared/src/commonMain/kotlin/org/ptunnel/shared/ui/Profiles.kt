@@ -46,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.ptunnel.shared.core.LocalPlatform
 import org.ptunnel.shared.core.S
+import org.ptunnel.shared.core.ltr
 import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.Profile
@@ -55,6 +56,7 @@ import org.ptunnel.shared.data.bool
 import org.ptunnel.shared.data.double
 import org.ptunnel.shared.data.int
 import org.ptunnel.shared.data.isSubUrl
+import org.ptunnel.shared.data.isXrayLink
 import org.ptunnel.shared.data.toPairCode
 import org.ptunnel.shared.data.objAt
 import org.ptunnel.shared.data.str
@@ -82,13 +84,26 @@ fun ImportScreen(
             sources { code = it.trim(); error = null }
             OutlinedButton(onClick = { pf.pasteText()?.let { code = it.trim() } }) { Text(str("paste")) }
         }
-        OutlinedTextField(value = code, onValueChange = { code = it.trim(); error = null }, label = { Text(str("pair_code")) }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+        Text(str("import_links_hint"), style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(value = code, onValueChange = { code = it.trim(); error = null }, label = { Text(str("pair_code_or_link")) }, modifier = Modifier.fillMaxWidth(), minLines = 3)
         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(str("profile_name")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(onClick = {
             try {
                 if (isSubUrl(code)) {
                     error = S.get("err_is_sub")
+                    return@Button
+                }
+                if (isXrayLink(code)) {
+                    // a VLESS, VMess, Trojan or Shadowsocks link (or a 3x-ui JSON entry): the core says whether it can run it
+                    val link = code.trim()
+                    val info = pf.core.parseLink(link)
+                    val server = info.str("address").let { a -> if (a.contains(':')) "[$a]" else a } + ":" + info.int("port")
+                    val label = name.ifBlank { info.str("name").ifBlank { info.str("address") } }
+                    val p = Profile(name = label, code = link, server = server, kind = Profile.KIND_XRAY)
+                    Store.upsert(p)
+                    Store.select(p.id)
+                    done(p.id)
                     return@Button
                 }
                 // a share line (hstun://...#name) is stored as the pair code it carries
@@ -152,6 +167,7 @@ fun EditScreen(
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(value = p.name, onValueChange = { p = p.copy(name = it) }, label = { Text(str("profile_name")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Text(str("server_is", p.server), style = MaterialTheme.typography.bodySmall)
+        p.xray?.let { Text(ltr(it.protocol + " · " + it.transportLabel), style = MaterialTheme.typography.bodySmall) }
         Choice(str("mode"), p.mode.name, listOf(Mode.VPN.name to vpnLabel, Mode.PROXY.name to str("mode_proxy"))) {
             p = p.copy(mode = Mode.valueOf(it))
         }
@@ -188,56 +204,59 @@ fun EditScreen(
             Profile.QUIC_ALLOW to str("quic_allow"),
         )) { p = p.copy(quic = it) }
         Text(str("quic_hint"), style = MaterialTheme.typography.bodySmall)
-        Text(str("advanced"), style = MaterialTheme.typography.titleSmall)
-        Choice(
-            str("carrier"), p.carrier,
-            listOf("" to def, "auto" to str("carrier_auto"), "ws" to "ws (WebSocket)", "http" to "http", "chunk" to "chunk (Cloudflare)"),
-        ) { p = p.copy(carrier = it) }
-        Text(str("carrier_hint"), style = MaterialTheme.typography.bodySmall)
-        val callsHint = when (p.carrier) {
-            "chunk" -> "calls_hint_chunk"
-            "ws" -> "calls_hint_ws"
-            "http" -> "calls_hint_http"
-            else -> "calls_hint_auto"
-        }
-        Text(str(callsHint), style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(
-            value = p.connect, onValueChange = { p = p.copy(connect = it.replace(" ", "")) },
-            label = { Text(str("edge_ips")) }, placeholder = { Text("104.16.0.1:443,104.21.43.22:443") },
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-        )
-        Text(str("edge_ips_hint"), style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(enabled = !scanning, onClick = {
-            scanning = true
-            scanText = S.get("scanning_edges")
-            scope.launch {
-                val r = withContext(pf.io) { pf.core.scanEdges(p.coreJson()) }
-                scanning = false
-                val err = r.str("error")
-                val results = r.array("results")
-                val lines = buildString {
-                    if (results != null) for (i in 0 until minOf(results.size, 6)) {
-                        val x = results.objAt(i)
-                        val ok = x.int("ok")
-                        append(x.str("addr")).append("  ")
-                        append(if (ok > 0) "${x.double("median_ms").toInt()} ms, ${(x.double("loss") * 100).toInt()}%" else "-")
-                        append('\n')
+        // the carrier, edge addresses, fingerprint and padding belong to hstun exits; an Xray server has its own settings in its link
+        if (p.kind == Profile.KIND_HSTUN) {
+            Text(str("advanced"), style = MaterialTheme.typography.titleSmall)
+            Choice(
+                str("carrier"), p.carrier,
+                listOf("" to def, "auto" to str("carrier_auto"), "ws" to "ws (WebSocket)", "http" to "http", "chunk" to "chunk (Cloudflare)"),
+            ) { p = p.copy(carrier = it) }
+            Text(str("carrier_hint"), style = MaterialTheme.typography.bodySmall)
+            val callsHint = when (p.carrier) {
+                "chunk" -> "calls_hint_chunk"
+                "ws" -> "calls_hint_ws"
+                "http" -> "calls_hint_http"
+                else -> "calls_hint_auto"
+            }
+            Text(str(callsHint), style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(
+                value = p.connect, onValueChange = { p = p.copy(connect = it.replace(" ", "")) },
+                label = { Text(str("edge_ips")) }, placeholder = { Text("104.16.0.1:443,104.21.43.22:443") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+            )
+            Text(str("edge_ips_hint"), style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(enabled = !scanning, onClick = {
+                scanning = true
+                scanText = S.get("scanning_edges")
+                scope.launch {
+                    val r = withContext(pf.io) { pf.core.scanEdges(p.coreJson()) }
+                    scanning = false
+                    val err = r.str("error")
+                    val results = r.array("results")
+                    val lines = buildString {
+                        if (results != null) for (i in 0 until minOf(results.size, 6)) {
+                            val x = results.objAt(i)
+                            val ok = x.int("ok")
+                            append(x.str("addr")).append("  ")
+                            append(if (ok > 0) "${x.double("median_ms").toInt()} ms, ${(x.double("loss") * 100).toInt()}%" else "-")
+                            append('\n')
+                        }
+                    }
+                    suggested = r.str("suggest")
+                    scanText = when {
+                        err.isNotEmpty() && results == null -> S.get("scan_failed", err)
+                        suggested.isEmpty() -> lines + S.get("scan_none")
+                        else -> lines + S.get("scan_result", suggested)
                     }
                 }
-                suggested = r.str("suggest")
-                scanText = when {
-                    err.isNotEmpty() && results == null -> S.get("scan_failed", err)
-                    suggested.isEmpty() -> lines + S.get("scan_none")
-                    else -> lines + S.get("scan_result", suggested)
-                }
+            }) { Text(str("scan_edges")) }
+            scanText?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (!scanning && suggested.isNotEmpty() && suggested != p.connect) {
+                TextButton(onClick = { p = p.copy(connect = suggested) }) { Text(str("use_suggested")) }
             }
-        }) { Text(str("scan_edges")) }
-        scanText?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        if (!scanning && suggested.isNotEmpty() && suggested != p.connect) {
-            TextButton(onClick = { p = p.copy(connect = suggested) }) { Text(str("use_suggested")) }
+            Choice(str("fingerprint"), p.fingerprint, listOf("" to def, "chrome" to "Chrome", "chrome_nopq" to "Chrome (small hello)", "firefox" to "Firefox", "safari" to "Safari", "android" to "Android", "ios" to "iOS")) { p = p.copy(fingerprint = it) }
+            Choice(str("padding"), p.padding, listOf("" to def, "off" to "off", "light" to "light", "strong" to "strong")) { p = p.copy(padding = it) }
         }
-        Choice(str("fingerprint"), p.fingerprint, listOf("" to def, "chrome" to "Chrome", "chrome_nopq" to "Chrome (small hello)", "firefox" to "Firefox", "safari" to "Safari", "android" to "Android", "ios" to "iOS")) { p = p.copy(fingerprint = it) }
-        Choice(str("padding"), p.padding, listOf("" to def, "off" to "off", "light" to "light", "strong" to "strong")) { p = p.copy(padding = it) }
         OutlinedTextField(value = p.dns, onValueChange = { p = p.copy(dns = it.trim()) }, label = { Text(str("dns_server")) }, placeholder = { Text("1.1.1.1:53") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Button(onClick = { Store.upsert(p); go(Screen.Profiles) }, modifier = Modifier.fillMaxWidth()) { Text(str("save")) }
         Text(str("restart_note"), style = MaterialTheme.typography.bodySmall)

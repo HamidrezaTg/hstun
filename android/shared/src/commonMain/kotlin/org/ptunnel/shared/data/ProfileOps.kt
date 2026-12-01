@@ -104,11 +104,14 @@ private val shareLineRe = Regex("hstun://[A-Za-z0-9+/=]{16,}(?:#[^\\s]*)?")
 private val base64Piece = Regex("[A-Za-z0-9+/=]+")
 
 /**
- * A pair code or an hstun:// share line in [text] (a clipboard, a shared message, a file): the code itself, also when a
- * messenger broke a pair code over several lines, or the first one inside other text. Null when there is none. Only the
- * shape is checked; the core checks the rest when it is imported (turn a line into a pair code with [toPairCode]).
+ * What the import screen accepts in [text] (a clipboard, a shared message, a QR code, a file): a pair code or an hstun://
+ * share line, else a vless://, vmess://, trojan:// or ss:// link ([findXrayLink]). A pair code is also found when a
+ * messenger broke it over several lines, or inside other text. Null when there is none. Only the shape is checked; the
+ * core checks the rest when it is imported (turn a line into a pair code with [toPairCode]).
  */
-fun findPairCode(text: String?): String? {
+fun findPairCode(text: String?): String? = findHstunCode(text) ?: findXrayLink(text)
+
+private fun findHstunCode(text: String?): String? {
     if (text == null || text.length > 20_000) return null
     val t = text.trim()
     if (t.startsWith("hstun-pair:")) {

@@ -3,17 +3,16 @@ package mobile
 import (
 	"log/slog"
 
-	"hstun/internal/client"
 	"hstun/internal/tun"
 )
 
 // tunConfig is the stack's configuration for a profile (every system with a VPN mode).
-func tunConfig(p *profile, c *client.Client, log *slog.Logger) tun.Config {
+func tunConfig(p *profile, up upstream, log *slog.Logger) tun.Config {
 	dns := orStr(p.DNS, "1.1.1.1:53")
-	cfg := tun.Config{MTU: uint32(p.MTU), DialTCP: c.Dial, DNS: tun.DNSOverTCP(c.Dial, dns), DNSServer: dns, AllowQUIC: p.QUIC == "allow", Log: log}
+	cfg := tun.Config{MTU: uint32(p.MTU), DialTCP: up.Dial, DNS: tun.DNSOverTCP(up.Dial, dns), DNSServer: dns, AllowQUIC: p.QUIC == "allow", Log: log}
 	if p.UDP != "off" {
-		cfg.OpenUDP, cfg.UDPLevel = c.OpenUDP, c.UDPLevel
-		cfg.IsRealtime = c.IsRealtime // calls: opened in the background, on the realtime session
+		cfg.OpenUDP, cfg.UDPLevel = up.OpenUDP, up.UDPLevel
+		cfg.IsRealtime = up.IsRealtime // calls: opened in the background, on the realtime session
 	}
 	return cfg
 }

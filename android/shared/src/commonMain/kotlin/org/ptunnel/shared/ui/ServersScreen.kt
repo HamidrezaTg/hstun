@@ -105,7 +105,7 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
     val pf = LocalPlatform.current
     val profiles by Store.profiles.collectAsState()
     val subs by Subs.subs.collectAsState()
-    /** The profiles this version can connect to (an Xray entry of a subscription cannot be tested or used yet). */
+    /** The profiles this version can connect to: hstun exits and the Xray servers the core can run (not Hysteria, TUIC, ...). */
     val usable = profiles.filter { it.supported }
     val selected by Store.selected.collectAsState()
     val settings by Settings.state.collectAsState()
@@ -329,7 +329,7 @@ private fun GroupHeader(g: ProfileGroup) {
     }
 }
 
-/** A subscription's Xray entry: kept and shown greyed, it cannot connect in this version. Tapping it says so; the menu only deletes. */
+/** An Xray entry the core cannot run (Hysteria, TUIC, a plugin, an unknown transport): kept and shown greyed. Tapping it says so; the menu only deletes. */
 @Composable
 private fun UnsupportedCard(p: Profile, onPick: () -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
@@ -343,7 +343,7 @@ private fun UnsupportedCard(p: Profile, onPick: () -> Unit, onDelete: () -> Unit
                 if (p.server.isNotEmpty()) {
                     Text(ltr(p.server), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                InfoChip("Xray")
+                InfoChip(p.xray?.protocol ?: "Xray")
                 Text(str("xray_needs_later"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Box {
@@ -379,13 +379,22 @@ private fun ServerCard(
                 Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(ltr(p.server), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                    InfoChip(
-                        when (p.carrier) {
-                            "" -> str("default_value")
-                            "auto" -> str("carrier_auto_short")
-                            else -> ltr(p.carrier)
-                        },
-                    )
+                    val x = p.xray
+                    if (x != null) {
+                        // protocol badge (VLESS, VMess, Trojan, SS) and the transport with its security (ws+tls, tcp+reality)
+                        InfoChip(
+                            x.protocol, container = MaterialTheme.colorScheme.tertiaryContainer, content = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                        InfoChip(ltr(x.transportLabel))
+                    } else {
+                        InfoChip(
+                            when (p.carrier) {
+                                "" -> str("default_value")
+                                "auto" -> str("carrier_auto_short")
+                                else -> ltr(p.carrier)
+                            },
+                        )
+                    }
                     InfoChip(
                         if (p.mode == Mode.VPN) str("mode_vpn_short") else str("mode_proxy_short"),
                         container = MaterialTheme.colorScheme.primaryContainer, content = MaterialTheme.colorScheme.onPrimaryContainer,

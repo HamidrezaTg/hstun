@@ -1,0 +1,39 @@
+{
+  "protocol": "vless",
+  "settings": {
+    "vnext": [
+      {
+        "address": "2001:db8::7",
+        "port": 8080,
+        "users": [
+          {
+            "encryption": "none",
+            "id": "5783a3e7-e373-51cd-8642-c83782b807c5",
+            "level": 0
+          }
+        ]
+      }
+    ]
+  },
+  "streamSettings": {
+    "network": "tcp",
+    "tcpSettings": {
+      "header": {
+        "request": {
+          "headers": {
+            "Host": [
+              "a.example.org",
+              "b.example.org"
+            ]
+          },
+          "path": [
+            "/a",
+            "/b"
+          ]
+        },
+        "type": "http"
+      }
+    }
+  },
+  "tag": "proxy"
+}

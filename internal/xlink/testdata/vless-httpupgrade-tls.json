@@ -1,0 +1,30 @@
+{
+  "protocol": "vless",
+  "settings": {
+    "vnext": [
+      {
+        "address": "hu.example.org",
+        "port": 443,
+        "users": [
+          {
+            "encryption": "none",
+            "id": "5783a3e7-e373-51cd-8642-c83782b807c5",
+            "level": 0
+          }
+        ]
+      }
+    ]
+  },
+  "streamSettings": {
+    "httpupgradeSettings": {
+      "host": "hu.example.org",
+      "path": "/up"
+    },
+    "network": "httpupgrade",
+    "security": "tls",
+    "tlsSettings": {
+      "serverName": "hu.example.org"
+    }
+  },
+  "tag": "proxy"
+}

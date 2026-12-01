@@ -154,7 +154,8 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl,
             if (details) DetailsCard(profile)
         }
         extras(profile)
-        OutlinedButton(enabled = !probing, onClick = {
+        // the path test speaks hstun's probe streams; an Xray server is tested with the ping and speed tests of the server list
+        if (profile.kind == Profile.KIND_HSTUN) OutlinedButton(enabled = !probing, onClick = {
             probing = true
             probe = listOf(S.get("probe_running"))
             scope.launch {
@@ -330,13 +331,19 @@ private fun ProfileCard(p: Profile, onClick: () -> Unit) {
             Text(p.name, style = MaterialTheme.typography.titleMedium)
             if (p.server.isNotEmpty()) Text(ltr(p.server), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s), modifier = Modifier.padding(top = Space.xs)) {
-                InfoChip(
-                    when (p.carrier) {
-                        "" -> str("default_value")
-                        "auto" -> str("carrier_auto_short")
-                        else -> ltr(p.carrier)
-                    },
-                )
+                val x = p.xray
+                if (x != null) {
+                    InfoChip(x.protocol, container = MaterialTheme.colorScheme.tertiaryContainer, content = MaterialTheme.colorScheme.onTertiaryContainer)
+                    InfoChip(ltr(x.transportLabel))
+                } else {
+                    InfoChip(
+                        when (p.carrier) {
+                            "" -> str("default_value")
+                            "auto" -> str("carrier_auto_short")
+                            else -> ltr(p.carrier)
+                        },
+                    )
+                }
                 InfoChip(
                     if (p.mode == Mode.VPN) str("mode_vpn_short") else str("mode_proxy_short"),
                     container = MaterialTheme.colorScheme.primaryContainer, content = MaterialTheme.colorScheme.onPrimaryContainer,

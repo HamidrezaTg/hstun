@@ -195,7 +195,8 @@ class SubsLogicTest {
         assertEquals("a.example:443", a.server)
         assertEquals(pairCode("a.example:443"), a.code) // the line is stored as the pair code
         assertEquals("hstun", a.kind)
-        assertTrue(a.supported && !x.supported)
+        assertTrue(a.supported && x.supported) // a VLESS entry runs on the embedded Xray core
+        assertEquals("VLESS", x.xray?.protocol)
         assertEquals("x.example:443", x.server)
         assertEquals("vless://u@x.example:443#X", x.code)
         assertTrue(first.profiles.drop(2).all { it.subId == "sub1" && it.subKey.isNotEmpty() && it.name == it.subName })
@@ -309,12 +310,14 @@ class SubsLogicTest {
     @Test
     fun anUnsupportedProfileIsNeverTheOneToConnect() {
         Store.load(FileBackend(Files.createTempDirectory("ptunnel-sel").toFile()))
-        val x = Profile(id = "xr-${System.nanoTime()}", name = "x", code = "vless://u@h:1", kind = "xray")
+        // a kind the embedded core cannot run (Hysteria): kept, never connected to
+        val x = Profile(id = "xr-${System.nanoTime()}", name = "x", code = "hysteria2://pw@h:1", kind = "xray")
         val h = Profile(id = "hs-${System.nanoTime()}", name = "h", code = pairCode("h.example:443"), server = "h.example:443")
         Store.upsert(x)
         Store.upsert(h)
         Store.select(x.id)
         assertTrue(Store.selectedProfile()?.supported == true)
+        assertTrue(!x.supported)
         Store.choose(x.id)
         assertEquals(x.id, Store.selected.value) // not changed by choose: it is not usable
         Store.delete(x.id)

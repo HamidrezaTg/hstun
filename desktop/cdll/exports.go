@@ -100,6 +100,13 @@ func ptn_exit_info() *C.char { return out(desktop.ExitInfo()) }
 //export ptn_parse_pair
 func ptn_parse_pair(code *C.char) *C.char { return out(desktop.ParsePair(in(code))) }
 
+// ptn_parse_link: checks a vless://, vmess://, trojan:// or ss:// link (or one 3x-ui JSON entry) and returns
+// {"name", "protocol", "address", "port", "transport", "security"} or {"error"}. The profile for such a server is
+// {"xray": "<the link>", ...}, see mobile.Start.
+//
+//export ptn_parse_link
+func ptn_parse_link(link *C.char) *C.char { return out(desktop.ParseLink(in(link))) }
+
 // ptn_fetch_sub: downloads a subscription (blocking, up to 15 s; through the tunnel when it is up):
 // the JSON of mobile.FetchSub or {"error"}.
 //

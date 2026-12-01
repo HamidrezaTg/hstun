@@ -13,7 +13,6 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 
-	"hstun/internal/dgram"
 	"hstun/internal/proto"
 )
 
@@ -25,7 +24,7 @@ func slowUDPConfig(echo string) Config {
 			return (&net.Dialer{}).DialContext(ctx, "tcp", echo)
 		},
 		UDPLevel: func() int { return proto.UDPAll },
-		OpenUDP: func(ctx context.Context, first proto.UDPDest, flags byte) (*dgram.Assoc, error) {
+		OpenUDP: func(ctx context.Context, first proto.UDPDest, flags byte) (Assoc, error) {
 			select {
 			case <-time.After(4 * time.Second):
 			case <-ctx.Done():

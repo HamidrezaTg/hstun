@@ -57,6 +57,8 @@
     <string name="scan_qr">Scan QR code</string>
     <string name="paste">Paste</string>
     <string name="pair_code">Pair code (hstun-pair:…)</string>
+    <string name="pair_code_or_link">Pair code or link</string>
+    <string name="import_links_hint">You can also paste a link that starts with vless://, vmess://, trojan:// or ss://.</string>
     <string name="profile_name">Name</string>
     <string name="err_no_secret">This code has no key (it is a join code). Ask for a pair code.</string>
     <string name="err_bad_code">This is not a valid pair code.</string>
@@ -202,6 +204,8 @@
     <string name="auto_connect_hint">After the phone starts. The VPN permission must have been granted before (connect once from the app); without it nothing happens at start.</string>
     <string name="auto_reconnect">Reconnect after a network change</string>
     <string name="auto_reconnect_hint">When Wi-Fi or mobile data changes or comes back, the tunnel redials at once and keeps trying with longer pauses (4 s up to 60 s). In VPN mode traffic stays blocked meanwhile, never sent outside the tunnel.</string>
+    <string name="iran_direct">Iran sites direct</string>
+    <string name="iran_direct_hint">For VLESS, VMess, Trojan and Shadowsocks servers: Iranian websites and addresses (.ir) skip the proxy and connect directly, which is faster and does not use up your data.</string>
     <string name="kill_switch">Kill switch</string>
     <string name="kill_switch_hint">Android can block all traffic whenever the VPN is not up, also before PTunnel starts. Open the VPN settings, tap the gear next to PTunnel and turn on "Always-on VPN" and "Block connections without VPN".</string>
     <string name="kill_switch_open">Open the VPN settings</string>
@@ -269,7 +273,7 @@
     <string name="sub_err_unknown">The update failed.</string>
     <string name="sub_no_qr">No QR code found in that picture.</string>
     <string name="servers_manual">My servers</string>
-    <string name="xray_needs_later">Needs a newer version of PTunnel</string>
+    <string name="xray_needs_later">This server type, or one of its options, is not supported</string>
     <string name="xray_unsupported_snack">This server type is not supported in this version yet.</string>
     <string name="share_copy_line">Copy as hstun:// line</string>
     <string name="share_line_hint">The hstun:// line is the same key in a form a subscription can list. Keep it as private as the code.</string>

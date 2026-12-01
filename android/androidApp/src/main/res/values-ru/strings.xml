@@ -57,6 +57,8 @@
     <string name="scan_qr">Сканировать QR-код</string>
     <string name="paste">Вставить</string>
     <string name="pair_code">Код сопряжения (hstun-pair:…)</string>
+    <string name="pair_code_or_link">Код сопряжения или ссылка</string>
+    <string name="import_links_hint">Можно также вставить ссылку, начинающуюся с vless://, vmess://, trojan:// или ss://.</string>
     <string name="profile_name">Название</string>
     <string name="err_no_secret">В этом коде нет ключа (это код присоединения). Попросите код сопряжения.</string>
     <string name="err_bad_code">Это недопустимый код сопряжения.</string>
@@ -202,6 +204,8 @@
     <string name="auto_connect_hint">После запуска телефона. Разрешение VPN должно быть выдано заранее (один раз подключитесь из приложения); без него при запуске ничего не произойдёт.</string>
     <string name="auto_reconnect">Переподключаться при смене сети</string>
     <string name="auto_reconnect_hint">Когда Wi-Fi или мобильный интернет меняется или возвращается, туннель сразу подключается заново и продолжает попытки со всё более длинными паузами (от 4 с до 60 с). В режиме VPN трафик всё это время блокируется и никогда не уходит мимо туннеля.</string>
+    <string name="iran_direct">Иранские сайты напрямую</string>
+    <string name="iran_direct_hint">Для серверов VLESS, VMess, Trojan и Shadowsocks: иранские сайты и адреса (.ir) идут напрямую, минуя прокси. Это быстрее и не расходует ваш трафик.</string>
     <string name="kill_switch">Аварийный выключатель</string>
     <string name="kill_switch_hint">Android может блокировать весь трафик, когда VPN не работает, в том числе до запуска PTunnel. Откройте настройки VPN, нажмите на шестерёнку рядом с PTunnel и включите «Постоянная VPN» и «Блокировать подключения без VPN».</string>
     <string name="kill_switch_open">Открыть настройки VPN</string>
@@ -269,7 +273,7 @@
     <string name="sub_err_unknown">Не удалось обновить.</string>
     <string name="sub_no_qr">На этой картинке не найден QR-код.</string>
     <string name="servers_manual">Мои серверы</string>
-    <string name="xray_needs_later">Нужна более новая версия PTunnel</string>
+    <string name="xray_needs_later">Этот тип сервера или одна из его опций не поддерживается</string>
     <string name="xray_unsupported_snack">Этот тип сервера пока не поддерживается в этой версии.</string>
     <string name="share_copy_line">Копировать как строку hstun://</string>
     <string name="share_line_hint">Строка hstun:// — тот же ключ в виде, который может содержать подписка. Храните её в секрете, как и код.</string>

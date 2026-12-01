@@ -56,7 +56,7 @@ object Store {
         loaded = true
     }
 
-    /** The profile to connect to: the selected one, else the first; one this version cannot run (an Xray entry) never. */
+    /** The profile to connect to: the selected one, else the first; one this version cannot run (Hysteria, TUIC, ...) never. */
     fun selectedProfile(): Profile? {
         val usable = _profiles.value.filter { it.supported }
         return usable.firstOrNull { it.id == _selected.value } ?: usable.firstOrNull()

@@ -40,7 +40,7 @@ func FetchSub(url string) (string, error) {
 	mu.Unlock()
 	var dial func(context.Context, string) (net.Conn, error)
 	if in != nil {
-		dial = in.c.Dial
+		dial = in.up.Dial
 	}
 	return fetchSubVia(context.Background(), dial, url)
 }

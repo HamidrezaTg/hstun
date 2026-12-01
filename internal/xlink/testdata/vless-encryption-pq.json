@@ -1,0 +1,20 @@
+{
+  "protocol": "vless",
+  "settings": {
+    "vnext": [
+      {
+        "address": "203.0.113.9",
+        "port": 443,
+        "users": [
+          {
+            "encryption": "mlkem768x25519plus.native.0rtt.AAAA",
+            "flow": "xtls-rprx-vision",
+            "id": "5783a3e7-e373-51cd-8642-c83782b807c5",
+            "level": 0
+          }
+        ]
+      }
+    ]
+  },
+  "tag": "proxy"
+}
