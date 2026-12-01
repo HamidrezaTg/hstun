@@ -28,6 +28,32 @@ into the Windows `ptunnel-core.dll`; not part of the release binaries above) als
 | golang.zx2c4.com/wintun (Go bindings that load wintun.dll) | v0.0.0-20230126152724-0fa3db229ce2 | MIT | `vendor/golang.zx2c4.com/wintun/LICENSE` |
 | golang.org/x/net (used by the wireguard packages on Windows) | v0.63.0 | BSD-3-Clause | `vendor/golang.org/x/net/LICENSE` |
 
+For VLESS, VMess, Trojan and Shadowsocks profiles the device core (`internal/xlink`, `internal/xrun`, built into the Android library and
+`ptunnel-core.dll`; not into the release binaries above, whose size did not change) embeds the Xray core as a library. Its direct and notable
+dependencies, all vendored with their license files. MPL-2.0 is file-level (see the note below the tables); the GPL-3.0-or-later parts
+(sing) may be combined with an AGPL-3.0 work (GPLv3 section 13 and AGPLv3 section 13).
+
+| Library | Version | License | License file |
+|---|---|---|---|
+| github.com/xtls/xray-core (the proxy core; unmodified) | v1.260327.0 (Xray 26.3.27) | MPL-2.0 | `vendor/github.com/xtls/xray-core/LICENSE` |
+| github.com/xtls/reality (REALITY client and server TLS) | v0.0.0-20260322125925-9234c772ba8f | MPL-2.0 | `vendor/github.com/xtls/reality/LICENSE` |
+| github.com/sagernet/sing, github.com/sagernet/sing-shadowsocks (Shadowsocks AEAD and 2022 ciphers, UDP helpers) | v0.5.1, v0.2.7 | GPL-3.0-or-later | `vendor/github.com/sagernet/sing/LICENSE`, `vendor/github.com/sagernet/sing-shadowsocks/LICENSE` |
+| github.com/apernet/quic-go, github.com/quic-go/qpack (HTTP/3 for the XHTTP transport) | v0.59.1-0.20260217092621-db4786c77a22, v0.6.0 | MIT | `vendor/github.com/apernet/quic-go/LICENSE`, `vendor/github.com/quic-go/qpack/LICENSE.md` |
+| google.golang.org/grpc (gRPC transport) | v1.80.0 | Apache-2.0 | `vendor/google.golang.org/grpc/LICENSE` |
+| google.golang.org/protobuf, google.golang.org/genproto/googleapis/rpc | v1.36.11, v0.0.0-20260401024825-9d38bb4040a9 | BSD-3-Clause, Apache-2.0 | `vendor/google.golang.org/protobuf/LICENSE`, `vendor/google.golang.org/genproto/googleapis/rpc/LICENSE` |
+| github.com/miekg/dns (the core's DNS client) | v1.1.72 | BSD-3-Clause | `vendor/github.com/miekg/dns/LICENSE` |
+| github.com/cloudflare/circl (ML-DSA-65 for REALITY) | v1.6.3 | BSD-3-Clause | `vendor/github.com/cloudflare/circl/LICENSE` |
+| lukechampine.com/blake3, github.com/klauspost/cpuid/v2 | v1.4.1, v2.3.0 | MIT | `vendor/lukechampine.com/blake3/LICENSE`, `vendor/github.com/klauspost/cpuid/v2/LICENSE` |
+| github.com/gorilla/websocket (WebSocket transport) | v1.5.3 | BSD-2-Clause | `vendor/github.com/gorilla/websocket/LICENSE` |
+| github.com/pires/go-proxyproto, github.com/vishvananda/netlink (and netns), gopkg.in/yaml.v2 | v0.11.0, v1.3.1 (v0.0.5), v2.4.0 | Apache-2.0 | `vendor/github.com/pires/go-proxyproto/LICENSE`, `vendor/github.com/vishvananda/netlink/LICENSE`, `vendor/gopkg.in/yaml.v2/LICENSE` |
+| github.com/ghodss/yaml, github.com/pelletier/go-toml (config loaders of the core) | v1.0.1-0.20220118164431-d8423dcdf344, v1.9.5 | MIT | `vendor/github.com/ghodss/yaml/LICENSE`, `vendor/github.com/pelletier/go-toml/LICENSE` |
+| github.com/juju/ratelimit | v1.0.2 | LGPL-3.0 with a linking exception for Go programs | `vendor/github.com/juju/ratelimit/LICENSE` |
+| go4.org/netipx | v0.0.0-20231129151722-fdeea329fbba | BSD-3-Clause | `vendor/go4.org/netipx/LICENSE` |
+
+The list of Iranian address ranges in `internal/xrun/iran-cidrs.txt` was extracted from the `geoip.dat` of the Arch Linux `v2ray-geoip` package
+(github.com/v2fly/geoip, country code IR). Its provenance and licence terms are NOT yet verified: before a release it is to be regenerated from
+the address registries' own public delegation data (see the header of the file).
+
 The Windows app (`android/desktopApp`, packaged as `PTunnel-X.Y.Z.msi`) adds:
 
 | Component | Version | License | Note |
@@ -37,6 +63,9 @@ The Windows app (`android/desktopApp`, packaged as `PTunnel-X.Y.Z.msi`) adds:
 | Compose Multiplatform, Kotlin, kotlinx.coroutines, kotlinx.serialization | 1.7.3, 2.1.0, 1.9.0, 1.7.3 | Apache-2.0 | Also used by the Android app (the shared screens). |
 | ZXing core | 3.5.3 | Apache-2.0 | QR codes from picture files. |
 | A Java runtime (bundled by jpackage) | 17 (Temurin) | GPL-2.0 with the Classpath Exception | |
+
+Xray-core and REALITY are used unmodified (MPL-2.0): their source is the vendored copy in this repository (`vendor/github.com/xtls/`), which satisfies the
+source-availability requirement for the binaries that contain them.
 
 MPL-2.0 is file-level: if you change files of `yamux` itself you must publish those changes under the
 MPL-2.0. We changed `stream.go` (a `Reset` method and reset-on-shutdown, marked "hstun patch" in the file; described in

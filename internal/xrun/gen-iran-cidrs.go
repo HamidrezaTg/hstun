@@ -2,7 +2,7 @@
 
 // Command gen-iran-cidrs prints the IR entries of a geoip.dat (v2ray / Xray format) as CIDR lines, sorted:
 //
-//	go run internal/xrun/gen-iran-cidrs.go /usr/share/xray/geoip.dat > internal/xrun/iran-cidrs.txt
+//	go run internal/xrun/gen-iran-cidrs.go /usr/share/v2ray/geoip.dat > list   (then put the header of iran-cidrs.txt back in front)
 package main
 
 import (

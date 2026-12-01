@@ -94,8 +94,9 @@ parsing: `docs/subscriptions.md` in the hstun repository (`internal/sub`).
   removed. A profile that is connected when its entry disappears stays, marked "stale", and the first refresh after it was disconnected
   removes it. Profiles added by hand and those of other subscriptions are never touched. Deleting a subscription deletes its servers
   (the connected one stays as a normal profile).
-- **Xray entries** (vless, vmess, trojan, ss, hysteria2, tuic, JSON configs) are stored as profiles of kind `xray` and shown greyed
-  with "needs a newer version"; they cannot connect yet. They are skipped by the tests, the speed tests and "connect to the fastest".
+- **Xray entries** (vless, vmess, trojan, ss, JSON configs) are stored as profiles of kind `xray` and run on the embedded Xray core
+  (see "VLESS, VMess, Trojan, Shadowsocks" below); hysteria2, tuic and options the core cannot run stay greyed out ("not supported")
+  and are skipped by the tests, the speed tests and "connect to the fastest".
 - **Updates:** when the app starts, then by interval (the provider's `Profile-Update-Interval`, else 12 h; at least 1 h). Android also
   runs one periodic `JobScheduler` job (network connected, persisted over reboots; the platform API instead of WorkManager, which
   is not a dependency of the app) at the shortest interval of the subscriptions with auto update on; Windows checks every 15 minutes
@@ -104,6 +105,22 @@ parsing: `docs/subscriptions.md` in the hstun repository (`internal/sub`).
 - **Storage:** subscriptions are saved with the profiles, encrypted the same way (Keystore on Android, DPAPI on Windows), because the
   URL can hold a panel token. The screens show only the host, and Android blocks screenshots of the Subscriptions screen unless
   "Allow screenshots" is on.
+
+## VLESS, VMess, Trojan, Shadowsocks
+
+Besides hstun exits, a profile can be a **VLESS, VMess, Trojan or Shadowsocks** server: from a subscription (3x-ui and others), or one link
+pasted, scanned (QR) or shared into the Import screen (`vless://`, `vmess://`, `trojan://`, `ss://`, also one 3x-ui JSON entry). The Go core
+runs it with the embedded Xray core (`internal/xlink`, `internal/xrun`; see `docs/subscriptions.md` for the link forms and what is not
+supported) as the upstream of the VPN mode, the proxy mode and the DNS answers, the same as for an hstun exit.
+
+- **Server list:** a protocol badge (VLESS, VMess, Trojan, SS) and the transport with its security (`ws+tls`, `tcp+reality`, `grpc+tls`) in
+  place of the carrier; ping, speed test, favourites, sorting and "connect to the fastest" work for both kinds together. The ping is an HTTPS
+  request to `gstatic.com/generate_204` through the server, the speed test uses Cloudflare's speed endpoints (so, unlike an hstun exit's probe
+  streams, it needs Cloudflare to be reachable through that server).
+- **Settings > Connection > "Iran sites direct"** (default on): Iranian addresses and `.ir` names skip the proxy.
+- **Edit:** name, mode, UDP, QUIC and DNS only; the carrier, edge addresses, fingerprint and padding belong to hstun exits. The home screen's
+  "test the path" is hstun-only.
+- **Size:** the Xray core adds about 27 MB to the native library of each ABI (about 9 MB compressed), measured with a plain `go build` of the core for android/arm64.
 
 ## Build
 

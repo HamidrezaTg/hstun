@@ -7,8 +7,9 @@
 // one JSON object. The metadata (title, update interval, usage, links) comes
 // from the HTTP headers, or from "#key: value" lines in the body when the
 // headers are missing. hstun share lines (hstun://<pair body>#name, see
-// package pair) are the entries this app can run; Xray links and configs are
-// kept as "xray" entries for a later version.
+// package pair) are the entries of an hstun exit; Xray links and configs are
+// run by the embedded Xray core (packages xlink and xrun) when it can, else the
+// app keeps them greyed out.
 package sub
 
 import (

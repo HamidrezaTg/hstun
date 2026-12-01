@@ -80,6 +80,11 @@ http, not on chunk; calls get a session of their own so downloads do not delay t
 lossy paths than over a native UDP VPN. QUIC is refused so browsers use TCP. `hstun-ctl test --matrix` rates a path for calls
 ([UDP](docs/udp-plan.md); not yet tested on real paths). Test builds are on the releases page (tags `ptunnel-*`).
 
+**VLESS, VMess, Trojan and Shadowsocks.** PTunnel also connects to those servers (3x-ui subscriptions or one pasted link) with an embedded
+Xray core, in the same VPN and proxy modes, with ping, speed test and "connect to the fastest" next to hstun exits, and "Iran sites direct"
+(Iranian addresses and `.ir` names bypass the proxy). This is a convenience for servers you already have; hstun's own carriers stay the
+stealth and speed reference. Links and limits: [docs/subscriptions.md](docs/subscriptions.md). It adds about 27 MB to the app's native libraries.
+
 ## Requirements
 
 Linux with systemd (Debian/Ubuntu tested; dnf, yum and pacman are handled), x86-64 or arm64, root. `curl`, `tar`, `openssl` and `jq` are installed if missing.

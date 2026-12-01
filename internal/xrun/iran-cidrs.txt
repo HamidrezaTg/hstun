@@ -1,7 +1,9 @@
-# Iranian address ranges (IR) for the "Iran sites direct" setting, one CIDR per line.
-# Source: geoip.dat of the Arch Linux package xray 26.11.9-1 (country code IR), 2026-12-01.
-# Refresh: go run internal/xrun/gen-iran-cidrs.go /path/to/geoip.dat > internal/xrun/iran-cidrs.txt
-# (the generator prints the list without this header; paste the header back in), then run go test ./internal/xrun.
+# Iranian address ranges (IR) for the "Iran sites direct" setting, one CIDR per line (IPv4 and IPv6).
+# Source: /usr/share/v2ray/geoip.dat of the Arch Linux package v2ray-geoip 202610050438-1 (github.com/v2fly/geoip), country code IR,
+# extracted 2026-12-01. PROVENANCE NOT VERIFIED: v2fly/geoip builds its data from third-party geolocation databases whose licence terms
+# were not checked here; before a release, regenerate this list from the registries' own public delegation data (RIPE NCC
+# delegated-ripencc-latest, country IR) and replace this header.
+# Refresh from a geoip.dat: go run internal/xrun/gen-iran-cidrs.go /path/to/geoip.dat > list; then put this header back in front of it.
 2.57.3.0/24
 2.144.0.0/14
 2.176.0.0/12
