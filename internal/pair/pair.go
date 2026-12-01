@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 
 	"hstun/internal/auth"
@@ -19,6 +20,9 @@ import (
 const (
 	PrefixPair = "hstun-pair:"
 	PrefixJoin = "hstun-join:"
+	// PrefixLine starts a share line: hstun://<body of a pair code>#<url-encoded name>.
+	// It is how a subscription lists one exit; the app accepts it wherever it accepts a pair code.
+	PrefixLine = "hstun://"
 )
 
 // Code is a decoded pair or join code.
@@ -37,6 +41,8 @@ type Code struct {
 	// Connect is a comma list of ip:port to dial instead of resolving Server (clean CDN edge
 	// addresses, see hstun-ctl scan-edges); empty = resolve the name.
 	Connect string
+	// Name is the label of a share line (the fragment after #); empty for plain codes.
+	Name string
 }
 
 // HasSecret reports whether the code carries the secret (a pair code).
@@ -55,8 +61,16 @@ func (c *Code) Key() ([]byte, error) {
 // with a newline) is ignored; unknown keys are skipped for forward compatibility.
 func Parse(s string) (*Code, error) {
 	s = strings.TrimSpace(s)
-	var raw string
+	var raw, name string
 	switch {
+	case strings.HasPrefix(s, PrefixLine):
+		// A share line carries the body of a pair code (with a secret).
+		raw = s[len(PrefixLine):]
+		if i := strings.IndexByte(raw, '#'); i >= 0 {
+			name = unescapeName(raw[i+1:])
+			raw = raw[:i]
+		}
+		s = PrefixPair + raw
 	case strings.HasPrefix(s, PrefixPair):
 		raw = s[len(PrefixPair):]
 	case strings.HasPrefix(s, PrefixJoin):
@@ -68,7 +82,7 @@ func Parse(s string) (*Code, error) {
 	if err != nil {
 		return nil, errors.New("pair: the code is damaged (not valid base64)")
 	}
-	c := &Code{}
+	c := &Code{Name: name}
 	for _, line := range strings.Split(string(b), "\n") {
 		k, v, ok := strings.Cut(strings.TrimRight(line, "\r"), "=")
 		if !ok {
@@ -101,6 +115,37 @@ func Parse(s string) (*Code, error) {
 		return nil, errors.New("pair: a pair code without a secret")
 	}
 	return c, c.Validate()
+}
+
+func unescapeName(s string) string {
+	if n, err := url.PathUnescape(s); err == nil {
+		return strings.TrimSpace(n)
+	}
+	return strings.TrimSpace(s)
+}
+
+// Line returns the share line of a pair code: hstun://<body>#<url-encoded name>.
+// Join codes (no secret) have no line form and return an error.
+func Line(code, name string) (string, error) {
+	c, err := Parse(code)
+	if err != nil {
+		return "", err
+	}
+	if !c.HasSecret() {
+		return "", errors.New("pair: a share line needs a pair code with a secret")
+	}
+	body := strings.Join(strings.Fields(strings.TrimSpace(code)), "")
+	for _, p := range []string{PrefixPair, PrefixLine} {
+		body = strings.TrimPrefix(body, p)
+	}
+	if i := strings.IndexByte(body, '#'); i >= 0 {
+		body = body[:i]
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return PrefixLine + body, nil
+	}
+	return PrefixLine + body + "#" + url.PathEscape(name), nil
 }
 
 // Validate checks every field the way the installer and the client would.
