@@ -64,6 +64,8 @@ type Client struct {
 	entry *entry.Entry // role entry
 	exit  *exit.Exit   // role exit
 
+	clockOff atomic.Int64 // see SetClockOffset
+
 	rt     rtState                // the realtime session (entry role, realtime.go)
 	runCtx atomic.Pointer[runCtx] // set while Run runs
 }
@@ -528,9 +530,7 @@ func (c *Client) dialVersion(ctx context.Context, name string, ver int, skew tim
 	opts := c.opts
 	opts.Chunk = name == "chunk"
 	opts.Hello = carrier.HelloOptions{Version: ver, Key: c.helloKey()}
-	if skew != 0 {
-		opts.Hello.Now = func() time.Time { return time.Now().Add(skew) }
-	}
+	opts.Hello.Now = func() time.Time { return c.localNow().Add(skew) }
 	if tap != nil {
 		opts.Hello.OnDate = tap.observe
 	}

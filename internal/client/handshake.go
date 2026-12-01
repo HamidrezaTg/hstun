@@ -50,11 +50,13 @@ func (m *exitMemo) state() (legacy bool, skew time.Duration) {
 
 // dateTap remembers the last Date header seen during one dial attempt.
 type dateTap struct {
+	clock func() time.Time
 	set   atomic.Bool
 	delta atomic.Int64 // server minus the unshifted local clock, nanoseconds
 }
 
-func (d *dateTap) observe(server, local time.Time) {
+func (d *dateTap) observe(server, _ time.Time) {
+	local := d.clock()
 	// Date has whole-second resolution, so the true time is up to 1 s later than it says
 	d.delta.Store(int64(server.Add(500 * time.Millisecond).Sub(local)))
 	d.set.Store(true)
@@ -66,6 +68,12 @@ func (c *Client) minProtocol() int {
 	}
 	return proto.HelloV2
 }
+
+// SetClockOffset makes this client's idea of the time differ from the system's by d (tests,
+// and a way to reproduce a device with a wrong clock).
+func (c *Client) SetClockOffset(d time.Duration) { c.clockOff.Store(int64(d)) }
+
+func (c *Client) localNow() time.Time { return time.Now().Add(time.Duration(c.clockOff.Load())) }
 
 // helloKey is the per-master hello key from the config (nil: none).
 func (c *Client) helloKey() []byte {
@@ -94,7 +102,10 @@ func (c *Client) dialCarrierOnce(ctx context.Context, name string) (seal.Conn, n
 	if legacy && minP < proto.HelloV3 {
 		return c.dialVersion(ctx, name, proto.HelloV2, 0, nil)
 	}
-	tap := &dateTap{}
+	if c.cfg.Client.MaxProtocol == proto.HelloV2 {
+		return c.dialVersion(ctx, name, proto.HelloV2, 0, nil)
+	}
+	tap := &dateTap{clock: c.localNow}
 	s, raw, v, err := c.dialVersion(ctx, name, proto.HelloV3, skew, tap)
 	if err == nil || !oldExitAnswer(err) {
 		return s, raw, v, err

@@ -225,6 +225,9 @@ type ClientSection struct {
 	// falls back to v2 against an exit that does not know it; 3 never falls back (it
 	// refuses to talk to an exit that cannot do v3, and a downgrade by a middlebox).
 	MinProtocol int `toml:"min_protocol"`
+	// MaxProtocol (2 or 3, default 3) caps what the client offers: 2 sends only the legacy
+	// v2 hello. For finding out whether a problem comes from the new handshake, and for tests.
+	MaxProtocol int `toml:"max_protocol"`
 	// HelloKey (64 hex characters) is the per-master hello key of a per-user client
 	// (`hstun hello-key`, a `hello_key` line in a pair code): with it the user token is
 	// sealed in the hello, without it the token travels in clear inside the authenticated hello.
@@ -598,6 +601,12 @@ func (f *ClientFile) validate() error {
 	}
 	if err := checkMinProtocol("client", c.MinProtocol); err != nil {
 		return err
+	}
+	if err := checkMinProtocol("client", c.MaxProtocol); err != nil {
+		return err
+	}
+	if c.MaxProtocol == 2 && c.MinProtocol == 3 {
+		return errors.New("client: max_protocol = 2 contradicts min_protocol = 3")
 	}
 	if c.HelloKey != "" {
 		if b, err := hex.DecodeString(c.HelloKey); err != nil || len(b) != auth.KeyLen {
