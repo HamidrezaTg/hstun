@@ -8,7 +8,7 @@ The steps the maintainer follows once. Background and the recipe's details: [FDR
    `fastlane/metadata/android/{en-US,fa-IR}/changelogs/<versionCode>.txt` (500 characters at most).
 2. Tag `ptunnel-X.Y.Z` and push the tag. Check that `android-release` and `android-repro` are green.
 3. In `fdroid/org.ptunnel.android.yml` set `versionName`, `versionCode`, `commit: ptunnel-X.Y.Z`, `CurrentVersion`
-   and `CurrentVersionCode` to that release (the file has 0.5.1 / 6 as a placeholder).
+   and `CurrentVersionCode` to that release (it names the newest release; 0.6.2 / 10 when it was first sent).
 
 ## 2. Fork fdroiddata and add the file
 
@@ -60,8 +60,8 @@ Answers for its checklist:
 - **Related RFP / issues:** none (say so), or link the request-for-packaging issue if one was opened.
 - **Builds with `fdroid build`:** yes, paste the last lines of step 3 (and mention the pinned Go srclib and NDK).
 - **Fastlane metadata:** in the source (`android/fastlane/metadata/android`, English and Persian, icon included).
-- **Anti-features:** none. Mention up front that "Show my exit IP" makes one request to `api.ipify.org` through the
-  tunnel only when tapped, and that the app has no servers of its own: users connect to their own hstun exit with a
+- **Anti-features:** none. Mention up front that "Show exit location" makes one request through the tunnel to `ipwho.is`
+  (fallback `api.ipify.org`) only when tapped or when the user turned it on after connecting (off by default), and that the app has no servers of its own: users connect to their own hstun exit with a
   pair code.
 - **Reproducible build:** say that `Binaries:` and `AllowedAPKSigningKeys:` will follow once F-Droid's build has been
   compared with the signed release (FDROID.md, "Reproducible builds"), or add them now if that comparison is done.

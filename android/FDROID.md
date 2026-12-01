@@ -59,11 +59,12 @@ None expected. Checked for this branch:
   andybalholm/brotli, BurntSushi/toml, golang.org/x/{crypto,sys,net,text,time,exp,mobile}: MIT, BSD, ISC, MPL-2.0 or
   Apache-2.0 (`../THIRD_PARTY_NOTICES.md`), all vendored in `../vendor`.
 - **Manifest** (F-Droid build, `ptunnel.fdroid=true`): INTERNET, ACCESS_NETWORK_STATE, FOREGROUND_SERVICE (+ SYSTEM_EXEMPTED for the VpnService,
-  SPECIAL_USE for the proxy service), POST_NOTIFICATIONS; a `<queries>` for launcher apps only (no
+  SPECIAL_USE for the proxy service), POST_NOTIFICATIONS, RECEIVE_BOOT_COMPLETED (the optional "connect at boot"); a `<queries>` for launcher apps only (no
   QUERY_ALL_PACKAGES); `allowBackup="false"`; the VpnService supports always-on. No trackers, no ads.
 - **Network services:** the app talks only to the exit the user's pair code names (the user's own hstun server,
-  AGPL). "Show my exit IP" sends one HTTPS request to `api.ipify.org` through the tunnel, only when the user taps it
-  (the screen says so), and the app works fully without it; ipify is itself open source. That is not `NonFreeNet`
+  AGPL). "Show exit location" sends one HTTPS request through the tunnel to `ipwho.is` (address and country; on failure
+  `api.ipify.org`, address only), only when the user taps it or turned "show the exit after connecting" on (off by
+  default); the screen says so, and the app works fully without it. That is not `NonFreeNet`
   (the app neither promotes nor depends on the service), so it stays as it is. If a reviewer disagrees, the
   answer is to mark the button as optional in the description, or make the URL a setting; no code change was needed.
 - **Cloudflare:** the chunk carrier can cross a Cloudflare-fronted exit when the user's own server is set up that
