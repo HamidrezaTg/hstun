@@ -17,6 +17,7 @@ class NativeCoreTest {
         assertFailsWith<IllegalArgumentException> { DesktopCore.parsePair("nonsense") }
         assertFailsWith<IllegalStateException> { DesktopCore.exitIp() }
         assertFailsWith<IllegalStateException> { DesktopCore.startProxy("""{"code":"nonsense","proxy_listen":"127.0.0.1:1"}""", 2) }
+        assertTrue(DesktopCore.fetchSub("ftp://example.invalid/x").str("error").isNotEmpty())
         assertEquals(false, DesktopCore.sysProxyActive())
         DesktopCore.sysProxyRestore() // nothing to restore: no error
         DesktopCore.pollLog()

@@ -38,6 +38,12 @@ interface CoreApi {
      */
     fun speedTest(profileJson: String): JsonObject
 
+    /**
+     * Downloads a subscription (blocking, up to 15 s; through the tunnel when it is up, else direct) and returns the core's JSON:
+     * {"entries": [{"kind", "raw", "name", "key"}], "skipped", "title", "interval_s", "userinfo": {...} | null} or {"error"}.
+     */
+    fun fetchSub(url: String): JsonObject
+
     /** Ends the speed test that is running, so [speedTest] returns an error at once. Harmless when none runs. */
     fun speedCancel()
 }

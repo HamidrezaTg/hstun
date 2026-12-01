@@ -21,6 +21,7 @@ val appDir: File by lazy {
 class FileBackend(private val dir: File = appDir) : StoreBackend {
     private val dpapi = NativeCore.isWindows
     private val profiles = File(dir, if (dpapi) "profiles.dpapi" else "profiles.json")
+    private val subs = File(dir, if (dpapi) "subs.dpapi" else "subs.json")
     private val selected = File(dir, "selected")
 
     override fun readProfiles(): String? {
@@ -32,6 +33,18 @@ class FileBackend(private val dir: File = appDir) : StoreBackend {
     override fun writeProfiles(json: String) {
         val text = if (dpapi) Base64.getEncoder().encodeToString(Crypt32Util.cryptProtectData(json.toByteArray(Charsets.UTF_8))) else json
         write(profiles, text)
+    }
+
+    /** The subscriptions (their URLs can hold a secret) are protected like the profiles. */
+    override fun readSubs(): String? {
+        if (!subs.exists()) return null
+        val raw = subs.readText().trim()
+        return if (dpapi) String(Crypt32Util.cryptUnprotectData(Base64.getDecoder().decode(raw)), Charsets.UTF_8) else raw
+    }
+
+    override fun writeSubs(json: String) {
+        val text = if (dpapi) Base64.getEncoder().encodeToString(Crypt32Util.cryptProtectData(json.toByteArray(Charsets.UTF_8))) else json
+        write(subs, text)
     }
 
     /** The oldest unreadable list stays next to it, with ".unreadable" added. */

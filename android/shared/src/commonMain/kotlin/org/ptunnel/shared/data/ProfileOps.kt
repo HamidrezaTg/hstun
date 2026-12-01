@@ -99,12 +99,14 @@ fun filterProfiles(list: List<Profile>, query: String): List<Profile> {
 }
 
 private val pairCode = Regex("hstun-pair:[A-Za-z0-9+/=]+")
+/** A share line, hstun://<pair code body>#<url-encoded name>: what a subscription lists (see [shareLine]). */
+private val shareLineRe = Regex("hstun://[A-Za-z0-9+/=]{16,}(?:#[^\\s]*)?")
 private val base64Piece = Regex("[A-Za-z0-9+/=]+")
 
 /**
- * A pair code in [text] (a clipboard, a shared message, a file): the code itself, also when a messenger broke it over
- * several lines, or the first one inside other text. Null when there is none. Only the shape is checked; the core
- * checks the rest when it is imported.
+ * A pair code or an hstun:// share line in [text] (a clipboard, a shared message, a file): the code itself, also when a
+ * messenger broke a pair code over several lines, or the first one inside other text. Null when there is none. Only the
+ * shape is checked; the core checks the rest when it is imported (turn a line into a pair code with [toPairCode]).
  */
 fun findPairCode(text: String?): String? {
     if (text == null || text.length > 20_000) return null
@@ -117,7 +119,13 @@ fun findPairCode(text: String?): String? {
             return parts.joinToString("")
         }
     }
-    return pairCode.find(t)?.value
+    val pair = pairCode.find(t)
+    val line = shareLineRe.find(t)
+    return when {
+        pair == null -> line?.value
+        line == null -> pair.value
+        else -> if (line.range.first < pair.range.first) line.value else pair.value
+    }
 }
 
 /** Pauses between the attempts to bring a tunnel back after a change of network: 4, 8, 16, 32, then 60 seconds. */

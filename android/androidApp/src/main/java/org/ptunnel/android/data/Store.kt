@@ -43,6 +43,12 @@ class KeystoreBackend(private val ctx: Context) : StoreBackend {
         prefs().edit().putString("profiles", encrypt(json)).apply()
     }
 
+    override fun readSubs(): String? = prefs().getString("subs", null)?.let { decrypt(it) }
+
+    override fun writeSubs(json: String) {
+        prefs().edit().putString("subs", encrypt(json)).apply()
+    }
+
     override fun readSelected(): String? = prefs().getString("selected", null)
 
     /** The oldest unreadable blob stays as profiles_unreadable (a later Keystore recovery could still open it). */

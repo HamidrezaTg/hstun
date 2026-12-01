@@ -83,6 +83,9 @@ object Core : CoreApi {
 
     override fun speedCancel() = Mobile.speedCancel()
 
+    override fun fetchSub(url: String): JsonObject =
+        runCatching { requireObject(Mobile.fetchSub(url)) }.getOrElse { errorObject(it.message) }
+
     override fun scanEdges(profileJson: String): JsonObject =
         runCatching { requireObject(Mobile.scanEdges(profileJson, "", protector)) }.getOrElse { errorObject(it.message) }
 }
