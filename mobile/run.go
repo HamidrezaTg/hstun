@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -51,7 +52,13 @@ func start(profileJSON string, open tunOpener, prot Protector) error {
 	log := logger()
 	var up upstream
 	var what string // for the log line
-	if p.isXray() {
+	if p.Pool != nil {
+		pl, err := newPoolFromProfile(p, prot, log)
+		if err != nil {
+			return err
+		}
+		up, what = pl, fmt.Sprintf("pool of %d (hot %d)", len(p.Pool.Members), pl.hot)
+	} else if p.isXray() {
 		xu, err := newXrayUpstream(p, prot, log)
 		if err != nil {
 			return err

@@ -88,6 +88,8 @@ type profile struct {
 	// proxy. ProxyPrivate also sends private addresses to the proxy (tests).
 	IranDirect   *bool `json:"iran_direct"`
 	ProxyPrivate bool  `json:"proxy_private"`
+	// Pool makes the profile a pool of servers (see pool.go): "code" and "xray" of the outer profile are then ignored.
+	Pool *poolSpec `json:"pool"`
 	// PingURL (xray profiles) is the page Latency fetches through the proxy; "" = xrayPingURL.
 	PingURL string `json:"ping_url"`
 }

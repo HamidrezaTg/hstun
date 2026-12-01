@@ -86,6 +86,9 @@ func stopUpstream(up upstream) {
 	if x, ok := up.(*xrayUpstream); ok {
 		_ = x.in.Close()
 	}
+	if pl, ok := up.(*Pool); ok && pl.proxy != nil {
+		_ = pl.proxy.l.Close()
+	}
 }
 
 func (u *xrayUpstream) Dial(ctx context.Context, addr string) (net.Conn, error) {
