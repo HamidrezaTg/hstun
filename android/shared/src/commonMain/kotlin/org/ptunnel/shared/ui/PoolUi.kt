@@ -227,11 +227,15 @@ fun PoolCard(usable: List<Profile>, testing: Boolean, onTestAgain: () -> Unit) {
     val label = poolTargetLabel(target, subs, s.exits)
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)) {
         Column(Modifier.fillMaxWidth().padding(start = Space.l, end = Space.s, top = Space.m, bottom = Space.xs), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-            Text(
-                if (pool != null) str("pool_counts", pool.hot, members.size.coerceAtLeast(pool.hot), pool.members.count { it.state == "down" })
-                else str("pool_servers_count", members.size),
-                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (pool != null) str("pool_counts", pool.hot, members.size.coerceAtLeast(pool.hot), pool.members.count { it.state == "down" })
+                    else str("pool_servers_count", members.size),
+                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                // in the title line, so the chips below have the whole row (the country chip was cut to "DE…")
+                TextButton(enabled = !testing, onClick = onTestAgain) { Text(str("pool_test_again"), maxLines = 1, softWrap = false) }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 Box {
                     AssistChip(onClick = { sizeMenu = true }, label = { Text(str("pool_top", s.poolHot), maxLines = 1, softWrap = false) })
@@ -246,8 +250,6 @@ fun PoolCard(usable: List<Profile>, testing: Boolean, onTestAgain: () -> Unit) {
                     )
                     PoolSourceMenu(sourceMenu, { sourceMenu = false }, usable)
                 }
-                Box(Modifier.weight(1f))
-                TextButton(enabled = !testing, onClick = onTestAgain) { Text(str("pool_test_again"), maxLines = 1, softWrap = false) }
             }
         }
     }
