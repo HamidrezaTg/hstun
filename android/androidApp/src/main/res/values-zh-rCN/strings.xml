@@ -290,4 +290,24 @@
     <string name="speed_nothing">没有需要测试的新项目。</string>
     <string name="speed_down">下载</string>
     <string name="speed_up">上传</string>
+    <string name="cf_scan">Cloudflare IP 扫描</string>
+    <string name="cf_scan_off">关闭</string>
+    <string name="cf_scan_hours">每 %1$d 小时</string>
+    <string name="cf_scan_hint">对于经过 Cloudflare 的路径，PTunnel 会保存一份在当前网络上可用的边缘地址列表（每个网络有自己的列表：不同运营商的干净地址不同）。只有真实流量或一次有流量上限的简短测速通过某个地址，它才算好用，因为单靠握手证明不了什么。如果本周期内实时流量没有验证最佳地址，应用会先测它，再测第二个；只有两个都失败，才会扫描约 100 个随机的 Cloudflare 地址（约 1 MB）并测试最好的五个。正在使用的地址持续失败时也会运行，每小时最多一次。应用打开时才会运行。</string>
+    <string name="cf_scan_now">扫描 Cloudflare IP</string>
+    <string name="cf_scan_running">正在扫描 Cloudflare IP…</string>
+    <string name="cf_scan_done">有可用 Cloudflare IP 的服务器：%1$d</string>
+    <string name="cf_scan_none">没有服务器使用 Cloudflare。</string>
+    <string name="edges_title">Cloudflare 地址</string>
+    <string name="edges_in_use">使用中</string>
+    <string name="edges_how_live">实时流量</string>
+    <string name="edges_how_speed">测速</string>
+    <string name="edges_how_scan">扫描</string>
+    <string name="edges_verified">%1$s 通过%2$s验证</string>
+    <string name="edges_failed">上次检查没有找到可用地址。</string>
+    <string name="edges_unverified">尚未验证。</string>
+    <string name="age_now">刚刚</string>
+    <string name="age_min">%1$d 分钟前</string>
+    <string name="age_hour">%1$d 小时前</string>
+    <string name="age_day">%1$d 天前</string>
 </resources>

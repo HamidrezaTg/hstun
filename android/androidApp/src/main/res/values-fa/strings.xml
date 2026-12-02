@@ -290,4 +290,24 @@
     <string name="speed_nothing">چیز تازه‌ای برای آزمایش نیست.</string>
     <string name="speed_down">دانلود</string>
     <string name="speed_up">آپلود</string>
+    <string name="cf_scan">اسکن IP کلودفلر</string>
+    <string name="cf_scan_off">خاموش</string>
+    <string name="cf_scan_hours">هر %1$d ساعت</string>
+    <string name="cf_scan_hint">برای مسیرهایی که از کلودفلر می‌گذرند، PTunnel فهرستی از آدرس‌های لبه نگه می‌دارد که از شبکه‌ای که در آن هستید کار می‌کنند (هر شبکه فهرست خودش را دارد: آدرس‌های سالم در هر اپراتور فرق می‌کند). آدرس فقط وقتی خوب حساب می‌شود که ترافیک واقعی یا یک آزمایش سرعت کوتاه و محدود از آن گذشته باشد، چون خود دست‌دهی چیزی ثابت نمی‌کند. اگر در این بازه ترافیک زنده بهترین آدرس را تأیید نکرده باشد، برنامه آن را و سپس دومی را آزمایش می‌کند؛ فقط اگر هر دو شکست بخورند حدود ۱۰۰ آدرس تصادفی کلودفلر (حدود ۱ مگابایت) را اسکن و پنج تای بهتر را آزمایش می‌کند. اگر آدرسِ در حال استفاده مدام شکست بخورد هم، حداکثر ساعتی یک بار اجرا می‌شود. تا وقتی برنامه باز است کار می‌کند.</string>
+    <string name="cf_scan_now">اسکن IPهای کلودفلر</string>
+    <string name="cf_scan_running">در حال اسکن IPهای کلودفلر…</string>
+    <string name="cf_scan_done">سرورهای دارای IP کارآمد کلودفلر: %1$d</string>
+    <string name="cf_scan_none">هیچ سروری از کلودفلر استفاده نمی‌کند.</string>
+    <string name="edges_title">آدرس‌های کلودفلر</string>
+    <string name="edges_in_use">در حال استفاده</string>
+    <string name="edges_how_live">ترافیک زنده</string>
+    <string name="edges_how_speed">آزمایش سرعت</string>
+    <string name="edges_how_scan">اسکن</string>
+    <string name="edges_verified">تأیید %1$s با %2$s</string>
+    <string name="edges_failed">آخرین بررسی آدرس کارآمدی پیدا نکرد.</string>
+    <string name="edges_unverified">هنوز تأیید نشده.</string>
+    <string name="age_now">هم‌اکنون</string>
+    <string name="age_min">%1$d دقیقه پیش</string>
+    <string name="age_hour">%1$d ساعت پیش</string>
+    <string name="age_day">%1$d روز پیش</string>
 </resources>

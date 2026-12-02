@@ -2,7 +2,10 @@ package org.ptunnel.shared.core
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.ptunnel.shared.data.EdgeScanner
 import org.ptunnel.shared.data.PathFailover
+import org.ptunnel.shared.data.array
+import org.ptunnel.shared.data.objAt
 import org.ptunnel.shared.data.Traffic
 import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.bool
@@ -11,6 +14,9 @@ import org.ptunnel.shared.data.long
 import org.ptunnel.shared.data.obj
 import org.ptunnel.shared.data.parseObject
 import org.ptunnel.shared.data.str
+
+/** What the live tunnel moved through one connect edge: bytes received and sent, seconds in which anything moved, unix time of the last. */
+data class EdgeUse(val addr: String, val inUse: Boolean, val bytesRx: Long, val bytesTx: Long, val activeS: Long, val lastAt: Long)
 
 enum class Phase { STOPPED, STARTING, CONNECTED, CONNECTING, STOPPING, FAILED }
 
@@ -40,6 +46,8 @@ data class Status(
     val error: String? = null,
     /** The name of the profile the tunnel is being switched to (shown until it is up or failed); null otherwise. */
     val switchingTo: String? = null,
+    /** The connect edges with what the live tunnel moved through each (empty without edges). */
+    val edges: List<EdgeUse> = emptyList(),
     /** Pool mode: the pool's members and exit as the core reports them; null when the tunnel is a single server. */
     val pool: PoolStatus? = null,
 )
@@ -128,6 +136,7 @@ object CoreState {
             else -> {}
         }
         PathFailover.onStatus(_status.value)
+        EdgeScanner.onStatus(_status.value)
     }
 
     /** Marks a switch to the profile called [name] (null clears it). */
@@ -155,9 +164,11 @@ object CoreState {
             udpFlows = if (o.containsKey("udp_flows")) o.long("udp_flows") else o.long("udp_assocs"),
             udpOut = o.long("udp_out"), udpIn = o.long("udp_in"), udpDrops = o.long("udp_drops"),
             pool = parsePoolStatus(o.obj("pool")),
+            edges = o.array("edges")?.let { a -> List(a.size) { i -> a.objAt(i) }.map { EdgeUse(it.str("addr"), it.bool("in_use"), it.long("bytes_rx"), it.long("bytes_tx"), it.long("active_s"), it.long("last_at")) } } ?: emptyList(),
         )
         _status.value.pool?.let { PoolState.learnExits(it) }
         if (o.containsKey("bytes_down")) Traffic.onStats(o.long("bytes_down"), o.long("bytes_up"))
         PathFailover.onStatus(_status.value)
+        EdgeScanner.onStatus(_status.value)
     }
 }

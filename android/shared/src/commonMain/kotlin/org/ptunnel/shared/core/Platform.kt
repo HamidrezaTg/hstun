@@ -55,6 +55,12 @@ interface CoreApi {
     /** Tells a running pool whether the app is on screen (idle servers are re-ranked every 10 minutes then, every 30 otherwise). */
     fun poolSetVisible(visible: Boolean) {}
 
+    /**
+     * Cloudflare edge work on one path (blocking, up to about 30 s; see mobile.CFScan): mode "check" ({"cloudflare": bool}), "scan"
+     * (own edges + [extra] + about 100 random Cloudflare addresses, handshake-ranked) or "rank" (own + [extra] only): {"best": [...]}.
+     */
+    fun cfScan(profileJson: String, mode: String, extra: String): JsonObject = errorObject("this core cannot scan Cloudflare addresses")
+
     /** Ends the speed test that is running, so [speedTest] returns an error at once. Harmless when none runs. */
     fun speedCancel()
 }

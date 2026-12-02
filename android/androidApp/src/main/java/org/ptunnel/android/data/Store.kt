@@ -4,10 +4,12 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import org.ptunnel.shared.data.NetworkId
 import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.SettingsBackend
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.data.StoreBackend
+import org.ptunnel.shared.data.Wall
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -16,6 +18,9 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** Loads the profiles (once per process) from this app's encrypted preferences. */
 fun Store.load(ctx: Context) {
+    // the wall clock and the network's name, for the Cloudflare edge lists (kept per network)
+    Wall.nowMs = { System.currentTimeMillis() }
+    NetworkId.provider = NetworkName(ctx.applicationContext)
     Settings.load(PrefsSettings(ctx.applicationContext))
     load(KeystoreBackend(ctx.applicationContext))
 }

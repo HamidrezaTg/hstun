@@ -44,10 +44,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.ptunnel.shared.core.CoreState
 import org.ptunnel.shared.core.LocalPlatform
+import org.ptunnel.shared.core.ltr
 import org.ptunnel.shared.core.S
 import org.ptunnel.shared.core.str
+import org.ptunnel.shared.data.EdgeHow
+import org.ptunnel.shared.data.EdgeScanner
 import org.ptunnel.shared.data.Mode
+import org.ptunnel.shared.data.NetworkId
+import org.ptunnel.shared.data.Settings
+import org.ptunnel.shared.data.ageParts
+import org.ptunnel.shared.data.edgeRecord
 import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.data.array
@@ -76,6 +84,47 @@ fun Choice(label: String, value: String, options: List<Pair<String, String>>, on
     }
 }
 
+/** "5 min ago", "3 h ago", "2 d ago", "just now". */
+private fun ageText(deltaMs: Long): String {
+    val (unit, n) = ageParts(deltaMs)
+    return when (unit) {
+        "min" -> S.get("age_min", n)
+        "hour" -> S.get("age_hour", n)
+        "day" -> S.get("age_day", n)
+        else -> S.get("age_now")
+    }
+}
+
+/** The Cloudflare edges of a path on this network: the list (the one in use marked) and when and how it was last verified. Nothing for a path with no edges. */
+@Composable
+private fun EdgeInfo(p: Profile) {
+    val s by Settings.state.collectAsState()
+    val status by CoreState.status.collectAsState()
+    val rec = s.edgeRecord(NetworkId.current(), p.id)
+    val edges = rec?.edges.orEmpty().ifEmpty { EdgeScanner.ownEdges(p) }
+    if (edges.isEmpty()) return
+    val now = LocalPlatform.current.nowMs()
+    val inUse = if (status.profileId == p.id) status.edges.firstOrNull { it.inUse }?.addr else null
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(str("edges_title"), style = MaterialTheme.typography.titleSmall)
+        for (e in edges.take(5)) Text(ltr(e) + if (e == inUse) " · " + str("edges_in_use") else "", style = MaterialTheme.typography.bodySmall)
+        val how = when (rec?.how) {
+            EdgeHow.LIVE -> str("edges_how_live")
+            EdgeHow.SPEED -> str("edges_how_speed")
+            EdgeHow.SCAN -> str("edges_how_scan")
+            else -> ""
+        }
+        Text(
+            when {
+                rec != null && rec.verifiedMs > 0 -> str("edges_verified", ageText(now - rec.verifiedMs), how)
+                rec != null && rec.failedMs > 0 -> str("edges_failed")
+                else -> str("edges_unverified")
+            },
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 /**
  * Edit one profile. The mode, the proxy's port and password and the apps that use the tunnel are app-wide settings now (see
  * Settings). [modeExtras] adds what only one app has, after the server line: the desktop's system proxy switch.
@@ -98,6 +147,7 @@ fun EditScreen(
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(value = p.name, onValueChange = { p = p.copy(name = it) }, label = { Text(str("profile_name")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Text(str("server_is", p.server), style = MaterialTheme.typography.bodySmall)
+        EdgeInfo(p)
         modeExtras(p) { p = it }
         // in proxy mode the core does not read "udp" (SOCKS5 UDP ASSOCIATE follows the server), so the choice is VPN only
         if (p.mode == Mode.VPN) {

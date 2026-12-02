@@ -66,6 +66,10 @@ data class AppSettings(
     val speedDataMb: Int = DEFAULT_SPEED_DATA_MB,
     /** A path the user picked by hand in a server with several paths (group key to profile id): the app never switches away from it by itself. */
     val pinnedPaths: Map<String, String> = emptyMap(),
+    /** The Cloudflare edge check of the paths that go through Cloudflare, every [cfScanHours] hours (0 = off, 24 or 48; see EdgeScan.kt). */
+    val cfScanHours: Int = DEFAULT_CF_SCAN_HOURS,
+    /** What is known about each path's Cloudflare edges, per network (network id to profile id to record). */
+    val edgeScans: Map<String, Map<String, EdgeScan>> = emptyMap(),
 ) {
     fun toJson(): String = buildJsonObject {
         put("theme", theme.name)
@@ -94,12 +98,18 @@ data class AppSettings(
         if (speedServers != DEFAULT_SPEED_SERVERS) put("speedServers", speedServers)
         if (speedDataMb != DEFAULT_SPEED_DATA_MB) put("speedDataMb", speedDataMb)
         if (pinnedPaths.isNotEmpty()) put("pinnedPaths", JsonObject(pinnedPaths.mapValues { JsonPrimitive(it.value) }))
+        if (cfScanHours != DEFAULT_CF_SCAN_HOURS) put("cfScanHours", cfScanHours)
+        if (edgeScans.isNotEmpty()) put("edgeScans", JsonObject(edgeScans.mapValues { (_, m) -> JsonObject(m.mapValues { it.value.toJson() }) }))
     }.toString()
 
     companion object {
         const val DEFAULT_SPEED_SERVERS = 5
         const val DEFAULT_SPEED_DATA_MB = 5
         const val MAX_SPEED_SERVERS = 20
+        const val DEFAULT_CF_SCAN_HOURS = 24
+
+        /** The choices of "Cloudflare IP scan": off, every 24 h, every 48 h. */
+        val CF_SCAN_CHOICES = listOf(0, 24, 48)
 
         /** The choices of "Data per speed test", in MB. */
         val SPEED_DATA_CHOICES = listOf(1, 2, 5, 10, 20, 50)
@@ -144,6 +154,12 @@ data class AppSettings(
                 pinnedPaths = o.obj("pinnedPaths")?.let { m ->
                     m.entries.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }?.let { k to it } }.toMap()
                 } ?: d.pinnedPaths,
+                cfScanHours = if (o.containsKey("cfScanHours")) o.int("cfScanHours").takeIf { it in CF_SCAN_CHOICES } ?: d.cfScanHours else d.cfScanHours,
+                edgeScans = o.obj("edgeScans")?.let { nets ->
+                    nets.entries.associate { (net, v) ->
+                        net to ((v as? JsonObject)?.entries?.mapNotNull { (id, r) -> (r as? JsonObject)?.let { id to EdgeScan.fromJson(it) } }?.toMap() ?: emptyMap())
+                    }
+                } ?: d.edgeScans,
             )
         }
     }

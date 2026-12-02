@@ -290,4 +290,24 @@
     <string name="speed_nothing">Test edilecek yeni bir şey yok.</string>
     <string name="speed_down">İndirme</string>
     <string name="speed_up">Yükleme</string>
+    <string name="cf_scan">Cloudflare IP taraması</string>
+    <string name="cf_scan_off">Kapalı</string>
+    <string name="cf_scan_hours">%1$d saatte bir</string>
+    <string name="cf_scan_hint">Cloudflare üzerinden geçen yollar için PTunnel, bulunduğunuz ağda çalışan uç adreslerinin bir listesini tutar (her ağın kendi listesi vardır: temiz adresler servis sağlayıcıya göre değişir). Bir adres ancak üzerinden gerçek trafik ya da kısa, sınırlı bir hız testi geçtiyse iyi sayılır; tek başına el sıkışma hiçbir şeyi kanıtlamaz. Bu sürede canlı trafik en iyi adresi doğrulamadıysa uygulama onu, sonra ikincisini dener; yalnızca ikisi de başarısız olursa yaklaşık 100 rastgele Cloudflare adresini (yaklaşık 1 MB) tarar ve en iyi beşini dener. Kullanılan adres sürekli başarısız olduğunda da saatte en fazla bir kez çalışır. Uygulama açıkken çalışır.</string>
+    <string name="cf_scan_now">Cloudflare IP\'lerini tara</string>
+    <string name="cf_scan_running">Cloudflare IP\'leri taranıyor…</string>
+    <string name="cf_scan_done">Çalışan Cloudflare IP\'li sunucular: %1$d</string>
+    <string name="cf_scan_none">Hiçbir sunucu Cloudflare kullanmıyor.</string>
+    <string name="edges_title">Cloudflare adresleri</string>
+    <string name="edges_in_use">kullanımda</string>
+    <string name="edges_how_live">canlı trafik</string>
+    <string name="edges_how_speed">hız testi</string>
+    <string name="edges_how_scan">tarama</string>
+    <string name="edges_verified">%1$s doğrulandı: %2$s</string>
+    <string name="edges_failed">Son kontrol çalışan bir adres bulamadı.</string>
+    <string name="edges_unverified">Henüz doğrulanmadı.</string>
+    <string name="age_now">az önce</string>
+    <string name="age_min">%1$d dk önce</string>
+    <string name="age_hour">%1$d sa önce</string>
+    <string name="age_day">%1$d g önce</string>
 </resources>

@@ -78,6 +78,9 @@ object Speeds {
     /** One test at a time: they would take each other's bandwidth. */
     private val gate = Mutex()
 
+    /** Runs [block] when no speed test is running, and keeps the others waiting: the edge checks measure one at a time too. */
+    suspend fun <T> exclusive(block: suspend () -> T): T = gate.withLock { block() }
+
     private fun put(id: String, r: SpeedResult) = _live.update { it + (id to r) }
     private fun drop(id: String) = _live.update { it - id }
 

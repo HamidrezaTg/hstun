@@ -18,7 +18,9 @@ import org.ptunnel.shared.core.ProxySession
 import org.ptunnel.shared.core.S
 import org.ptunnel.shared.core.Switcher
 import org.ptunnel.shared.data.Mode
+import org.ptunnel.shared.data.NetworkId
 import org.ptunnel.shared.data.Profile
+import org.ptunnel.shared.data.Wall
 import org.ptunnel.shared.data.connectJson
 import org.ptunnel.shared.data.ProxyCredentials
 
@@ -45,6 +47,8 @@ object Tunnel {
     fun init() {
         // the automatic switch to another path of a server restarts the tunnel without the screen
         Switcher.fallback = { start(it) }
+        Wall.nowMs = { System.currentTimeMillis() }
+        NetworkId.provider = { DesktopCore.networkId() }
         runCatching { DesktopCore.sysProxyRestore() }.onFailure { CoreState.addLog("system proxy restore: ${it.message}") }
         scope.launch {
             while (isActive) {

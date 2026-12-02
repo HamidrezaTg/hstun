@@ -84,6 +84,9 @@ object Core : CoreApi {
     override fun exitInfoFor(profileJson: String): JsonObject =
         runCatching { requireObject(Mobile.exitInfoFor(profileJson, protector)) }.getOrElse { errorObject(it.message) }
 
+    override fun cfScan(profileJson: String, mode: String, extra: String): JsonObject =
+        runCatching { requireObject(Mobile.cfScan(profileJson, mode, extra, protector)) }.getOrElse { errorObject(it.message) }
+
     override fun poolSetVisible(visible: Boolean) = Mobile.poolSetVisible(visible)
 
     override fun speedCancel() = Mobile.speedCancel()

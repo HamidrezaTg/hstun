@@ -50,6 +50,12 @@ object DesktopCore : CoreApi {
     override fun exitInfoFor(profileJson: String): JsonObject =
         runCatching { requireObject(s(lib.ptn_exit_info_for(profileJson))) }.getOrElse { errorObject(it.message) }
 
+    override fun cfScan(profileJson: String, mode: String, extra: String): JsonObject =
+        runCatching { requireObject(s(lib.ptn_cf_scan(profileJson, mode, extra))) }.getOrElse { errorObject(it.message) }
+
+    /** The network the computer is on: "gw:<hash of the default gateway>" or "default" (the stored Cloudflare edges are kept per network). */
+    fun networkId(): String = runCatching { s(lib.ptn_network_id()) }.getOrDefault("default")
+
     override fun poolSetVisible(visible: Boolean) = lib.ptn_pool_set_visible(if (visible) 1 else 0)
 
     override fun speedCancel() = lib.ptn_speed_cancel()

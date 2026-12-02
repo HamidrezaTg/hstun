@@ -158,6 +158,28 @@ subscription.
   within 15 s, the tunnel restarts on the next best path that was not tried yet (`Store.switchPath`, log line "Switched to http path"). Each path is
   tried once per outage; when all were tried it waits for a connect or the user. Unit-tested in `PathsTest`.
 
+## Cloudflare edge check
+
+For a path that goes through Cloudflare (its code has `connect` edges, or `mobile.CFScan(..., "check")` finds the server name resolving into
+Cloudflare's published ranges) the app keeps a list of edge addresses that work from the network the device is on, and uses it as the path's
+connect list (`Profile.coreJson`). A TLS handshake is not proof, so an edge counts as good only when something real went through it
+(`shared/.../data/EdgeScan.kt`, `EdgeScanner.kt`; tests `EdgesTest`):
+
+1. **Live traffic:** the core counts the bytes per connect edge (`edges` in `Stats()`); the stored best edge that carried 5 MB at an average of
+   at least 1 Mbit/s over the seconds it was active is verified, no test.
+2. **Scheduled check** (Settings > Advanced > "Cloudflare IP scan": Off, 24 h, 48 h; default 24 h; while the app is open) of a path not verified in
+   that period: a speed test through the best stored edge (capped by "Data per speed test"; a pass is down and up both above 1 Mbit/s,
+   `EdgePass.MIN_MBIT`), then through the second one. If one passes, that is all.
+3. **Only if both fail:** handshake-rank the remaining stored edges and speed-test the best; if none passes, discovery (`mobile.CFScan "scan"`:
+   handshake scan of the path's own and stored edges plus 100 random addresses from `internal/cfedge/ips-v4.txt`, about 1 MB and 30 s, 16 at once),
+   then speed-test the top 5 and keep those that pass (best first). If none passes the old list stays and the failure is recorded.
+   "Scan now" in the Servers menu runs step 3 directly; "Ping all" only re-ranks the own and stored edges (no random addresses).
+4. The same sequence runs at once, at most once an hour per path, when the active path keeps failing during use.
+
+Results are stored per network (`NetworkId`: Android `wifi:<hash of the SSID, else of the router address>`, `cell:<carrier>`, `eth`; desktop
+`gw:<hash of the default gateway>` or `default`), because clean addresses differ between ISPs. The path's edit screen shows the edges, the one in
+use, and when and how the list was last verified.
+
 ## Pool mode in this version
 
 The pool code stays but is hidden: `Features.POOL` (`shared/.../data/Features.kt`) is `false`, which removes the pool rows from Quick settings and

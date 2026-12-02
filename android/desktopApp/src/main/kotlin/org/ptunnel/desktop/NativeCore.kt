@@ -32,6 +32,8 @@ interface CoreLib : Library {
     fun ptn_parse_pair(code: String): Pointer
     fun ptn_fetch_sub(url: String): Pointer
     fun ptn_scan_edges(profile: String, addrs: String): Pointer
+    fun ptn_cf_scan(profile: String, mode: String, extra: String): Pointer
+    fun ptn_network_id(): Pointer
     fun ptn_log_poll(): Pointer
     fun ptn_sysproxy_set(httpAddr: String, socksAddr: String): Pointer
     fun ptn_sysproxy_restore(): Pointer

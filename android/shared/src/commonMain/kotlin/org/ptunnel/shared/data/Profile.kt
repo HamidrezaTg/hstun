@@ -75,14 +75,17 @@ data class Profile(
     /**
      * The profile JSON the Go core reads (mobile/mobile.go); [creds] are the SOCKS5's for this session: the proxy mode's
      * own, or in VPN mode the core's internal SOCKS5 (random port, these credentials) that the update check goes through.
-     * [speedBytes] (> 0, for the speed test) caps the data of the whole test, both directions together.
+     * [speedBytes] (> 0, for the speed test) caps the data of the whole test, both directions together. The connect list is the
+     * Cloudflare edges stored for this path on the network the device is on ([storedEdges] = false: not those, for the edge scan itself),
+     * else the profile's own; [connectOverride] replaces it (a test through one edge, a scan of given ones).
      */
-    fun coreJson(creds: ProxyCredentials? = null, speedBytes: Long = 0): String = buildJsonObject {
+    fun coreJson(creds: ProxyCredentials? = null, speedBytes: Long = 0, connectOverride: String? = null, storedEdges: Boolean = true): String = buildJsonObject {
         put("code", code)
         if (carrier.isNotEmpty()) put("carrier", carrier)
         if (fingerprint.isNotEmpty()) put("fingerprint", fingerprint)
         if (padding.isNotEmpty()) put("padding", padding)
-        if (connect.isNotEmpty()) put("connect", connect)
+        val edges = connectOverride ?: (if (storedEdges) Settings.current().storedEdges(NetworkId.current(), id).joinToString(",") else "").ifEmpty { connect }
+        if (edges.isNotEmpty()) put("connect", edges)
         if (speedBytes > 0) put("speed_bytes", speedBytes)
         if (dns.isNotEmpty()) put("dns", dns)
         if (mode == Mode.PROXY) put("proxy_listen", "127.0.0.1:$proxyPort")

@@ -290,4 +290,24 @@
     <string name="speed_nothing">لا جديد لاختباره.</string>
     <string name="speed_down">تنزيل</string>
     <string name="speed_up">رفع</string>
+    <string name="cf_scan">فحص عناوين Cloudflare</string>
+    <string name="cf_scan_off">متوقف</string>
+    <string name="cf_scan_hours">كل %1$d ساعة</string>
+    <string name="cf_scan_hint">للمسارات التي تمر عبر Cloudflare يحتفظ PTunnel بقائمة عناوين حافة تعمل من الشبكة التي تتصل بها (لكل شبكة قائمتها: العناوين السليمة تختلف بين مزودي الخدمة). لا يُعدّ العنوان جيدًا إلا إذا مرّت عبره حركة مرور حقيقية أو اختبار سرعة قصير محدود، فالمصافحة وحدها لا تثبت شيئًا. إذا لم تثبت حركة المرور الحية أفضل عنوان في هذه الفترة يختبره التطبيق ثم الثاني؛ وفقط إذا فشل الاثنان يفحص نحو 100 عنوان عشوائي من Cloudflare (نحو 1 ميغابايت) ويختبر أفضل خمسة. ويعمل أيضًا مرة في الساعة على الأكثر عندما يفشل العنوان المستخدم باستمرار. يعمل أثناء فتح التطبيق.</string>
+    <string name="cf_scan_now">فحص عناوين Cloudflare الآن</string>
+    <string name="cf_scan_running">جارٍ فحص عناوين Cloudflare…</string>
+    <string name="cf_scan_done">الخوادم ذات عناوين Cloudflare العاملة: %1$d</string>
+    <string name="cf_scan_none">لا يستخدم أي خادم Cloudflare.</string>
+    <string name="edges_title">عناوين Cloudflare</string>
+    <string name="edges_in_use">قيد الاستخدام</string>
+    <string name="edges_how_live">حركة مرور حية</string>
+    <string name="edges_how_speed">اختبار سرعة</string>
+    <string name="edges_how_scan">فحص</string>
+    <string name="edges_verified">تم التحقق %1$s عبر %2$s</string>
+    <string name="edges_failed">لم يجد آخر فحص عنوانًا يعمل.</string>
+    <string name="edges_unverified">لم يتم التحقق بعد.</string>
+    <string name="age_now">الآن</string>
+    <string name="age_min">قبل %1$d دقيقة</string>
+    <string name="age_hour">قبل %1$d ساعة</string>
+    <string name="age_day">قبل %1$d يومًا</string>
 </resources>

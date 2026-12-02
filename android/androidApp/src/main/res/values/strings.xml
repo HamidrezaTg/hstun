@@ -290,4 +290,24 @@
     <string name="speed_nothing">Nothing new to test.</string>
     <string name="speed_down">Download</string>
     <string name="speed_up">Upload</string>
+    <string name="cf_scan">Cloudflare IP scan</string>
+    <string name="cf_scan_off">Off</string>
+    <string name="cf_scan_hours">Every %1$d hours</string>
+    <string name="cf_scan_hint">For paths that go through Cloudflare, PTunnel keeps a list of edge addresses that work from the network you are on (each network has its own list: clean addresses differ between ISPs). An address counts as good only when real traffic or a short capped speed test went through it, because a handshake alone proves nothing. If live traffic did not already prove the best address in this period, the app tests it, then the second one; only if both fail does it scan about 100 random Cloudflare addresses (about 1 MB) and test the best five. It also runs, at most once an hour, when the address in use keeps failing. It runs while the app is open.</string>
+    <string name="cf_scan_now">Scan Cloudflare IPs</string>
+    <string name="cf_scan_running">Scanning Cloudflare IPs…</string>
+    <string name="cf_scan_done">Servers with working Cloudflare IPs: %1$d</string>
+    <string name="cf_scan_none">No server uses Cloudflare.</string>
+    <string name="edges_title">Cloudflare addresses</string>
+    <string name="edges_in_use">in use</string>
+    <string name="edges_how_live">live traffic</string>
+    <string name="edges_how_speed">a speed test</string>
+    <string name="edges_how_scan">a scan</string>
+    <string name="edges_verified">Verified %1$s by %2$s</string>
+    <string name="edges_failed">The last check found no working address.</string>
+    <string name="edges_unverified">Not verified yet.</string>
+    <string name="age_now">just now</string>
+    <string name="age_min">%1$d min ago</string>
+    <string name="age_hour">%1$d h ago</string>
+    <string name="age_day">%1$d d ago</string>
 </resources>

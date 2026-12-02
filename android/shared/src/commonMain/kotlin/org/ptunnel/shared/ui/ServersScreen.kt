@@ -73,6 +73,7 @@ import org.ptunnel.shared.core.S
 import org.ptunnel.shared.core.TunnelControl
 import org.ptunnel.shared.core.ltr
 import org.ptunnel.shared.core.str
+import org.ptunnel.shared.data.EdgeScanner
 import org.ptunnel.shared.data.ExitFinder
 import org.ptunnel.shared.data.Features
 import org.ptunnel.shared.data.ServerGroup
@@ -140,6 +141,7 @@ fun ProfilesScreen(
     val vpnAlive by AppState.vpnAlive.collectAsState()
     val proxyAlive by AppState.proxyAlive.collectAsState()
     val exitProgress by ExitFinder.progress.collectAsState()
+    val edgeBusy by EdgeScanner.busy.collectAsState()
     val busySubs by Subs.busy.collectAsState()
     val alive = vpnAlive || proxyAlive
     var query by remember { mutableStateOf("") }
@@ -198,6 +200,17 @@ fun ProfilesScreen(
             } finally {
                 busy = false
             }
+            // "Ping all" also re-ranks the own and stored Cloudflare edges of the paths (no random discovery)
+            EdgeScanner.rankAll(pf, list)
+        }
+    }
+
+    /** "Scan Cloudflare IPs": the full check of every path that goes through Cloudflare, now. */
+    fun scanEdges() {
+        if (anyBusy || edgeBusy) return
+        scope.launch {
+            val n = EdgeScanner.scanAll(pf)
+            snack.showSnackbar(if (n < 0) S.get("cf_scan_none") else S.get("cf_scan_done", n))
         }
     }
 
@@ -349,6 +362,7 @@ fun ProfilesScreen(
                             DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
                                 DropdownMenuItem(text = { Text(str("test_all")) }, enabled = !anyBusy && usable.isNotEmpty(), onClick = { moreMenu = false; testAll() })
                                 DropdownMenuItem(text = { Text(str("speed_test_all")) }, enabled = !anyBusy && usable.isNotEmpty(), onClick = { moreMenu = false; speedAll() })
+                                DropdownMenuItem(text = { Text(str("cf_scan_now")) }, enabled = !anyBusy && !edgeBusy && usable.isNotEmpty(), onClick = { moreMenu = false; scanEdges() })
                                 DropdownMenuItem(text = { Text(str("speed_test_again")) }, enabled = !anyBusy && usable.isNotEmpty(), onClick = { moreMenu = false; speedAll(force = true) })
                                 if (subs.isNotEmpty()) DropdownMenuItem(text = { Text(str("subs_update_all")) }, onClick = { moreMenu = false; updateSubscriptions() })
                                 if (Features.POOL) DropdownMenuItem(
@@ -392,6 +406,10 @@ fun ProfilesScreen(
                     Text(str("pool_finding", minOf(finding.first + 1, finding.second), finding.second), style = MaterialTheme.typography.bodyMedium)
                 }
                 busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                edgeBusy -> Column(Modifier.fillMaxWidth()) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(str("cf_scan_running"), Modifier.padding(horizontal = Space.l, vertical = Space.xs), style = MaterialTheme.typography.bodySmall)
+                }
             }
             if (profiles.isEmpty()) {
                 Column(Modifier.fillMaxWidth().padding(Space.xl), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.m)) {

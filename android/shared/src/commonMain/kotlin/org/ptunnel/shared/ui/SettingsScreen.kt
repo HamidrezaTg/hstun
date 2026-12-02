@@ -7,6 +7,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Autorenew
@@ -136,11 +137,15 @@ fun ConnectionSettings(modifier: Modifier, autoConnectHint: String, modeInfo: St
     }
 }
 
-/** Advanced: how many servers and how much data a speed test uses, and the local proxy's port and password. */
+/** Advanced: the Cloudflare IP scan, how many servers and how much data a speed test uses, and the local proxy's port and password. */
 @Composable
 fun AdvancedSettings(modifier: Modifier) {
     val s by Settings.state.collectAsState()
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        ChoiceSetting(
+            Icons.Filled.Cloud, str("cf_scan"), s.cfScanHours.toString(),
+            AppSettings.CF_SCAN_CHOICES.map { it.toString() to str(if (it == 0) "cf_scan_off" else "cf_scan_hours", it) }, info = str("cf_scan_hint"),
+        ) { v -> Settings.update { it.copy(cfScanHours = v.toIntOrNull() ?: it.cfScanHours) } }
         TextSetting(
             Icons.Filled.Speed, str("speed_servers"), value = s.speedServers.toString(), shown = s.speedServers.toString(),
             info = str("speed_servers_hint"), placeholder = AppSettings.DEFAULT_SPEED_SERVERS.toString(), numeric = true,
