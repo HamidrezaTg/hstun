@@ -1,0 +1,1 @@
+New look: one-screen Home with quick settings (VPN or proxy, pool, Iran sites direct), one + button for every link, code or subscription, a cleaner server list with tabs per subscription, settings in short pages with (i) for details, About inside Settings. Ping of VLESS/VMess/Trojan servers now shows the real delay (like v2rayNG). Pools group by exit country.
