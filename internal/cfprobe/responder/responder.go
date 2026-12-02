@@ -148,7 +148,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.leave(st)
-	op := strings.TrimPrefix(r.URL.Path, h.cfg.Prefix+"/")
+	// the op is the first path segment without an extension: down, down.js and
+	// down/x/y.png are the same endpoint, so the client can vary the URL shape
+	op, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, h.cfg.Prefix+"/"), "/")
+	op, _, _ = strings.Cut(op, ".")
 	q := r.URL.Query()
 	id := q.Get("id")
 	if len(id) > 32 {
