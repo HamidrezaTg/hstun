@@ -32,6 +32,18 @@ func TestSpeedTestMeasuresBothDirections(t *testing.T) {
 	}
 }
 
+// "speed_bytes" caps the data of the whole test; a small cap still gives a figure.
+func TestSpeedTestWithAByteCap(t *testing.T) {
+	code := exitFor(t)
+	var r speedAnswer
+	if err := json.Unmarshal([]byte(SpeedTest(profileJSON(t, map[string]any{"code": code, "speed_bytes": 512 << 10}), nil)), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Error != "" || !r.OK || r.DownMbit <= 0 || r.UpMbit <= 0 {
+		t.Fatalf("speed test with a cap: %+v", r)
+	}
+}
+
 func TestSpeedTestErrors(t *testing.T) {
 	var r speedAnswer
 	if err := json.Unmarshal([]byte(SpeedTest(`{"code":"x"}`, nil)), &r); err != nil || r.Error == "" || r.OK {

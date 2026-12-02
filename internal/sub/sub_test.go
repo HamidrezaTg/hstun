@@ -3,6 +3,7 @@ package sub
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -36,21 +37,46 @@ func vmessLink(ps string) string {
 	return "vmess://" + base64.StdEncoding.EncodeToString([]byte(j))
 }
 
-func xuiLines(t testing.TB) []string {
+// foreignLines are what other panels list: PTunnel refuses a subscription that has any of them.
+func foreignLines() []string {
 	return []string{
 		"vless://" + uuid1 + "@cdn.example.com:443?type=ws&security=tls&path=%2Fws&sni=cdn.example.com#Berlin-user1",
 		"trojan://pa55word@tj.example.com:443?security=tls#Trojan%20One",
 		vmessLink("Vmess One"),
 		"ss://" + base64.RawURLEncoding.EncodeToString([]byte("aes-256-gcm:sspass")) + "@ss.example.com:8388#SS%20One",
-		"ss://" + base64.StdEncoding.EncodeToString([]byte("chacha20-ietf-poly1305:legacy@old.example.com:8389")) + "#Legacy",
 		"hysteria2://hy-pass@hy.example.com:443/?sni=hy.example.com#Hy2",
 		"tuic://" + uuid1 + ":tpass@tu.example.com:443?congestion_control=bbr#Tuic",
-		hstunLine(t, "ex.example.org:443", user1, "Paris پاریس"),
+	}
+}
+
+// hstunLines are three paths to one server and one other server, as the hsub server lists them.
+func hstunLines(t testing.TB) []string {
+	t.Helper()
+	path := func(server, carrier, connect, name string) string {
+		c := &pair.Code{Server: server, Carrier: carrier, TLS: "system", Secret: secret, User: user1, Connect: connect}
+		l, err := pair.Line(c.String(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	other := &pair.Code{Server: "other.example.org:443", Carrier: "ws", TLS: "system", Secret: strings.Repeat("ab", 32)}
+	ol, err := pair.Line(other.String(), "Other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []string{
+		path("ex.example.org:443", "ws", "", "Paris ws"),
+		path("ex.example.org:443", "http", "", "Paris http"),
+		path("cf.example.org:443", "chunk", "104.16.1.1:443,104.16.2.2:443", "Paris پاریس"),
+		ol,
 	}
 }
 
 func TestParseForms(t *testing.T) {
-	lines := xuiLines(t)
+	lines := hstunLines(t)
+	pairCode := &pair.Code{Server: "pc.example.org:443", Carrier: "ws", TLS: "system", Secret: secret}
+	lines = append(lines, pairCode.String()) // a bare pair code is an entry too
 	plain := strings.Join(lines, "\n") + "\n"
 	std := base64.StdEncoding.EncodeToString([]byte(plain))
 	wrapped := ""
@@ -74,29 +100,72 @@ func TestParseForms(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(r.Entries) != len(lines) || r.Skipped != 0 {
-				t.Fatalf("entries %d skipped %d", len(r.Entries), r.Skipped)
+			if len(r.Entries) != len(lines) || r.Skipped != 0 || r.Foreign != 0 {
+				t.Fatalf("entries %d skipped %d foreign %d", len(r.Entries), r.Skipped, r.Foreign)
 			}
-			want := []struct{ kind, name, key string }{
-				{"xray", "Berlin-user1", "vless://" + uuid1 + "@cdn.example.com:443"},
-				{"xray", "Trojan One", "trojan://pa55word@tj.example.com:443"},
-				{"xray", "Vmess One", "vmess://" + uuid2 + "@vm.example.com:443"},
-				{"xray", "SS One", "ss://sspass@ss.example.com:8388"},
-				{"xray", "Legacy", "ss://legacy@old.example.com:8389"},
-				{"xray", "Hy2", "hysteria2://hy-pass@hy.example.com:443"},
-				{"xray", "Tuic", "tuic://" + uuid1 + "@tu.example.com:443"},
-				{"hstun", "Paris پاریس", "hstun:ex.example.org:443|chunk|" + keyID(t)},
+			id := keyID(t)
+			want := []struct{ name, key string }{
+				{"Paris ws", "hstun:ex.example.org:443|ws|" + id},
+				{"Paris http", "hstun:ex.example.org:443|http|" + id},
+				{"Paris پاریس", "hstun:cf.example.org:443|chunk|" + id + "|104.16.1.1:443,104.16.2.2:443"},
+				{"Other", "hstun:other.example.org:443|ws|-"},
+				{"", "hstun:pc.example.org:443|ws|-"},
 			}
 			for i, w := range want {
 				e := r.Entries[i]
-				if e.Kind != w.kind || e.Name != w.name || e.Key != w.key {
+				if e.Kind != "hstun" || e.Name != w.name || e.Key != w.key {
 					t.Errorf("entry %d: %+v want %+v", i, e, w)
 				}
 				if e.Raw != lines[i] {
 					t.Errorf("entry %d raw %q", i, e.Raw)
 				}
 			}
+			// the three paths of one user and exit share a group, the others do not
+			g := r.Entries[0].Group
+			if g == "" || r.Entries[1].Group != g || r.Entries[2].Group != g || r.Entries[3].Group == g || r.Entries[4].Group == g || r.Entries[3].Group == r.Entries[4].Group {
+				t.Errorf("groups: %q %q %q %q %q", g, r.Entries[1].Group, r.Entries[2].Group, r.Entries[3].Group, r.Entries[4].Group)
+			}
 		})
+	}
+}
+
+// Any foreign entry refuses the subscription with a *ForeignError, whatever the form, but the hstun entries are still read.
+func TestForeignEntriesRefuse(t *testing.T) {
+	hl := hstunLines(t)
+	for _, fl := range foreignLines() {
+		body := strings.Join(append([]string{hl[0], fl}, hl[1:]...), "\n")
+		for name, b := range map[string]string{"plain": body, "base64": base64.StdEncoding.EncodeToString([]byte(body))} {
+			r, err := Parse([]byte(b), nil)
+			var fe *ForeignError
+			if !errors.As(err, &fe) || !errors.Is(err, ErrForeign) || fe.Count != 1 {
+				t.Fatalf("%s %.20s: %v", name, fl, err)
+			}
+			if len(r.Entries) != len(hl) || r.Foreign != 1 {
+				t.Fatalf("%s: %d entries, %d foreign", name, len(r.Entries), r.Foreign)
+			}
+		}
+	}
+	// only foreign lines: still the foreign error, not "no servers"
+	_, err := Parse([]byte(strings.Join(foreignLines(), "\n")), nil)
+	var fe *ForeignError
+	if !errors.As(err, &fe) || fe.Count != 6 || len(fe.Schemes) != 6 || fe.Schemes[0] != "hysteria2" {
+		t.Fatalf("%v", err)
+	}
+	if errors.Is(err, ErrNoEntries) {
+		t.Fatal("foreign is not 'no entries'")
+	}
+	// a JSON Xray config (one object, or the 3x-ui array) is foreign too
+	for _, js := range []string{xuiJSON, `{"remarks":"One","outbounds":[{"protocol":"vless"}]}`} {
+		if _, err := Parse([]byte(js), nil); !errors.Is(err, ErrForeign) {
+			t.Fatalf("json: %v", err)
+		}
+	}
+	if _, err := Parse([]byte(base64.StdEncoding.EncodeToString([]byte(xuiJSON))), nil); !errors.Is(err, ErrForeign) {
+		t.Fatalf("base64 json: %v", err)
+	}
+	// JSON that is no Xray config is just unusable
+	if _, err := Parse([]byte(`[{"a":1}]`), nil); !errors.Is(err, ErrNoEntries) {
+		t.Fatalf("%v", err)
 	}
 }
 
@@ -106,6 +175,16 @@ func keyID(t testing.TB) string {
 		t.Fatal(err)
 	}
 	return strings.TrimPrefix(hstunKey(c), "hstun:ex.example.org:443|chunk|")
+}
+
+func TestGroupIDIgnoresPathAndName(t *testing.T) {
+	a, _ := pair.Parse(hstunLine(t, "a.example.org:443", user1, "x"))
+	b, _ := pair.Parse(hstunLine(t, "b.example.org:443", user1, "y"))
+	b.Carrier, b.Connect = "ws", "1.2.3.4:443"
+	n, _ := pair.Parse(hstunLine(t, "a.example.org:443", "", "x"))
+	if a.GroupID() == "" || a.GroupID() != b.GroupID() || a.GroupID() == n.GroupID() || strings.Contains(a.GroupID(), secret[:8]) {
+		t.Fatalf("%q %q %q", a.GroupID(), b.GroupID(), n.GroupID())
+	}
 }
 
 func TestHstunKeyIgnoresSecretAndName(t *testing.T) {
@@ -134,7 +213,7 @@ func TestXUIHeaders(t *testing.T) {
 	h.Set("Subscription-Userinfo", "upload=1024; download=2048; total=10737418240; expire=1767225600")
 	h.Set("Support-Url", "https://t.me/support")
 	h.Set("Profile-Web-Page-Url", "javascript:alert(1)")
-	r, err := Parse([]byte(strings.Join(xuiLines(t), "\n")), h)
+	r, err := Parse([]byte(strings.Join(hstunLines(t), "\n")), h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,56 +300,23 @@ const xuiJSON = `[
  "garbage"
 ]`
 
-func TestJSONSub(t *testing.T) {
-	r, err := Parse([]byte(xuiJSON), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(r.Entries) != 4 || r.Skipped != 2 {
-		t.Fatalf("%d entries, %d skipped", len(r.Entries), r.Skipped)
-	}
-	wantKeys := []string{"vless://" + uuid1 + "@cdn.example.com:443", "trojan://pw@tj.example.com:443", "vless://" + uuid2 + "@flat.example.com:8443"}
-	for i, k := range wantKeys {
-		if r.Entries[i].Key != k || r.Entries[i].Kind != "xray" {
-			t.Errorf("%d: %+v", i, r.Entries[i])
-		}
-	}
-	if r.Entries[0].Name != "Berlin-user1" || !strings.Contains(r.Entries[0].Raw, `"protocol":"vless"`) {
-		t.Fatalf("%+v", r.Entries[0])
-	}
-	if !strings.HasPrefix(r.Entries[3].Key, "xray-json:") {
-		t.Fatalf("fallback key %q", r.Entries[3].Key)
-	}
-	// one object, and base64 of a JSON array
-	one, err := Parse([]byte(`{"remarks":"One","outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"a","port":1,"users":[{"id":"u"}]}]}}]}`), nil)
-	if err != nil || len(one.Entries) != 1 || one.Entries[0].Key != "vless://u@a:1" {
-		t.Fatalf("%v %+v", err, one)
-	}
-	b, err := Parse([]byte(base64.StdEncoding.EncodeToString([]byte(xuiJSON))), nil)
-	if err != nil || len(b.Entries) != 4 {
-		t.Fatalf("base64 json: %v %+v", err, b)
-	}
-}
-
 func TestSkippedAndDuplicates(t *testing.T) {
 	good := hstunLine(t, "a.example.org:443", "", "a")
 	body := strings.Join([]string{
 		good, good, // duplicate key
-		"http://example.com/not-a-proxy",
-		"vless://",
-		"vmess://not-base64!!",
-		"vmess://" + base64.StdEncoding.EncodeToString([]byte("not json")),
-		"ss://nothing",
 		"hstun://AAAA#broken",
 		"hstun://" + strings.Repeat("A", 10),
+		"hstun-pair:AAAA",
+		"https://example.com/info",
 		"just words",
-		"vless://" + uuid1 + "@ok.example.com:443#fine",
+		`<a href="https://example.com/login">Login</a>`,
+		hstunLine(t, "b.example.org:443", "", "b"),
 	}, "\n")
 	r, err := Parse([]byte(body), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Entries) != 2 || r.Skipped != 9 {
+	if len(r.Entries) != 2 || r.Skipped != 7 || r.Foreign != 0 {
 		t.Fatalf("%d entries, %d skipped: %+v", len(r.Entries), r.Skipped, r.Entries)
 	}
 }
@@ -284,6 +330,7 @@ func TestBrokenInput(t *testing.T) {
 		"base64 junk":  "aGVsbG8gd29ybGQ=",
 		"base64 bytes": base64.StdEncoding.EncodeToString([]byte{0xff, 0xfe, 0x00, 0x01}),
 		"truncated":    `[{"outbounds":[{"protocol":"vless"`,
+		"bare scheme":  "https://example.com/not-a-proxy",
 		"json empty":   `[]`,
 		"json null":    `null`,
 		"number":       `123`,
@@ -302,10 +349,9 @@ func TestCaps(t *testing.T) {
 	if _, err := Parse(make([]byte, MaxBody+1), nil); err == nil || !strings.Contains(err.Error(), "larger") {
 		t.Fatalf("oversize: %v", err)
 	}
-	line := "vless://" + uuid1 + "@h%d.example.com:443#n"
 	var b strings.Builder
 	for i := 0; i < MaxEntries+50; i++ {
-		fmt.Fprintf(&b, line+"\n", i)
+		fmt.Fprintf(&b, "%s\n", hstunLine(t, fmt.Sprintf("h%d.example.org:443", i), "", "n"))
 	}
 	r, err := Parse([]byte(b.String()), nil)
 	if err != nil || len(r.Entries) != MaxEntries || r.Skipped != 50 {
@@ -326,7 +372,7 @@ func TestCaps(t *testing.T) {
 }
 
 func TestFetch(t *testing.T) {
-	body := base64.StdEncoding.EncodeToString([]byte(strings.Join(xuiLines(t), "\n")))
+	body := base64.StdEncoding.EncodeToString([]byte(strings.Join(hstunLines(t), "\n")))
 	var gotUA string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotUA = r.Header.Get("User-Agent")
@@ -356,13 +402,13 @@ func TestFetch(t *testing.T) {
 	defer func() { UserAgent = old }()
 
 	r, err := Fetch(context.Background(), srv.Client(), srv.URL+"/sub/token")
-	if err != nil || len(r.Entries) != 8 || r.Interval != 24*time.Hour || r.Userinfo == nil || r.Userinfo.Total != 3 {
+	if err != nil || len(r.Entries) != 4 || r.Interval != 24*time.Hour || r.Userinfo == nil || r.Userinfo.Total != 3 {
 		t.Fatalf("%v %+v", err, r)
 	}
 	if gotUA != "PTunnel/9.9" {
 		t.Fatalf("user agent %q", gotUA)
 	}
-	if r, err := Fetch(context.Background(), nil, srv.URL+"/redir"); err != nil || len(r.Entries) != 8 {
+	if r, err := Fetch(context.Background(), nil, srv.URL+"/redir"); err != nil || len(r.Entries) != 4 {
 		t.Fatalf("redirect: %v", err)
 	}
 	for path, want := range map[string]string{"/ftp": "non-http", "/big": "larger", "/nope": "HTTP 403"} {

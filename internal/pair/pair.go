@@ -6,6 +6,7 @@
 package pair
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -217,6 +218,18 @@ func (c *Code) String() string {
 		fmt.Fprintf(&b, "connect=%s\n", c.Connect)
 	}
 	return prefix + base64.StdEncoding.EncodeToString([]byte(b.String()))
+}
+
+// GroupID names the exit and user a code belongs to: the same for every line of one user's subscription that
+// reaches the same exit (whatever the carrier, server address or connect edges), different for another user or exit.
+// It is a hash of the secret and the user token, 16 hex characters, so it can be stored and shown without leaking
+// the secret. A join code (no secret) has none: "".
+func (c *Code) GroupID() string {
+	if c.Secret == "" {
+		return ""
+	}
+	h := sha256.Sum256([]byte("hstun-group\x00" + strings.ToLower(c.Secret) + "\x00" + strings.ToLower(c.User)))
+	return hex.EncodeToString(h[:8])
 }
 
 // Join returns the code without the secret.

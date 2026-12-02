@@ -58,12 +58,6 @@ func start(profileJSON string, open tunOpener, prot Protector) error {
 			return err
 		}
 		up, what = pl, fmt.Sprintf("pool of %d (hot %d)", len(p.Pool.Members), pl.hot)
-	} else if p.isXray() {
-		xu, err := newXrayUpstream(p, prot, log)
-		if err != nil {
-			return err
-		}
-		up, what = xu, "xray "+xu.meta.Protocol+"/"+xu.meta.Transport
 	} else {
 		cfg, err := buildClientConfig(p)
 		if err != nil {

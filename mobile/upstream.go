@@ -11,9 +11,9 @@ import (
 	"hstun/internal/tun"
 )
 
-// upstream is what a running tunnel sends its streams to: an hstun exit (client.Client) or an embedded Xray
-// core (xrayUpstream). The VPN mode's packet stack, the local SOCKS5 proxy, the DNS answers and the app's
-// lookups (exit IP, subscriptions) all go through it, so a profile of either kind behaves the same.
+// upstream is what a running tunnel sends its streams to: an hstun exit (client.Client) or a pool of them.
+// The VPN mode's packet stack, the local SOCKS5 proxy, the DNS answers and the app's lookups (exit IP,
+// subscriptions) all go through it.
 type upstream interface {
 	// Dial opens a TCP connection to addr ("host:port") through the tunnel.
 	Dial(ctx context.Context, addr string) (net.Conn, error)
@@ -29,6 +29,13 @@ type upstream interface {
 	FillStats(out map[string]any)
 	// Run blocks until ctx is cancelled and the upstream has shut down.
 	Run(ctx context.Context)
+}
+
+// stopUpstream releases what a started upstream holds when it never ran (Run closes the rest itself).
+func stopUpstream(up upstream) {
+	if pl, ok := up.(*Pool); ok && pl.proxy != nil {
+		_ = pl.proxy.l.Close()
+	}
 }
 
 // hstunUpstream is an hstun exit.

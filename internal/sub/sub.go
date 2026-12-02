@@ -1,23 +1,20 @@
-// Package sub reads subscriptions: a URL that lists exits (and other proxy
-// servers) the way v2rayNG, Hiddify and 3x-ui panels serve them.
+// Package sub reads subscriptions: a URL that lists PTunnel (hstun) servers.
 //
 // A body is one of: base64 (standard or URL-safe, padded or not, with or
-// without line breaks) of newline-separated share lines; the lines
-// themselves; a JSON array of Xray configs (the 3x-ui JSON subscription); or
-// one JSON object. The metadata (title, update interval, usage, links) comes
-// from the HTTP headers, or from "#key: value" lines in the body when the
-// headers are missing. hstun share lines (hstun://<pair body>#name, see
-// package pair) are the entries of an hstun exit; Xray links and configs are
-// run by the embedded Xray core (packages xlink and xrun) when it can, else the
-// app keeps them greyed out.
+// without line breaks) of newline-separated lines; the lines themselves. The
+// metadata (title, update interval, usage, links) comes from the HTTP headers,
+// or from "#key: value" lines in the body when the headers are missing. The
+// entries are hstun share lines (hstun://<pair body>#name, see package pair) or
+// pair codes (hstun-pair:...), one per line. Anything else that looks like an
+// entry (vless://, vmess://, trojan://, ss://, other schemes, a JSON Xray
+// config) is foreign: Parse still reads the hstun entries but returns a
+// *ForeignError, and the app refuses such a subscription as a whole.
 package sub
 
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +22,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +41,6 @@ const (
 	FetchTimeout = 15 * time.Second
 
 	KindHstun = "hstun"
-	KindXray  = "xray"
 )
 
 // UserAgent is sent by Fetch. Panels such as 3x-ui answer unknown agents
@@ -52,10 +49,12 @@ var UserAgent = "PTunnel/dev"
 
 // Entry is one server of a subscription.
 type Entry struct {
-	Kind string `json:"kind"` // hstun or xray
-	// Raw is the share line, or for a JSON config one object re-marshalled.
+	Kind string `json:"kind"` // always hstun
+	// Raw is the share line or the pair code.
 	Raw  string `json:"raw"`
 	Name string `json:"name"`
+	// Group names the exit and user (pair.Code.GroupID): entries with the same group are paths to one server.
+	Group string `json:"group"`
 	// Key identifies the server across refreshes (not the name, which edits change).
 	Key string `json:"key"`
 }
@@ -72,8 +71,11 @@ type Userinfo struct {
 // Result is a parsed subscription.
 type Result struct {
 	Entries []Entry
-	// Skipped counts lines and configs that were not understood (or were duplicates, or past MaxEntries).
+	// Skipped counts lines that were not understood (or were duplicates, or past MaxEntries).
 	Skipped int
+	// Foreign counts entries that are not hstun ones (vless://, vmess://, JSON configs, ...); Parse also returns
+	// a *ForeignError when it is not 0.
+	Foreign int
 	Title   string
 	// Interval is the update interval the provider asks for (0 = not said).
 	Interval   time.Duration
@@ -87,6 +89,23 @@ type Result struct {
 // to delete everything.
 var ErrNoEntries = errors.New("sub: no servers found in the subscription")
 
+// ErrForeign is what errors.Is says of a *ForeignError.
+var ErrForeign = errors.New("sub: the subscription has links PTunnel can't use")
+
+// ForeignError is returned by Parse when the body has entries that are not hstun lines or pair codes. The Result
+// returned with it still holds the hstun entries, but a caller should not use any of them.
+type ForeignError struct {
+	Count   int
+	Schemes []string // sorted, lower case ("json" for a JSON config)
+}
+
+func (e *ForeignError) Error() string {
+	return fmt.Sprintf("sub: the subscription has %d link(s) PTunnel can't use (%s)", e.Count, strings.Join(e.Schemes, ", "))
+}
+
+// Is makes errors.Is(err, ErrForeign) true.
+func (e *ForeignError) Is(target error) bool { return target == ErrForeign }
+
 var commentHeader = regexp.MustCompile(`^#\s*([A-Za-z][A-Za-z-]*)\s*:\s*(.*)$`)
 
 // Parse reads a subscription body; headers may be nil.
@@ -98,13 +117,22 @@ func Parse(body []byte, headers http.Header) (Result, error) {
 	body = bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))
 	meta := http.Header{}
 	text := decodeBody(body)
+	var foreign map[string]bool
 	if isJSON(text) {
-		parseJSON(text, &res)
+		foreign = parseJSON(text, &res)
 	} else {
-		parseLines(text, &res, meta)
+		foreign = parseLines(text, &res, meta)
 	}
 	h := mergeHeaders(headers, meta)
 	applyHeaders(&res, h)
+	if res.Foreign > 0 {
+		fe := &ForeignError{Count: res.Foreign}
+		for k := range foreign {
+			fe.Schemes = append(fe.Schemes, k)
+		}
+		sort.Strings(fe.Schemes)
+		return res, fe
+	}
 	if len(res.Entries) == 0 {
 		return res, ErrNoEntries
 	}
@@ -158,8 +186,12 @@ func (c *collector) add(e Entry) {
 	}
 }
 
-func parseLines(text []byte, res *Result, meta http.Header) {
+// schemeRe is what a share line starts with: a URL scheme and "://".
+var schemeRe = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*)://`)
+
+func parseLines(text []byte, res *Result, meta http.Header) map[string]bool {
 	c := &collector{res: res, seen: map[string]bool{}}
+	foreign := map[string]bool{}
 	for _, line := range strings.Split(string(text), "\n") {
 		line = strings.TrimSpace(line)
 		switch {
@@ -171,38 +203,50 @@ func parseLines(text []byte, res *Result, meta http.Header) {
 			}
 			continue
 		}
-		e, ok := parseLine(line)
-		if !ok {
+		e, scheme, ok := parseLine(line)
+		switch {
+		case ok:
+			c.add(e)
+		case scheme != "" && scheme != "hstun":
+			res.Foreign++
+			foreign[scheme] = true
+		default:
 			res.Skipped++
-			continue
 		}
-		c.add(e)
 	}
+	return foreign
 }
 
-var xraySchemes = map[string]bool{"vless": true, "vmess": true, "trojan": true, "ss": true, "hysteria2": true, "hy2": true, "tuic": true}
-
-func parseLine(line string) (Entry, bool) {
-	i := strings.Index(line, "://")
-	if i <= 0 {
-		return Entry{}, false
-	}
-	scheme := strings.ToLower(line[:i])
-	switch {
-	case scheme == "hstun":
+// parseLine reads an hstun share line or a pair code. When it is neither, scheme is the line's URL scheme in lower
+// case ("" when the line is not a URL at all or is a web link, "hstun" for an hstun line that does not parse).
+func parseLine(line string) (e Entry, scheme string, ok bool) {
+	if strings.HasPrefix(line, "hstun-pair:") {
 		code, err := pair.Parse(line)
 		if err != nil {
-			return Entry{}, false
+			return Entry{}, "", false
 		}
-		return Entry{Kind: KindHstun, Raw: line, Name: code.Name, Key: hstunKey(code)}, true
-	case xraySchemes[scheme]:
-		return parseLink(scheme, line)
+		return Entry{Kind: KindHstun, Raw: line, Name: code.Name, Group: code.GroupID(), Key: hstunKey(code)}, "", true
 	}
-	return Entry{}, false
+	m := schemeRe.FindStringSubmatch(line)
+	if m == nil {
+		return Entry{}, "", false
+	}
+	scheme = strings.ToLower(m[1])
+	if scheme == "http" || scheme == "https" {
+		return Entry{}, "", false // a page link, not a server
+	}
+	if scheme != "hstun" {
+		return Entry{}, scheme, false
+	}
+	code, err := pair.Parse(line)
+	if err != nil {
+		return Entry{}, "hstun", false
+	}
+	return Entry{Kind: KindHstun, Raw: line, Name: code.Name, Group: code.GroupID(), Key: hstunKey(code)}, "hstun", true
 }
 
 // hstunKey identifies an exit entry: the server and carrier, and the user
-// token id when there is one (a panel gives each user their own line). The
+// token id when there is one, and the connect edges when it has any (a panel gives each user their own line). The
 // secret is not part of it, so a rotated secret updates the profile instead of adding one.
 func hstunKey(c *pair.Code) string {
 	id := "-"
@@ -211,76 +255,11 @@ func hstunKey(c *pair.Code) string {
 			id = t.IDHex()
 		}
 	}
-	return "hstun:" + c.Server + "|" + orStr(c.Carrier, "ws") + "|" + id
-}
-
-func parseLink(scheme, line string) (Entry, bool) {
-	e := Entry{Kind: KindXray, Raw: line}
-	base, frag, _ := strings.Cut(line, "#")
-	e.Name = unescape(frag)
-	switch scheme {
-	case "vmess":
-		var v struct {
-			PS   string `json:"ps"`
-			Add  string `json:"add"`
-			Port any    `json:"port"`
-			ID   string `json:"id"`
-		}
-		b, ok := b64(strings.TrimPrefix(base, line[:len("vmess://")]))
-		if !ok || json.Unmarshal(b, &v) != nil || v.Add == "" {
-			return Entry{}, false
-		}
-		e.Name = orStr(v.PS, e.Name)
-		e.Key = fmt.Sprintf("vmess://%s@%s:%v", v.ID, v.Add, v.Port)
-		return e, true
-	case "ss":
-		e.Key = ssKey(base)
-		if e.Key == "" {
-			return Entry{}, false
-		}
-		return e, true
+	k := "hstun:" + c.Server + "|" + orStr(c.Carrier, "ws") + "|" + id
+	if c.Connect != "" {
+		k += "|" + c.Connect // paths that differ only in their edge addresses are different entries
 	}
-	u, err := url.Parse(base)
-	if err != nil || u.Hostname() == "" {
-		return Entry{}, false
-	}
-	user := ""
-	if u.User != nil {
-		user = u.User.Username() // the uuid or password (tuic: uuid:password, only the uuid)
-	}
-	e.Key = scheme + "://" + user + "@" + u.Host
-	return e, true
-}
-
-// ssKey handles both ss:// forms: base64(method:pass)@host:port and base64(method:pass@host:port).
-func ssKey(base string) string {
-	rest := strings.TrimPrefix(base, "ss://")
-	if at := strings.LastIndex(rest, "@"); at >= 0 {
-		host := rest[at+1:]
-		if q := strings.IndexAny(host, "/?"); q >= 0 {
-			host = host[:q]
-		}
-		cred := rest[:at]
-		if b, ok := b64(cred); ok {
-			cred = string(b)
-		} else if d, err := url.PathUnescape(cred); err == nil {
-			cred = d
-		}
-		_, pass, _ := strings.Cut(cred, ":")
-		if host == "" || pass == "" {
-			return ""
-		}
-		return "ss://" + pass + "@" + host
-	}
-	if b, ok := b64(rest); ok {
-		s := string(b)
-		if at := strings.LastIndex(s, "@"); at >= 0 {
-			if _, pass, ok := strings.Cut(s[:at], ":"); ok && pass != "" && s[at+1:] != "" {
-				return "ss://" + pass + "@" + s[at+1:]
-			}
-		}
-	}
-	return ""
+	return k
 }
 
 func b64(s string) ([]byte, bool) {
@@ -296,13 +275,6 @@ func b64(s string) ([]byte, bool) {
 	return nil, false
 }
 
-func unescape(s string) string {
-	if n, err := url.PathUnescape(s); err == nil {
-		return strings.TrimSpace(n)
-	}
-	return strings.TrimSpace(s)
-}
-
 func orStr(v, def string) string {
 	if v == "" {
 		return def
@@ -310,14 +282,15 @@ func orStr(v, def string) string {
 	return v
 }
 
-func parseJSON(text []byte, res *Result) {
-	c := &collector{res: res, seen: map[string]bool{}}
+// parseJSON counts the Xray configs of a JSON body as foreign entries (PTunnel does not run them).
+func parseJSON(text []byte, res *Result) map[string]bool {
+	foreign := map[string]bool{}
 	var items []json.RawMessage
 	t := bytes.TrimSpace(text)
 	if t[0] == '[' {
 		if err := json.Unmarshal(t, &items); err != nil {
 			res.Skipped++
-			return
+			return foreign
 		}
 	} else {
 		items = []json.RawMessage{t}
@@ -328,66 +301,14 @@ func parseJSON(text []byte, res *Result) {
 			res.Skipped++
 			continue
 		}
-		outs, _ := cfg["outbounds"].([]any)
-		if len(outs) == 0 {
+		if outs, _ := cfg["outbounds"].([]any); len(outs) == 0 {
 			res.Skipped++
 			continue
 		}
-		raw, err := json.Marshal(cfg)
-		if err != nil {
-			res.Skipped++
-			continue
-		}
-		name, _ := cfg["remarks"].(string)
-		c.add(Entry{Kind: KindXray, Raw: string(raw), Name: strings.TrimSpace(name), Key: jsonKey(outs, raw)})
+		res.Foreign++
+		foreign["json"] = true
 	}
-}
-
-// jsonKey: the first proxy outbound's address, port and id or password.
-func jsonKey(outs []any, raw []byte) string {
-	for _, o := range outs {
-		ob, _ := o.(map[string]any)
-		proto, _ := ob["protocol"].(string)
-		switch proto {
-		case "", "freedom", "blackhole", "dns", "loopback":
-			continue
-		}
-		st, _ := ob["settings"].(map[string]any)
-		var addr, port, id any
-		switch {
-		case st["vnext"] != nil:
-			v, _ := st["vnext"].([]any)
-			if len(v) > 0 {
-				m, _ := v[0].(map[string]any)
-				addr, port = m["address"], m["port"]
-				if us, _ := m["users"].([]any); len(us) > 0 {
-					u, _ := us[0].(map[string]any)
-					id = u["id"]
-				}
-			}
-		case st["servers"] != nil:
-			v, _ := st["servers"].([]any)
-			if len(v) > 0 {
-				m, _ := v[0].(map[string]any)
-				addr, port = m["address"], m["port"]
-				id = m["password"]
-			}
-		default: // the flat form of newer Xray: settings.address/port/id
-			addr, port, id = st["address"], st["port"], st["id"]
-		}
-		if addr != nil {
-			return fmt.Sprintf("%s://%v@%v:%v", proto, orAny(id, ""), addr, orAny(port, ""))
-		}
-	}
-	h := sha256.Sum256(raw)
-	return "xray-json:" + hex.EncodeToString(h[:8])
-}
-
-func orAny(v, def any) any {
-	if v == nil {
-		return def
-	}
-	return v
+	return foreign
 }
 
 func mergeHeaders(h, body http.Header) http.Header {
