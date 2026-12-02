@@ -28,6 +28,8 @@ into the Windows `ptunnel-core.dll`; not part of the release binaries above) als
 | golang.zx2c4.com/wintun (Go bindings that load wintun.dll) | v0.0.0-20230126152724-0fa3db229ce2 | MIT | `vendor/golang.zx2c4.com/wintun/LICENSE` |
 | golang.org/x/net (used by the wireguard packages on Windows) | v0.63.0 | BSD-3-Clause | `vendor/golang.org/x/net/LICENSE` |
 
+The list of Cloudflare's IPv4 ranges in `internal/cfedge/ips-v4.txt` is copied unchanged from https://www.cloudflare.com/ips-v4, which Cloudflare publishes for anyone to use (the Cloudflare IP scan draws candidate addresses from it).
+
 The Windows app (`android/desktopApp`, packaged as `PTunnel-X.Y.Z.msi`) adds:
 
 | Component | Version | License | Note |

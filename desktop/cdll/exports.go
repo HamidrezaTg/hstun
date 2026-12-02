@@ -122,6 +122,19 @@ func ptn_scan_edges(profile, addrs *C.char) *C.char {
 	return out(desktop.ScanEdges(in(profile), in(addrs)))
 }
 
+// ptn_cf_scan: Cloudflare edge addresses of one profile (mode "check", "scan" or "rank"; extra = the stored edges, comma list), see
+// mobile.CFScan. Blocking, up to about 30 s.
+//
+//export ptn_cf_scan
+func ptn_cf_scan(profile, mode, extra *C.char) *C.char {
+	return out(desktop.CFScan(in(profile), in(mode), in(extra)))
+}
+
+// ptn_network_id: names the current network for per-network results ("gw:<hash>" or "default").
+//
+//export ptn_network_id
+func ptn_network_id() *C.char { return out(desktop.NetworkID()) }
+
 //export ptn_log_poll
 func ptn_log_poll() *C.char { return out(desktop.LogPoll()) }
 

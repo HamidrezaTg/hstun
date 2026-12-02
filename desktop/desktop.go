@@ -181,3 +181,8 @@ func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+// CFScan is mobile.CFScan without a protector (mode check, scan or rank; extra = the stored edges, comma list): JSON, or {"error"}.
+func CFScan(profileJSON, mode, extra string) string {
+	return mobile.CFScan(profileJSON, mode, extra, nil)
+}
