@@ -238,15 +238,39 @@ func xrayClient(in *xrun.Instance) (*http.Client, func()) {
 	tr := &http.Transport{
 		DialContext:         func(ctx context.Context, network, addr string) (net.Conn, error) { return in.Dial(ctx, network, addr) },
 		TLSClientConfig:     xrayTLS,
-		DisableKeepAlives:   true,
+		MaxIdleConnsPerHost: 1,
 		ForceAttemptHTTP2:   false,
 		TLSHandshakeTimeout: xrayPingTimeout,
 	}
 	return &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, tr.CloseIdleConnections
 }
 
-// xrayLatency is Latency for an xray profile: it starts a core, fetches the ping page a few times (each on a
-// new connection: DNS at the server, TCP, TLS and the request, through the proxy) and reports the median.
+// warmPing fetches url once to open the connection through the proxy (not counted), then times n requests on that
+// kept-alive connection: the figure is the round trip through the server to the ping page, like the "real delay" of
+// v2rayNG and Hiddify, without the one-off TCP, TLS and transport handshakes of a new connection. It returns the good
+// samples and the last error.
+func warmPing(ctx context.Context, hc *http.Client, url string, n int) ([]float64, error) {
+	if _, err := pingOnce(ctx, hc, url); err != nil {
+		return nil, err
+	}
+	var ok []float64
+	var lastErr error
+	for range n {
+		if ctx.Err() != nil {
+			break
+		}
+		ms, err := pingOnce(ctx, hc, url)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		ok = append(ok, ms)
+	}
+	return ok, lastErr
+}
+
+// xrayLatency is Latency for an xray profile: it starts a core and reports the median of warmPing (requests on one
+// kept-alive connection through the proxy, after one that opens it).
 func xrayLatency(p *profile, prot Protector) string {
 	ctx, cancel := context.WithTimeout(context.Background(), xrayPingBudget)
 	defer cancel()
@@ -258,19 +282,7 @@ func xrayLatency(p *profile, prot Protector) string {
 	hc, done := xrayClient(in)
 	defer done()
 	url := orStr(p.PingURL, xrayPingURL)
-	var ok []float64
-	var lastErr error
-	for range xrayPingTries {
-		if ctx.Err() != nil {
-			break
-		}
-		ms, err := pingOnce(ctx, hc, url)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		ok = append(ok, ms)
-	}
+	ok, lastErr := warmPing(ctx, hc, url, xrayPingTries)
 	addr := net.JoinHostPort(meta.Address, fmt.Sprint(meta.Port))
 	out := map[string]any{"addr": addr, "ok": len(ok), "tries": xrayPingTries, "loss": 1 - float64(len(ok))/xrayPingTries}
 	if len(ok) == 0 {

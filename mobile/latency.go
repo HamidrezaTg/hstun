@@ -21,9 +21,9 @@ const (
 // (dial plus handshake, with the carriers' SNI and fingerprint) to the profile's edge addresses ("connect") or, when
 // there are none, to the server name. It returns JSON {"ms": median of the good tries (best address), "addr",
 // "ok", "tries", "loss": 0..1, "error"}; "ms" is 0 and "error" set when nothing answered. For an Xray profile
-// (VLESS, VMess, Trojan, Shadowsocks) it starts a core of its own and times three HTTPS requests to
-// https://www.gstatic.com/generate_204 (or the profile's "ping_url") through the proxy: DNS at the server, TCP,
-// TLS and the request, so "ms" is the round trip a page load pays, and "addr" is the server. It changes nothing and
+// (VLESS, VMess, Trojan, Shadowsocks) it starts a core of its own, opens one connection through the proxy to
+// https://www.gstatic.com/generate_204 (or the profile's "ping_url") and times three more requests on it, so "ms" is
+// the round trip through the server (what v2rayNG and Hiddify call the real delay), and "addr" is the server. It changes nothing and
 // sends no tunnel traffic, so it is safe to run for many profiles in parallel (the app limits how many).
 func Latency(profileJSON string, prot Protector) string {
 	if xp, err := parseProfile(profileJSON); err == nil && xp.isXray() {

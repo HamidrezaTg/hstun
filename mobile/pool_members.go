@@ -68,7 +68,7 @@ func dialClient(dial func(context.Context, string) (net.Conn, error)) (*http.Cli
 	tr := &http.Transport{
 		DialContext:         func(ctx context.Context, _, addr string) (net.Conn, error) { return dial(ctx, addr) },
 		TLSClientConfig:     xrayTLS,
-		DisableKeepAlives:   true,
+		MaxIdleConnsPerHost: 1,
 		ForceAttemptHTTP2:   false,
 		TLSHandshakeTimeout: xrayPingTimeout,
 	}
@@ -96,8 +96,15 @@ func probeMember(ctx context.Context, pingURL string, dial func(context.Context,
 	}
 	hc, done := dialClient(dial)
 	defer done()
-	ms, err := pingOnce(ctx, hc, pingURL)
-	return probeResult{Ms: ms}, err
+	// warmPing: the same figure the server list shows (a request on an open connection), not the handshakes
+	ok, err := warmPing(ctx, hc, pingURL, 1)
+	if len(ok) == 0 {
+		if err == nil {
+			err = ctx.Err()
+		}
+		return probeResult{}, err
+	}
+	return probeResult{Ms: ok[0]}, nil
 }
 
 // ExitInfoFor finds the exit address and country of one profile without a running tunnel: it starts the profile's server
