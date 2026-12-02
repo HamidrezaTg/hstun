@@ -148,7 +148,9 @@ func Reconnect() {
 // stream_errors, uptime_s, bytes_down and bytes_up (what the carrier sessions received and sent, for the app's speed
 // and data-used figures), udp_level (0 the exit carries no UDP, 1 DNS only,
 // 2 all), the UDP counters (udp_assocs, udp_out, udp_in, udp_drops, udp_denied)
-// and, in VPN mode, the TUN counters (with dns_udp, quic_blocked, udp_flows).
+// and, in VPN mode, the TUN counters (with dns_udp, quic_blocked, udp_flows). When the profile has connect edges, "edges" lists
+// them with what the live tunnel moved through each: addr, in_use, bytes_rx, bytes_tx, active_s (seconds in which anything moved) and
+// last_at (unix seconds); the app uses it to verify an edge by live traffic.
 func Stats() string {
 	mu.Lock()
 	in := cur

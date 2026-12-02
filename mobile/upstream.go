@@ -65,6 +65,9 @@ func (u hstunUpstream) FillStats(out map[string]any) {
 	out["stream_errors"] = failed
 	out["bytes_down"], out["bytes_up"] = c.ByteCounts()
 	out["udp_level"] = c.UDPLevel()
+	if list, _ := c.Edges().Stats(); len(list) > 0 {
+		out["edges"] = list // what the live tunnel moved through each connect address (the app verifies edges with it)
+	}
 	if s := c.UDPStats(); s != nil {
 		out["udp_assocs"], out["udp_out"], out["udp_in"] = s["associations"], s["datagrams_out"], s["datagrams_in"]
 		out["udp_drops"], out["udp_denied"] = s["drops"], s["denied"]
