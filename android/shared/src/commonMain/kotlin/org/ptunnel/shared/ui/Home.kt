@@ -13,26 +13,44 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,8 +61,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import kotlinx.coroutines.delay
@@ -63,23 +83,49 @@ import org.ptunnel.shared.core.flagEmoji
 import org.ptunnel.shared.core.isActive
 import org.ptunnel.shared.core.ltr
 import org.ptunnel.shared.core.str
+import org.ptunnel.shared.data.Latencies
 import org.ptunnel.shared.data.Mode
+import org.ptunnel.shared.data.PoolTarget
 import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.Settings
-import org.ptunnel.shared.data.toPairCode
 import org.ptunnel.shared.data.Store
+import org.ptunnel.shared.data.SubRefresher
+import org.ptunnel.shared.data.Subs
+import org.ptunnel.shared.data.Subscription
 import org.ptunnel.shared.data.Traffic
 import org.ptunnel.shared.data.double
+import org.ptunnel.shared.data.errorObject
+import org.ptunnel.shared.data.fastest
+import org.ptunnel.shared.data.fastestBySpeed
 import org.ptunnel.shared.data.findPairCode
 import org.ptunnel.shared.data.formatBytes
-import org.ptunnel.shared.data.formatClock
 import org.ptunnel.shared.data.formatSpeed
+import org.ptunnel.shared.data.parseLatency
+import org.ptunnel.shared.data.parsePoolTarget
+import org.ptunnel.shared.data.speedView
 import org.ptunnel.shared.data.str
+import org.ptunnel.shared.data.subLabel
+import org.ptunnel.shared.data.toPairCode
+import org.ptunnel.shared.data.usageFraction
+import org.ptunnel.shared.data.Speeds
 import org.ptunnel.shared.update.UpdateState
 import org.ptunnel.shared.update.Updates
 
+/**
+ * Tests only: told how tall the Home content is and how much room it has (both in pixels), so a test can check that the screen
+ * needs no scrolling on a small phone.
+ */
+val LocalHomeProbe = compositionLocalOf<((contentPx: Int, viewportPx: Int) -> Unit)?> { null }
+
+private enum class HomeSheet { QUICK, DETAILS, SUBS }
+
+/**
+ * Home: one screen that needs no scrolling on a small phone. Top bar with "+", the subscription in use, the big connect button
+ * with one status line, (connected) the live speed and the exit, the selected server (or the pool), and Quick settings.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl, extras: @Composable (Profile) -> Unit = {}) {
+fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl, onAdd: (String) -> Unit, extras: @Composable (Profile) -> Unit = {}) {
     val pf = LocalPlatform.current
     val status by CoreState.status.collectAsState()
     val vpnAlive by AppState.vpnAlive.collectAsState()
@@ -88,94 +134,217 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl,
     val selectedId by Store.selected.collectAsState()
     val settings by Settings.state.collectAsState()
     val update by Updates.state.collectAsState()
+    val subs by Subs.subs.collectAsState()
+    val latencies by Latencies.results.collectAsState()
     val usable = profiles.filter { it.supported }
     val profile = usable.firstOrNull { it.id == selectedId } ?: usable.firstOrNull()
     val scope = rememberCoroutineScope()
-    var probe by remember { mutableStateOf<List<String>?>(null) }
-    var probing by remember { mutableStateOf(false) }
-    var details by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf<HomeSheet?>(null) }
+    val probe = LocalHomeProbe.current
 
     // A service that is gone cannot be connected, whatever the last phase said (Android may have killed it).
     val alive = vpnAlive || proxyAlive
     val phase = if (!alive && status.phase != Phase.FAILED) Phase.STOPPED else status.phase
     val connected = alive && phase == Phase.CONNECTED
+    val pool = if (alive) status.pool else null
     // the exit lookup runs by itself only when the user turned that on; otherwise only on a tap
     LaunchedEffect(connected, settings.showExitAfterConnect) {
         if (connected && settings.showExitAfterConnect && ExitState.info.value == null) ExitState.lookup(pf)
     }
+    // the ping shown next to "Connected": one measurement of a single server (a pool reports its own)
+    LaunchedEffect(connected, profile?.id, pool == null) {
+        val p = profile ?: return@LaunchedEffect
+        if (connected && pool == null && latencies[p.id]?.ms == null) {
+            Latencies.test(p) { q -> withContext(pf.io) { parseLatency(runCatching { pf.core.latency(q.coreJson()) }.getOrElse { errorObject(it.message) }) } }
+        }
+    }
+    val pingMs: Int? = if (pool != null) {
+        pool.members.filter { it.state == "hot" && it.latencyMs > 0 }.map { it.latencyMs }.average().takeIf { !it.isNaN() }?.toInt()
+    } else profile?.let { latencies[it.id]?.ms }
 
-    Column(
-        modifier.verticalScroll(rememberScrollState()).padding(Space.l),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(Space.l),
-    ) {
-        ClipboardBanner(go)
-        (update as? UpdateState.Available)?.let { a ->
-            Card(
-                Modifier.fillMaxWidth().clickable { go(Screen.About) },
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer),
-            ) {
-                Row(Modifier.fillMaxWidth().padding(Space.l), verticalAlignment = Alignment.CenterVertically) {
-                    Text(str("update_banner", a.release.version), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                    Text(str("update_view"), style = MaterialTheme.typography.labelLarge)
-                }
-            }
-        }
-        if (profile == null) {
-            Spacer(Modifier.height(Space.xl))
-            Box(Modifier.size(120.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-                PowerGlyph(MaterialTheme.colorScheme.outline, Modifier.size(64.dp))
-            }
-            Text(str("no_profile"), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
-            Button(onClick = { go(Screen.Import()) }) { Text(str("add_profile")) }
-            return@Column
-        }
-        ProfileCard(profile, onClick = { go(Screen.Profiles) })
-        PoolStatusCard()
-        ConnectButton(phase, alive, onClick = { if (alive) control.stop() else control.start(profile) })
-        Text(
-            when (phase) {
-                Phase.STOPPED -> str("state_stopped")
-                Phase.STARTING, Phase.CONNECTING -> status.switchingTo?.let { str("state_switching", it) } ?: str("state_connecting")
-                Phase.CONNECTED -> str("state_connected")
-                Phase.STOPPING -> str("state_stopping")
-                Phase.FAILED -> str("state_failed") + (status.error?.let { ": $it" } ?: "")
-            },
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-            color = if (phase == Phase.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+    Column(modifier) {
+        TopAppBar(
+            title = { Text(str("app_name")) },
+            actions = { IconButton(onClick = { onAdd("") }) { Icon(Icons.Filled.Add, str("add_short")) } },
         )
-        if (connected) {
-            Text(formatClock(status.uptime), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-            SpeedCard()
-            ExitCard(onLookup = { scope.launch { ExitState.lookup(pf) } })
-        }
-        if (alive && isActive(phase)) {
-            TextButton(onClick = { details = !details }) { Text(str(if (details) "details_hide" else "details_show")) }
-            if (details) DetailsCard(profile)
-        }
-        extras(profile)
-        // the path test speaks hstun's probe streams; an Xray server is tested with the ping and speed tests of the server list
-        if (profile.kind == Profile.KIND_HSTUN) OutlinedButton(enabled = !probing, onClick = {
-            probing = true
-            probe = listOf(S.get("probe_running"))
-            scope.launch {
-                val r = withContext(pf.io) { pf.core.probeSummary(profile.coreJson(), "") }
-                probe = probeLines(r)
-                probing = false
-            }
-        }) { Text(str("test_path")) }
-        probe?.let { lines ->
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                    lines.forEachIndexed { i, l ->
-                        Text(l, style = if (i == 0) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val room = maxHeight
+            val roomPx = constraints.maxHeight
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Box(Modifier.fillMaxWidth().heightIn(min = room), contentAlignment = Alignment.Center) {
+                    Column(
+                        Modifier.fillMaxWidth().onSizeChanged { probe?.invoke(it.height, roomPx) }.padding(horizontal = Space.l, vertical = Space.s),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(Space.m),
+                    ) {
+                        ClipboardBanner(onAdd = onAdd)
+                        (update as? UpdateState.Available)?.let { a ->
+                            Card(
+                                Modifier.fillMaxWidth().clickable { go(Screen.About) },
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer),
+                            ) {
+                                Row(Modifier.fillMaxWidth().padding(Space.m), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(str("update_banner", a.release.version), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(str("update_view"), style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                        if (profile == null) {
+                            Spacer(Modifier.height(Space.xl))
+                            Box(Modifier.size(120.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+                                PowerGlyph(MaterialTheme.colorScheme.outline, Modifier.size(64.dp))
+                            }
+                            Text(str("no_profile"), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+                            Button(onClick = { onAdd("") }) { Text(str("add_short")) }
+                            return@Column
+                        }
+                        if (subs.isNotEmpty()) HomeSubCard(profile, subs, onOpen = { sheet = HomeSheet.SUBS })
+                        ConnectButton(phase, alive, onClick = { if (alive) control.stop() else control.start(profile) })
+                        StatusLine(phase, status.switchingTo, status.error, pingMs, onInfo = { sheet = HomeSheet.DETAILS })
+                        if (connected) LiveRow(pool)
+                        extras(profile)
+                        SelectedCard(profile, pool != null, onClick = { go(Screen.Profiles) })
+                        FilledTonalButton(onClick = { sheet = HomeSheet.QUICK }) {
+                            Text(str("quick_settings"), maxLines = 1, softWrap = false)
+                            Icon(Icons.Filled.KeyboardArrowUp, null, Modifier.padding(start = Space.xs).size(18.dp))
+                        }
                     }
                 }
             }
         }
-        Text(str("limits_note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+
+    val current = sheet
+    if (current != null && profile != null) {
+        ModalBottomSheet(onDismissRequest = { sheet = null }) {
+            when (current) {
+                HomeSheet.QUICK -> QuickSettingsContent(usable)
+                HomeSheet.DETAILS -> DetailsContent(profile, alive && isActive(phase))
+                HomeSheet.SUBS -> SubscriptionsSheetContent(onPick = { sub ->
+                    sheet = null
+                    pickSubscription(sub)
+                })
+            }
+        }
+    }
+}
+
+/** Chooses the best server of a subscription ([sub] null: the ones added by hand); in pool mode the pool follows it. */
+private fun pickSubscription(sub: Subscription?) {
+    val s = Settings.current()
+    val ids = Subs.subs.value.map { it.id }.toSet()
+    val mine = Store.profiles.value.filter { it.supported && (if (sub == null) it.subId.isEmpty() || it.subId !in ids else it.subId == sub.id) }
+    if (mine.isEmpty()) return
+    val lat = Latencies.results.value
+    val best = fastestBySpeed(mine, speedView(s.speeds, Speeds.live.value), lat) ?: fastest(mine, lat) ?: mine.first()
+    if (s.poolMode && sub != null) Settings.update { it.copy(poolTarget = PoolTarget.Sub(sub.id).encode()) }
+    if (best.id == Store.selectedProfile()?.id) Store.reconnectIfRunning() else Store.choose(best.id)
+}
+
+/** The subscription in use: name (tap for the list), usage bar, days left and a refresh button. */
+@Composable
+private fun HomeSubCard(profile: Profile, subs: List<Subscription>, onOpen: () -> Unit) {
+    val pf = LocalPlatform.current
+    val busy by Subs.busy.collectAsState()
+    val scope = rememberCoroutineScope()
+    val sub = subs.firstOrNull { it.id == profile.subId }
+    val frac = sub?.let { usageFraction(it) }
+    val allProfiles by Store.profiles.collectAsState()
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Row(Modifier.fillMaxWidth().padding(start = Space.l, top = Space.s, bottom = Space.s, end = Space.xs), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).clickable(role = Role.Button, onClick = onOpen), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (sub == null) str("servers_manual") else subLabel(sub), Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Icon(Icons.Filled.ArrowDropDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (sub != null && frac != null) {
+                    LinearProgressIndicator(progress = { frac }, Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(ltr("${formatBytes(sub.upload + sub.download)} / ${formatBytes(sub.total)}"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        subExpiry(sub)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+                    }
+                } else {
+                    val n = allProfiles.count { if (sub == null) it.subId.isEmpty() || subs.none { x -> x.id == it.subId } else it.subId == sub.id }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(str("pool_servers_count", n), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        if (sub != null) subExpiry(sub)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+                    }
+                }
+            }
+            if (sub != null) {
+                IconButton(enabled = sub.id !in busy, onClick = { scope.launch { SubRefresher.refresh(pf, sub.id) } }) {
+                    if (sub.id in busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Filled.Refresh, str("sub_refresh"))
+                }
+            }
+        }
+    }
+}
+
+/** The one line under the button: "Tap to connect", "Connecting…", "Connected · 34 ms", or the failure; the (i) opens the details. */
+@Composable
+private fun StatusLine(phase: Phase, switchingTo: String?, error: String?, pingMs: Int?, onInfo: () -> Unit) {
+    val text = when (phase) {
+        Phase.STOPPED -> str("tap_to_connect")
+        Phase.STARTING, Phase.CONNECTING -> switchingTo?.let { str("state_switching", it) } ?: str("state_connecting")
+        Phase.CONNECTED -> if (pingMs != null) str("state_connected_ping", pingMs) else str("state_connected")
+        Phase.STOPPING -> str("state_stopping")
+        Phase.FAILED -> str("state_failed")
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (phase == Phase.CONNECTED && pingMs != null) ltrPing(text, pingMs) else text,
+            Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            color = if (phase == Phase.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+        )
+        IconButton(onClick = onInfo, Modifier.size(36.dp)) { Icon(Icons.Filled.Info, str("details"), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.outline) }
+    }
+    if (phase == Phase.FAILED && !error.isNullOrEmpty()) {
+        Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The number of a "Connected · 34 ms" line kept left to right inside right-to-left text. */
+private fun ltrPing(text: String, ms: Int): String = text.replace("$ms", ltr("$ms"))
+
+/** Connected: the live speed (down and up) and where the tunnel comes out, in one row. */
+@Composable
+private fun LiveRow(pool: org.ptunnel.shared.core.PoolStatus?) {
+    val pf = LocalPlatform.current
+    val points by Traffic.tracker.points.collectAsState()
+    val info by ExitState.info.collectAsState()
+    val busy by ExitState.busy.collectAsState()
+    val scope = rememberCoroutineScope()
+    val last = points.lastOrNull()
+    val poolCode = pool?.countryNow.orEmpty()
+    val poolName = pool?.members?.firstOrNull { it.exitCode.equals(poolCode, true) && it.exitCountry.isNotEmpty() }?.exitCountry.orEmpty()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+        Text(
+            ltr("↓ ${formatSpeed(last?.down ?: 0.0)}   ↑ ${formatSpeed(last?.up ?: 0.0)}"),
+            Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        val i = info
+        when {
+            poolCode.isNotEmpty() -> ExitText(poolCode, poolName)
+            i != null && (i.code.isNotEmpty() || i.country.isNotEmpty()) -> ExitText(i.code, i.country)
+            i != null -> Text(ltr(i.ip), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+            else -> TextButton(enabled = !busy, onClick = { scope.launch { ExitState.lookup(pf) } }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = Space.s)) {
+                Text(str("exit_show"), maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExitText(code: String, country: String) {
+    val flag = flagEmoji(code)
+    Text(
+        listOf(flag, country.ifEmpty { code }).filter { it.isNotEmpty() }.joinToString(" "),
+        style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /** The big round button: grey off, pulsing while connecting, green on, red after a failure. */
@@ -195,14 +364,14 @@ private fun ConnectButton(phase: Phase, alive: Boolean, onClick: () -> Unit) {
     val fill by animateColorAsState(if (connected) target else colors.surfaceContainerHigh, tween(400), label = "fill")
     val glyph by animateColorAsState(if (connected) Color.White else target, tween(400), label = "glyph")
     val label = str(if (alive) "disconnect" else "connect")
-    Box(Modifier.size(232.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(176.dp), contentAlignment = Alignment.Center) {
         if (connecting) Pulse(accent)
-        if (connected) Box(Modifier.size(212.dp).clip(CircleShape).background(accent.copy(alpha = 0.12f)))
+        if (connected) Box(Modifier.size(164.dp).clip(CircleShape).background(accent.copy(alpha = 0.12f)))
         Box(
-            Modifier.size(176.dp).clip(CircleShape).background(fill).border(4.dp, accent, CircleShape)
+            Modifier.size(136.dp).clip(CircleShape).background(fill).border(4.dp, accent, CircleShape)
                 .clickable(onClickLabel = label, role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center,
-        ) { PowerGlyph(glyph, Modifier.size(84.dp)) }
+        ) { PowerGlyph(glyph, Modifier.size(66.dp)) }
     }
 }
 
@@ -212,83 +381,102 @@ private fun Pulse(color: Color) {
     val t = rememberInfiniteTransition(label = "pulse")
     val a by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "a")
     val b by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing), initialStartOffset = StartOffset(800)), label = "b")
-    Canvas(Modifier.size(232.dp)) {
+    Canvas(Modifier.size(176.dp)) {
         for (p in listOf(a, b)) {
-            drawCircle(color.copy(alpha = (1f - p) * 0.45f), radius = lerp(88.dp.toPx(), size.minDimension / 2, p), style = Stroke(3.dp.toPx()))
+            drawCircle(color.copy(alpha = (1f - p) * 0.45f), radius = lerp(68.dp.toPx(), size.minDimension / 2, p), style = Stroke(3.dp.toPx()))
         }
     }
 }
 
-/** Live speeds, the last minute as a graph, and the data of this session and in total. */
+/** The server in use (or the pool): flag, name on one line, "VLESS · WS · TLS" as plain text, a chevron to the server list. */
 @Composable
-private fun SpeedCard() {
-    val points by Traffic.tracker.points.collectAsState()
-    val session by Traffic.tracker.session.collectAsState()
+private fun SelectedCard(p: Profile, running: Boolean, onClick: () -> Unit) {
     val settings by Settings.state.collectAsState()
-    val last = points.lastOrNull()
-    val downColor = MaterialTheme.colorScheme.primary
-    val upColor = MaterialTheme.colorScheme.tertiary
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column {
-                    Text(str("speed_down"), style = MaterialTheme.typography.labelMedium, color = downColor)
-                    Text(ltr(formatSpeed(last?.down ?: 0.0)), style = MaterialTheme.typography.titleLarge)
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(str("speed_up"), style = MaterialTheme.typography.labelMedium, color = upColor)
-                    Text(ltr(formatSpeed(last?.up ?: 0.0)), style = MaterialTheme.typography.titleLarge)
-                }
-            }
-            Sparkline(
-                points.map { it.down.toFloat() }, points.map { it.up.toFloat() }, downColor, upColor,
-                MaterialTheme.colorScheme.outlineVariant, Modifier.fillMaxWidth().height(64.dp),
-            )
-            Text(str("usage_session", ltr(formatBytes(session.first)), ltr(formatBytes(session.second))), style = MaterialTheme.typography.bodyMedium)
-            Text(
-                str("usage_total", ltr(formatBytes(settings.usageDown)), ltr(formatBytes(settings.usageUp))),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-/** Where the tunnel comes out: flag, country and address; looked up only when asked (a tap, or the setting). */
-@Composable
-private fun ExitCard(onLookup: () -> Unit) {
-    val info by ExitState.info.collectAsState()
-    val busy by ExitState.busy.collectAsState()
-    val error by ExitState.error.collectAsState()
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-            val i = info
-            if (i != null) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                    val flag = flagEmoji(i.code)
-                    if (flag.isNotEmpty()) Text(flag, style = MaterialTheme.typography.headlineMedium)
-                    Column {
-                        val place = listOf(i.country, i.code).filter { it.isNotEmpty() }.joinToString(" · ")
-                        if (place.isNotEmpty()) Text(place, style = MaterialTheme.typography.titleMedium)
-                        Text(str("exit_ip_is", ltr(i.ip)), style = MaterialTheme.typography.bodyMedium)
-                    }
+    val status by CoreState.status.collectAsState()
+    val subs by Subs.subs.collectAsState()
+    val profiles by Store.profiles.collectAsState()
+    Card(Modifier.fillMaxWidth().clickable(onClick = onClick), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Row(Modifier.fillMaxWidth().padding(Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            val pooled = settings.poolMode
+            if (pooled) {
+                val target = parsePoolTarget(settings.poolTarget)
+                val label = poolTargetLabel(target, subs, settings.exits)
+                val members = org.ptunnel.shared.data.poolMembers(target, profiles.filter { it.supported }, settings.exits, settings.favorites)
+                val pool = if (running) status.pool else null
+                FlagBox((target as? PoolTarget.Country)?.code.orEmpty())
+                Column(Modifier.weight(1f)) {
+                    Text(str("pool_card_title", label), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (pool != null) str("pool_active_of", pool.hot, members.size.coerceAtLeast(pool.hot)) else str("pool_servers_count", members.size),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                    )
                 }
             } else {
-                OutlinedButton(enabled = !busy, onClick = onLookup) { Text(str(if (busy) "exit_ip_running" else "exit_ip_show")) }
-                error?.let { Text(str("exit_ip_failed", it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                FlagBox(settings.exits[p.id]?.code.orEmpty())
+                Column(Modifier.weight(1f)) {
+                    Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(serverSubtitle(p), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-            Text(str("exit_ip_note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
         }
     }
 }
 
-/** The core's counters, as before. */
+/** What the pool is made of, in a few words: "Germany", "All servers", a subscription's name, "Favourites". */
 @Composable
-private fun DetailsCard(profile: Profile) {
+fun poolTargetLabel(target: PoolTarget, subs: List<Subscription>, exits: Map<String, org.ptunnel.shared.data.ExitRecord>): String = when (target) {
+    PoolTarget.AnyExit -> str("pool_all")
+    PoolTarget.Favourites -> str("pool_favs")
+    is PoolTarget.Sub -> subs.firstOrNull { it.id == target.id }?.let { subLabel(it) } ?: str("pool_all")
+    is PoolTarget.Country -> exits.values.firstOrNull { it.code.equals(target.code, true) && it.country.isNotEmpty() }?.country ?: target.code
+}
+
+/** Quick settings (a bottom sheet): mode, pool mode and its size and source, Iran sites direct. Short rows, no explanations. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickSettingsContent(usable: List<Profile>) {
+    val s by Settings.state.collectAsState()
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Space.l, end = Space.l, bottom = Space.xl), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+        ModeSelector()
+        QuickSwitch(str("pool_mode"), s.poolMode) { v -> applyPool { it.copy(poolMode = v) } }
+        if (s.poolMode) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                Text(str("pool_size"), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                PoolSizeSelector(s.poolHot)
+            }
+            PoolSourcePicker(usable)
+        }
+        QuickSwitch(str("iran_direct"), s.iranDirect) { v -> Store.changeGlobals { it.copy(iranDirect = v) } }
+    }
+}
+
+@Composable
+private fun QuickSwitch(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Switch, onClick = { onChange(!checked) }),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
+    ) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/** What a connect shows: counters, the proxy to copy, the data moved, the exit, and the path test. */
+@Composable
+private fun DetailsContent(profile: Profile, running: Boolean) {
     val pf = LocalPlatform.current
     val status by CoreState.status.collectAsState()
     val proxy by AppState.proxy.collectAsState()
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+    val session by Traffic.tracker.session.collectAsState()
+    val settings by Settings.state.collectAsState()
+    val exit by ExitState.info.collectAsState()
+    val scope = rememberCoroutineScope()
+    var probe by remember { mutableStateOf<List<String>?>(null) }
+    var probing by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Space.l, end = Space.l, bottom = Space.xl), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+        Text(str("details"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = Space.s))
+        if (running) {
             Text(str("stat_carrier", ltr(status.carrier)))
             Text(str("stat_sessions", status.sessions))
             Text(str("stat_streams", status.streams, status.streamErrors))
@@ -304,53 +492,37 @@ private fun DetailsCard(profile: Profile) {
                 }
                 Text(str(udpState))
                 if (!udpOff && level > 0 && (status.udpFlows > 0 || status.udpOut > 0 || status.udpIn > 0)) {
-                    Text(
-                        str("stat_udp_counts", status.udpFlows, status.udpOut, status.udpIn, status.udpDrops),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    Text(str("stat_udp_counts", status.udpFlows, status.udpOut, status.udpIn, status.udpDrops), style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (profile.mode == Mode.PROXY) proxy?.let { ps ->
                 Text(str("stat_proxy", ps.socksPort))
-                if (ps.user.isNotEmpty()) {
-                    Text(str("stat_proxy_auth", ltr(ps.user), ltr(ps.pass)), style = MaterialTheme.typography.bodySmall)
-                }
+                if (ps.user.isNotEmpty()) Text(str("stat_proxy_auth", ltr(ps.user), ltr(ps.pass)), style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = {
                     val auth = if (ps.user.isEmpty()) "" else "${ps.user}:${ps.pass}@"
                     pf.copyText("proxy", "socks5://${auth}127.0.0.1:${ps.socksPort}")
                 }) { Text(str("copy_proxy")) }
             }
+            Text(str("usage_session", ltr(formatBytes(session.first)), ltr(formatBytes(session.second))))
+            Text(str("usage_total", ltr(formatBytes(settings.usageDown)), ltr(formatBytes(settings.usageUp))), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            exit?.let { Text(str("exit_ip_is", ltr(it.ip))) }
+        } else {
+            Text(str("state_stopped"), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-    }
-}
-
-/** Which profile, which server, and its carrier and mode as chips: tap to change. */
-@Composable
-private fun ProfileCard(p: Profile, onClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth().clickable(onClick = onClick), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-            Text(p.name, style = MaterialTheme.typography.titleMedium)
-            if (p.server.isNotEmpty()) Text(ltr(p.server), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.s), modifier = Modifier.padding(top = Space.xs)) {
-                val x = p.xray
-                if (x != null) {
-                    InfoChip(x.protocol, container = MaterialTheme.colorScheme.tertiaryContainer, content = MaterialTheme.colorScheme.onTertiaryContainer)
-                    InfoChip(ltr(x.transportLabel))
-                } else {
-                    InfoChip(
-                        when (p.carrier) {
-                            "" -> str("default_value")
-                            "auto" -> str("carrier_auto_short")
-                            else -> ltr(p.carrier)
-                        },
-                    )
-                }
-                InfoChip(
-                    if (p.mode == Mode.VPN) str("mode_vpn_short") else str("mode_proxy_short"),
-                    container = MaterialTheme.colorScheme.primaryContainer, content = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
+        // the path test speaks hstun's probe streams; an Xray server is tested with the ping and speed tests of the server list
+        if (profile.kind == Profile.KIND_HSTUN) OutlinedButton(enabled = !probing, onClick = {
+            probing = true
+            probe = listOf(S.get("probe_running"))
+            scope.launch {
+                val r = withContext(pf.io) { pf.core.probeSummary(profile.coreJson(), "") }
+                probe = probeLines(r)
+                probing = false
             }
-            Text(str("tap_to_change"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }) { Text(str("test_path")) }
+        probe?.let { lines ->
+            Column(Modifier.fillMaxWidth().padding(top = Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                lines.forEachIndexed { i, l -> Text(l, style = if (i == 0) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium) }
+            }
         }
     }
 }
@@ -387,10 +559,10 @@ private fun probeLines(r: JsonObject): List<String> {
 
 /**
  * "A pair code is on the clipboard": checked when the app comes to the front (a few tries, because Android only lets an app
- * that has the focus read the clipboard). The code itself is never shown; Import opens the import screen with it.
+ * that has the focus read the clipboard). The code itself is never shown; Add opens the add sheet with it.
  */
 @Composable
-private fun ClipboardBanner(go: (Screen) -> Unit) {
+private fun ClipboardBanner(onAdd: (String) -> Unit) {
     val pf = LocalPlatform.current
     val visible by AppState.uiVisible.collectAsState()
     val profiles by Store.profiles.collectAsState()
@@ -414,12 +586,10 @@ private fun ClipboardBanner(go: (Screen) -> Unit) {
         Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
     ) {
-        Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-            Text(str("clip_found"), style = MaterialTheme.typography.bodyLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                Button(onClick = { ClipboardOffer.dismiss(); go(Screen.Import(c)) }) { Text(str("clip_import")) }
-                TextButton(onClick = { ClipboardOffer.dismiss() }) { Text(str("clip_dismiss")) }
-            }
+        Row(Modifier.fillMaxWidth().padding(start = Space.l, end = Space.s), verticalAlignment = Alignment.CenterVertically) {
+            Text(str("clip_found"), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+            TextButton(onClick = { ClipboardOffer.dismiss(); onAdd(c) }) { Text(str("clip_import")) }
+            TextButton(onClick = { ClipboardOffer.dismiss() }) { Text(str("clip_dismiss")) }
         }
     }
 }

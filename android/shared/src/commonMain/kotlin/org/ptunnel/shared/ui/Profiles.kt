@@ -61,72 +61,6 @@ import org.ptunnel.shared.data.toPairCode
 import org.ptunnel.shared.data.objAt
 import org.ptunnel.shared.data.str
 
-/**
- * Add a profile from a pair code: scanned (Android) or read from an image (desktop) by [sources], pasted, or handed over
- * by a link. [done] gets the new id, or null.
- */
-@Composable
-fun ImportScreen(
-    modifier: Modifier,
-    initial: String,
-    done: (String?) -> Unit,
-    help: String = str("import_help"),
-    sources: @Composable (setCode: (String) -> Unit) -> Unit = {},
-) {
-    val pf = LocalPlatform.current
-    var code by remember { mutableStateOf(initial) }
-    var name by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(help, style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            sources { code = it.trim(); error = null }
-            OutlinedButton(onClick = { pf.pasteText()?.let { code = it.trim() } }) { Text(str("paste")) }
-        }
-        Text(str("import_links_hint"), style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(value = code, onValueChange = { code = it.trim(); error = null }, label = { Text(str("pair_code_or_link")) }, modifier = Modifier.fillMaxWidth(), minLines = 3)
-        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(str("profile_name")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(onClick = {
-            try {
-                if (isSubUrl(code)) {
-                    error = S.get("err_is_sub")
-                    return@Button
-                }
-                if (isXrayLink(code)) {
-                    // a VLESS, VMess, Trojan or Shadowsocks link (or a 3x-ui JSON entry): the core says whether it can run it
-                    val link = code.trim()
-                    val info = pf.core.parseLink(link)
-                    val server = info.str("address").let { a -> if (a.contains(':')) "[$a]" else a } + ":" + info.int("port")
-                    val label = name.ifBlank { info.str("name").ifBlank { info.str("address") } }
-                    val p = Profile(name = label, code = link, server = server, kind = Profile.KIND_XRAY)
-                    Store.upsert(p)
-                    Store.select(p.id)
-                    done(p.id)
-                    return@Button
-                }
-                // a share line (hstun://...#name) is stored as the pair code it carries
-                val pairCode = toPairCode(code)
-                val info = pf.core.parsePair(pairCode)
-                if (!info.bool("has_secret")) {
-                    error = S.get("err_no_secret")
-                    return@Button
-                }
-                val server = info.str("server")
-                val label = name.ifBlank { info.str("name").ifBlank { server.substringBeforeLast(':') } }
-                val p = Profile(name = label, code = pairCode, server = server, connect = info.str("connect"))
-                Store.upsert(p)
-                Store.select(p.id)
-                done(p.id)
-            } catch (e: Exception) {
-                error = e.message ?: S.get("err_bad_code")
-            }
-        }, enabled = code.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(str("save")) }
-        Text(str("code_private"), style = MaterialTheme.typography.bodySmall)
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Choice(label: String, value: String, options: List<Pair<String, String>>, onChange: (String) -> Unit) {
@@ -145,15 +79,14 @@ fun Choice(label: String, value: String, options: List<Pair<String, String>>, on
 }
 
 /**
- * Edit one profile. [modeExtras] adds what only one app has, right after the mode's own field: Android the apps that use
- * the VPN, the desktop the system proxy switch.
+ * Edit one profile. The mode, the proxy's port and password and the apps that use the tunnel are app-wide settings now (see
+ * Settings). [modeExtras] adds what only one app has, after the server line: the desktop's system proxy switch.
  */
 @Composable
 fun EditScreen(
     modifier: Modifier,
     id: String,
     go: (Screen) -> Unit,
-    vpnLabel: String = str("mode_vpn"),
     modeExtras: @Composable (p: Profile, set: (Profile) -> Unit) -> Unit = { _, _ -> },
 ) {
     val pf = LocalPlatform.current
@@ -168,28 +101,6 @@ fun EditScreen(
         OutlinedTextField(value = p.name, onValueChange = { p = p.copy(name = it) }, label = { Text(str("profile_name")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Text(str("server_is", p.server), style = MaterialTheme.typography.bodySmall)
         p.xray?.let { Text(ltr(it.protocol + " · " + it.transportLabel), style = MaterialTheme.typography.bodySmall) }
-        Choice(str("mode"), p.mode.name, listOf(Mode.VPN.name to vpnLabel, Mode.PROXY.name to str("mode_proxy"))) {
-            p = p.copy(mode = Mode.valueOf(it))
-        }
-        if (p.mode == Mode.PROXY) {
-            // empty (or not a port from 1024 to 65535) = 0: a random port at every connect
-            var portText by remember(id) { mutableStateOf(if (original.proxyPort == 0) "" else original.proxyPort.toString()) }
-            OutlinedTextField(
-                value = portText,
-                onValueChange = { v ->
-                    portText = v.filter { it.isDigit() }.take(5)
-                    p = p.copy(proxyPort = portText.toIntOrNull()?.takeIf { it in 1024..65535 } ?: 0)
-                },
-                label = { Text(str("proxy_port")) }, placeholder = { Text(str("proxy_port_random")) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true,
-            )
-            Text(str("proxy_port_hint"), style = MaterialTheme.typography.bodySmall)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = p.proxyAuth, onCheckedChange = { p = p.copy(proxyAuth = it) })
-                Text(str("proxy_auth"))
-            }
-            Text(str("proxy_auth_hint"), style = MaterialTheme.typography.bodySmall)
-        }
         modeExtras(p) { p = it }
         // in proxy mode the core does not read "udp" (SOCKS5 UDP ASSOCIATE follows the server), so the choice is VPN only
         if (p.mode == Mode.VPN) {

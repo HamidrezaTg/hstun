@@ -1,14 +1,11 @@
 package org.ptunnel.shared.ui
 
-import androidx.compose.ui.text.style.TextDirection
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,37 +13,38 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,56 +54,65 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
-import kotlinx.coroutines.Job
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.ptunnel.shared.core.AppState
 import org.ptunnel.shared.core.CoreState
 import org.ptunnel.shared.core.LocalPlatform
+import org.ptunnel.shared.core.PoolMemberStatus
 import org.ptunnel.shared.core.S
 import org.ptunnel.shared.core.TunnelControl
 import org.ptunnel.shared.core.ltr
 import org.ptunnel.shared.core.str
+import org.ptunnel.shared.data.ExitFinder
 import org.ptunnel.shared.data.LatencyResult
 import org.ptunnel.shared.data.Latencies
-import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.Profile
-import org.ptunnel.shared.data.ProfileGroup
 import org.ptunnel.shared.data.SortMode
 import org.ptunnel.shared.data.SpeedResult
 import org.ptunnel.shared.data.Speeds
-import org.ptunnel.shared.data.ageParts
-import org.ptunnel.shared.data.fastestBySpeed
-import org.ptunnel.shared.data.formatMbit
-import org.ptunnel.shared.data.parseSpeed
-import org.ptunnel.shared.data.speedView
 import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.Store
+import org.ptunnel.shared.data.SubRefresher
 import org.ptunnel.shared.data.Subs
-import org.ptunnel.shared.data.groupProfiles
-import org.ptunnel.shared.data.subLabel
+import org.ptunnel.shared.data.Subscription
 import org.ptunnel.shared.data.errorObject
+import org.ptunnel.shared.data.fastest
+import org.ptunnel.shared.data.fastestBySpeed
 import org.ptunnel.shared.data.filterProfiles
+import org.ptunnel.shared.data.formatBytes
+import org.ptunnel.shared.data.formatDate
+import org.ptunnel.shared.data.formatMbit
 import org.ptunnel.shared.data.parseLatency
-import androidx.compose.material3.TextButton
+import org.ptunnel.shared.data.parsePoolTarget
+import org.ptunnel.shared.data.parseSpeed
+import org.ptunnel.shared.data.poolMembers
 import org.ptunnel.shared.data.sortProfiles
+import org.ptunnel.shared.data.speedView
+import org.ptunnel.shared.data.subLabel
+import org.ptunnel.shared.data.usageFraction
+
+/** The tab ids of the group row ("all", "manual", or a subscription id). */
+const val GROUP_ALL = "all"
+const val GROUP_MANUAL = "manual"
 
 /**
- * The servers: search, favourites on top, a ping test and a speed test (bandwidth) for one or all, sorting by speed or by
- * ping, "connect to the fastest" (the most download speed), swipe to delete with an undo. Tapping a card picks it with
- * [Store.choose], so a running tunnel switches to it.
+ * The servers: an app bar (search, add, sort, a menu with the group tests), a tab row of groups (All, My servers, one per
+ * subscription), a pool card while pool mode is on, and compact rows. Tapping a row picks it with [Store.choose], so a running
+ * tunnel switches to it; a long press or the row's menu has edit, share, pin, test and delete.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl) {
+fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl, onAdd: (String) -> Unit, initialGroup: String = GROUP_ALL) {
     val pf = LocalPlatform.current
     val profiles by Store.profiles.collectAsState()
     val subs by Subs.subs.collectAsState()
-    /** The profiles this version can connect to: hstun exits and the Xray servers the core can run (not Hysteria, TUIC, ...). */
     val usable = profiles.filter { it.supported }
     val selected by Store.selected.collectAsState()
     val settings by Settings.state.collectAsState()
@@ -115,10 +122,17 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
     val status by CoreState.status.collectAsState()
     val vpnAlive by AppState.vpnAlive.collectAsState()
     val proxyAlive by AppState.proxyAlive.collectAsState()
+    val exitProgress by ExitFinder.progress.collectAsState()
+    val busySubs by Subs.busy.collectAsState()
     val alive = vpnAlive || proxyAlive
     var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
     var sort by remember { mutableStateOf(SortMode.SAVED) }
+    var group by remember { mutableStateOf(initialGroup) }
     var busy by remember { mutableStateOf(false) }
+    var sortMenu by remember { mutableStateOf(false) }
+    var moreMenu by remember { mutableStateOf(false) }
+    var deletingSub by remember { mutableStateOf<Subscription?>(null) }
     /** "2 of 5" while a speed test of all runs (also the one "connect to the fastest" starts); null otherwise. */
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var speedJob by remember { mutableStateOf<Job?>(null) }
@@ -131,17 +145,35 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
         val raw = withContext(pf.io) { runCatching { pf.core.speedTest(p.coreJson()) }.getOrElse { errorObject(it.message) } }
         parseSpeed(raw, pf.nowMs())
     }
-    val shown = filterProfiles(sortProfiles(profiles, settings.favorites, latency, speeds, sort), query)
+    val subIds = subs.map { it.id }.toSet()
+    val manualCount = profiles.count { it.subId.isEmpty() || it.subId !in subIds }
+    // a group that is gone (its subscription was deleted, or the last manual server) falls back to All
+    val key = when {
+        group == GROUP_ALL -> GROUP_ALL
+        group == GROUP_MANUAL && manualCount > 0 && subs.isNotEmpty() -> GROUP_MANUAL
+        group in subIds -> group
+        else -> GROUP_ALL
+    }
+    val base = when (key) {
+        GROUP_ALL -> profiles
+        GROUP_MANUAL -> profiles.filter { it.subId.isEmpty() || it.subId !in subIds }
+        else -> profiles.filter { it.subId == key }
+    }
+    val shown = filterProfiles(sortProfiles(base, settings.favorites, latency, speeds, sort), query)
     val current = selected ?: usable.firstOrNull()?.id
     val speedRunning = progress != null
     val anyBusy = busy || speedRunning
+    val poolOn = settings.poolMode
+    val poolStatus = if (alive) status.pool else null
+    val poolStates = poolStatus?.members?.associateBy { it.id } ?: emptyMap()
+    val activeSub = subs.firstOrNull { it.id == key }
 
-    fun testAll() {
+    fun testAll(list: List<Profile> = usable) {
         if (anyBusy) return
         scope.launch {
             busy = true
             try {
-                Latencies.testAll(usable, 4, measure)
+                Latencies.testAll(list, 4, measure)
             } finally {
                 busy = false
             }
@@ -177,7 +209,7 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
                 val missing = usable.filter { !Speeds.fresh(speedView(Settings.current().speeds, Speeds.live.value)[it.id], now) }
                 if (missing.isNotEmpty()) runSpeed(missing)
                 val view = speedView(Settings.current().speeds, Speeds.live.value)
-                val best = fastestBySpeed(usable, view, Latencies.results.value)
+                val best = fastestBySpeed(usable, view, Latencies.results.value) ?: fastest(usable, Latencies.results.value)
                 if (best == null) {
                     snack.showSnackbar(S.get("no_fastest"))
                 } else {
@@ -192,11 +224,15 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
         }
     }
 
-    /** Deletes [p] and offers the undo; the profile in use stays (disconnect first). Returns whether it was deleted. */
-    fun deleteWithUndo(p: Profile): Boolean {
+    fun updateSubscriptions() {
+        scope.launch { for (s in Subs.subs.value) SubRefresher.refresh(pf, s.id) }
+    }
+
+    /** Deletes [p] and offers the undo; the profile in use stays (disconnect first). */
+    fun deleteWithUndo(p: Profile) {
         if (alive && status.profileId == p.id) {
             scope.launch { snack.showSnackbar(S.get("delete_active")) }
-            return false
+            return
         }
         val index = profiles.indexOfFirst { it.id == p.id }
         val wasSelected = current == p.id
@@ -207,274 +243,237 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
             )
             if (r == SnackbarResult.ActionPerformed) Store.restore(p, index, wasSelected)
         }
-        return true
     }
 
     Box(modifier) {
-        Column(Modifier.fillMaxSize().padding(horizontal = Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-            Row(Modifier.fillMaxWidth().padding(top = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                OutlinedTextField(
-                    value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.weight(1f),
-                    placeholder = { Text(str("servers_search"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
-                    leadingIcon = { Icon(Icons.Filled.Search, null) },
-                )
-                Button(onClick = { go(Screen.Import()) }) {
-                    Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
-                    OneLine(str("add_short"), Modifier.padding(start = Space.xs))
-                }
-            }
-            OutlinedButton(onClick = { go(Screen.Subs()) }) { OneLine(str("subscriptions")) }
-            if (usable.isNotEmpty()) {
-                // a row that wraps: no control is ever squeezed into a narrow column, whatever the width, language or font size
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs),
-                ) {
-                    FilledTonalButton(enabled = !anyBusy, onClick = { testAll() }) { OneLine(str("test_all")) }
-                    FilledTonalButton(enabled = !anyBusy, onClick = { speedAll() }) { OneLine(str("speed_test_all")) }
-                    OutlinedButton(enabled = !anyBusy, onClick = { connectFastest() }) { OneLine(str("connect_fastest")) }
-                }
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs),
-                ) {
-                    // one choice at a time; tapping the chosen one again goes back to the saved order
-                    FilterChip(
-                        selected = sort == SortMode.SPEED, onClick = { sort = if (sort == SortMode.SPEED) SortMode.SAVED else SortMode.SPEED },
-                        label = { OneLine(str("sort_speed")) },
-                    )
-                    FilterChip(
-                        selected = sort == SortMode.PING, onClick = { sort = if (sort == SortMode.PING) SortMode.SAVED else SortMode.PING },
-                        label = { OneLine(str("sort_ping")) },
-                    )
-                }
-                val p = progress
-                if (p != null) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text(
-                            str("speed_progress", minOf(p.first + 1, p.second), p.second),
-                            Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+        Column(Modifier.fillMaxSize()) {
+            if (searching) {
+                val focus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+                TopAppBar(
+                    title = {
+                        TextField(
+                            value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                            placeholder = { Text(str("servers_search"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                            ),
                         )
-                        TextButton(onClick = { cancelSpeed() }) { OneLine(str("cancel")) }
-                    }
-                }
-                if (alive) {
-                    Text(str("speed_shared_note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            if (profiles.isEmpty()) {
-                Text(str("no_profile"), Modifier.padding(top = Space.l), style = MaterialTheme.typography.bodyLarge)
-            } else if (shown.isEmpty()) {
-                Text(str("no_results"), Modifier.padding(top = Space.l), style = MaterialTheme.typography.bodyLarge)
-            }
-            val groups = groupProfiles(shown, subs)
-            // headers only when something comes from a subscription
-            val headers = groups.any { it.sub != null }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-                item(key = "pools") { PoolsSection(usable, control, go) }
-                for (g in groups) {
-                    if (headers) item(key = "group:" + (g.sub?.id ?: "manual")) { GroupHeader(g) }
-                    items(g.profiles, key = { it.id }) { p ->
-                        if (!p.supported) {
-                            UnsupportedCard(
-                                p,
-                                onPick = { scope.launch { snack.showSnackbar(S.get("xray_unsupported_snack")) } },
-                                onDelete = { deleteWithUndo(p) },
-                            )
-                        } else {
-                            val dismiss = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
-                                if (v == SwipeToDismissBoxValue.Settled) false else deleteWithUndo(p)
-                            })
-                            SwipeToDismissBox(
-                                state = dismiss,
-                                backgroundContent = {
-                                    Box(
-                                        Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = Space.xl),
-                                        contentAlignment = if (dismiss.dismissDirection == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
-                                    ) { Icon(Icons.Filled.Delete, str("delete"), tint = MaterialTheme.colorScheme.onErrorContainer) }
-                                },
-                            ) {
-                                ServerCard(
-                                    p, isCurrent = p.id == current, favourite = p.id in settings.favorites, latency = latency[p.id], speed = speeds[p.id],
-                                    speedBusy = anyBusy, nowMs = pf.nowMs(),
-                                    onPick = { Store.choose(p.id); go(Screen.Home) },
-                                    onFavourite = { Settings.update { s -> s.copy(favorites = if (p.id in s.favorites) s.favorites - p.id else s.favorites + p.id) } },
-                                    onTest = { scope.launch { Latencies.test(p, measure) } },
-                                    onSpeed = { scope.launch { Speeds.test(p, measureSpeed) } },
-                                    onEdit = { go(Screen.Edit(p.id)) },
-                                    onShare = { go(Screen.ShareProfile(p.id)) },
-                                    onDelete = { deleteWithUndo(p) },
-                                )
+                    },
+                    navigationIcon = { IconButton(onClick = { searching = false; query = "" }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, str("back")) } },
+                )
+            } else {
+                TopAppBar(
+                    title = { Text(str("nav_servers"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    actions = {
+                        IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, str("search")) }
+                        IconButton(onClick = { onAdd("") }) { Icon(Icons.Filled.Add, str("add_short")) }
+                        Box {
+                            IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.List, str("sort")) }
+                            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                                for ((mode, k) in listOf(SortMode.PING to "sort_ping", SortMode.SPEED to "sort_speed", SortMode.NAME to "sort_name")) {
+                                    DropdownMenuItem(
+                                        text = { Text(str(k)) },
+                                        leadingIcon = if (sort == mode) ({ Icon(Icons.Filled.Check, null) }) else null,
+                                        // tapping the chosen one again goes back to the saved order
+                                        onClick = { sortMenu = false; sort = if (sort == mode) SortMode.SAVED else mode },
+                                    )
+                                }
                             }
                         }
+                        Box {
+                            IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, str("more")) }
+                            DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                                DropdownMenuItem(text = { Text(str("test_all")) }, enabled = !anyBusy && usable.isNotEmpty(), onClick = { moreMenu = false; testAll() })
+                                DropdownMenuItem(text = { Text(str("speed_test_all")) }, enabled = !anyBusy && usable.isNotEmpty(), onClick = { moreMenu = false; speedAll() })
+                                if (subs.isNotEmpty()) DropdownMenuItem(text = { Text(str("subs_update_all")) }, onClick = { moreMenu = false; updateSubscriptions() })
+                                DropdownMenuItem(
+                                    text = { Text(str("pool_find_exits")) }, enabled = exitProgress == null && usable.isNotEmpty(),
+                                    onClick = { moreMenu = false; scope.launch { ExitFinder.findAll(pf, usable) } },
+                                )
+                                DropdownMenuItem(text = { Text(str("connect_fastest")) }, enabled = !anyBusy && usable.isNotEmpty(), onClick = { moreMenu = false; connectFastest() })
+                            }
+                        }
+                    },
+                )
+            }
+            if (subs.isNotEmpty()) {
+                val tabs = buildList {
+                    add(Triple(GROUP_ALL, str("servers_all"), profiles.size))
+                    if (manualCount > 0) add(Triple(GROUP_MANUAL, str("servers_manual"), manualCount))
+                    for (s in subs) add(Triple(s.id, subLabel(s), profiles.count { it.subId == s.id }))
+                }
+                ScrollableTabRow(selectedTabIndex = tabs.indexOfFirst { it.first == key }.coerceAtLeast(0), edgePadding = Space.s) {
+                    for ((k, name, n) in tabs) {
+                        Tab(selected = k == key, onClick = { group = k }, text = { Text("$name  $n", maxLines = 1, softWrap = false) })
+                    }
+                }
+            }
+            if (activeSub != null) SubHeader(
+                activeSub, refreshing = activeSub.id in busySubs,
+                onRefresh = { scope.launch { SubRefresher.refresh(pf, activeSub.id) } },
+                onAuto = { on -> Subs.update(activeSub.id) { it.copy(autoUpdate = on) } },
+                onDelete = { deletingSub = activeSub },
+            )
+            val p = progress
+            val finding = exitProgress
+            when {
+                p != null -> Row(Modifier.fillMaxWidth().padding(horizontal = Space.l), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text(str("speed_progress", minOf(p.first + 1, p.second), p.second), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = { cancelSpeed() }) { Text(str("cancel"), maxLines = 1, softWrap = false) }
+                }
+                finding != null -> Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.xs), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text(str("pool_finding", minOf(finding.first + 1, finding.second), finding.second), style = MaterialTheme.typography.bodyMedium)
+                }
+                busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            if (profiles.isEmpty()) {
+                Column(Modifier.fillMaxWidth().padding(Space.xl), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                    Text(str("no_profile"), style = MaterialTheme.typography.bodyLarge)
+                    androidx.compose.material3.Button(onClick = { onAdd("") }) { Text(str("add_short")) }
+                }
+            } else {
+                LazyColumn(Modifier.weight(1f)) {
+                    if (poolOn && usable.isNotEmpty()) {
+                        item(key = "pool") {
+                            Box(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
+                                val members = poolMembers(parsePoolTarget(settings.poolTarget), usable, settings.exits, settings.favorites)
+                                PoolCard(usable, testing = busy, onTestAgain = { testAll(members.ifEmpty { usable }) })
+                            }
+                        }
+                    }
+                    if (shown.isEmpty()) item(key = "none") { Text(str("no_results"), Modifier.padding(Space.xl), style = MaterialTheme.typography.bodyLarge) }
+                    items(shown, key = { it.id }) { p ->
+                        ServerRow(
+                            p, isCurrent = p.id == current, favourite = p.id in settings.favorites, flag = settings.exits[p.id]?.code.orEmpty(),
+                            latency = latency[p.id], speed = speeds[p.id], speedBusy = anyBusy, member = poolStates[p.id],
+                            onPick = {
+                                if (p.supported) Store.choose(p.id) else scope.launch { snack.showSnackbar(S.get("xray_unsupported_snack")) }
+                            },
+                            onFavourite = { Settings.update { s -> s.copy(favorites = if (p.id in s.favorites) s.favorites - p.id else s.favorites + p.id) } },
+                            onTest = { scope.launch { Latencies.test(p, measure) } },
+                            onSpeed = { scope.launch { Speeds.test(p, measureSpeed) } },
+                            onEdit = { go(Screen.Edit(p.id)) },
+                            onShare = { go(Screen.ShareProfile(p.id)) },
+                            onDelete = { deleteWithUndo(p) },
+                        )
                     }
                 }
             }
         }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
     }
-}
-
-/** The title of a group of the server list: a subscription's name and server count, or the servers added by hand. */
-@Composable
-private fun GroupHeader(g: ProfileGroup) {
-    val sub = g.sub
-    Row(Modifier.fillMaxWidth().padding(top = Space.s), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-        Text(
-            if (sub == null) str("servers_manual") else subLabel(sub),
-            Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
+    deletingSub?.let { s ->
+        AlertDialog(
+            onDismissRequest = { deletingSub = null },
+            title = { Text(str("sub_delete_title", subLabel(s))) },
+            text = { Text(str("sub_delete_text")) },
+            confirmButton = { TextButton(onClick = { SubRefresher.delete(s.id); deletingSub = null; group = GROUP_ALL }) { Text(str("delete")) } },
+            dismissButton = { TextButton(onClick = { deletingSub = null }) { Text(str("cancel")) } },
         )
-        Text(g.profiles.size.toString(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-/** An Xray entry the core cannot run (Hysteria, TUIC, a plugin, an unknown transport): kept and shown greyed. Tapping it says so; the menu only deletes. */
+/** A subscription tab's slim header: usage bar and figures, the expiry date, refresh, and a menu (auto update, delete). */
 @Composable
-private fun UnsupportedCard(p: Profile, onPick: () -> Unit, onDelete: () -> Unit) {
+private fun SubHeader(s: Subscription, refreshing: Boolean, onRefresh: () -> Unit, onAuto: (Boolean) -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    Card(
-        Modifier.fillMaxWidth().alpha(0.55f).clickable(onClick = onPick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    ) {
-        Row(Modifier.padding(start = Space.l, top = Space.s, bottom = Space.s, end = Space.xs), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (p.server.isNotEmpty()) {
-                    Text(ltr(p.server), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val frac = usageFraction(s)
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().padding(start = Space.l, end = Space.xs, top = Space.xs), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (frac != null) LinearProgressIndicator(progress = { frac }, Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    if (frac != null) ltr("${formatBytes(s.upload + s.download)} / ${formatBytes(s.total)}") else "",
+                    style = MaterialTheme.typography.bodySmall, color = dim, maxLines = 1,
+                )
+                if (s.expire > 0) {
+                    val expired = s.expire * 1000 < LocalPlatform.current.nowMs()
+                    Text(
+                        str(if (expired) "sub_expired" else "sub_expires", ltr(formatDate(s.expire))),
+                        style = MaterialTheme.typography.bodySmall, color = if (expired) MaterialTheme.colorScheme.error else dim, maxLines = 1,
+                    )
                 }
-                InfoChip(p.xray?.protocol ?: "Xray")
-                Text(str("xray_needs_later"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, str("more")) }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(str("delete")) }, onClick = { menu = false; onDelete() })
-                }
+            if (s.lastError.isNotEmpty()) Text(str("sub_error", s.lastError), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        IconButton(enabled = !refreshing, onClick = onRefresh) {
+            if (refreshing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Icon(Icons.Filled.Refresh, str("sub_refresh"))
+        }
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, str("more")) }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text(str("sub_auto")) },
+                    leadingIcon = if (s.autoUpdate) ({ Icon(Icons.Filled.Check, null) }) else null,
+                    onClick = { menu = false; onAuto(!s.autoUpdate) },
+                )
+                DropdownMenuItem(text = { Text(str("sub_delete")) }, onClick = { menu = false; onDelete() })
             }
         }
     }
 }
 
-/** A label that never wraps: one line, cut with an ellipsis only if the control itself is wider than the screen. */
+/**
+ * One compact row: the exit country's flag, the name on one line, "VLESS · WS · TLS" under it, the ping (coloured) and the last
+ * download speed on the right, a menu. The selected row is highlighted; a pool server that is waiting is dimmed with a moon.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun OneLine(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ServerCard(
-    p: Profile, isCurrent: Boolean, favourite: Boolean, latency: LatencyResult?, speed: SpeedResult?, speedBusy: Boolean, nowMs: Long,
-    onPick: () -> Unit, onFavourite: () -> Unit, onTest: () -> Unit, onSpeed: () -> Unit, onEdit: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit,
+private fun ServerRow(
+    p: Profile, isCurrent: Boolean, favourite: Boolean, flag: String, latency: LatencyResult?, speed: SpeedResult?, speedBusy: Boolean,
+    member: PoolMemberStatus?, onPick: () -> Unit, onFavourite: () -> Unit, onTest: () -> Unit, onSpeed: () -> Unit, onEdit: () -> Unit,
+    onShare: () -> Unit, onDelete: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    Card(
-        Modifier.fillMaxWidth().clickable(onClick = onPick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = if (isCurrent) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+    val sc = LocalStatusColors.current
+    val waiting = member?.state == "idle"
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.fillMaxWidth()
+            .background(if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent)
+            .combinedClickable(onClick = onPick, onLongClick = { menu = true })
+            .padding(start = Space.l, top = Space.s, bottom = Space.s, end = Space.xs)
+            .alpha(if (!p.supported) 0.55f else if (waiting) 0.6f else 1f),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m),
     ) {
-        Row(Modifier.padding(start = Space.l, top = Space.s, bottom = Space.s, end = Space.xs), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(ltr(p.server), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                    val x = p.xray
-                    if (x != null) {
-                        // protocol badge (VLESS, VMess, Trojan, SS) and the transport with its security (ws+tls, tcp+reality)
-                        InfoChip(
-                            x.protocol, container = MaterialTheme.colorScheme.tertiaryContainer, content = MaterialTheme.colorScheme.onTertiaryContainer,
-                        )
-                        InfoChip(ltr(x.transportLabel))
-                    } else {
-                        InfoChip(
-                            when (p.carrier) {
-                                "" -> str("default_value")
-                                "auto" -> str("carrier_auto_short")
-                                else -> ltr(p.carrier)
-                            },
-                        )
-                    }
-                    InfoChip(
-                        if (p.mode == Mode.VPN) str("mode_vpn_short") else str("mode_proxy_short"),
-                        container = MaterialTheme.colorScheme.primaryContainer, content = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                }
-                SpeedLines(speed, nowMs)
+        FlagBox(flag)
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                if (member?.state == "hot") Box(Modifier.size(8.dp).background(sc.connected, CircleShape))
+                Text(p.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (favourite) Icon(Icons.Filled.Star, str("fav_remove"), Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
             }
-            LatencyBadge(latency, onTest)
-            IconButton(onClick = onFavourite) {
-                Icon(
-                    if (favourite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    contentDescription = str(if (favourite) "fav_remove" else "fav_add"),
-                    tint = if (favourite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                if (waiting) MoonGlyph(dim)
+                Text(
+                    if (p.supported) serverSubtitle(p) else str("xray_unsupported_short"),
+                    style = MaterialTheme.typography.bodySmall, color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, str("more")) }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        }
+        if (p.supported) Column(horizontalAlignment = Alignment.End) {
+            PingText(latency)
+            if (speed != null && speed.ok) {
+                Text(ltr("↓ ${formatMbit(speed.downMbit)} Mbps"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
+            }
+        }
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, str("more")) }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (p.supported) {
                     DropdownMenuItem(text = { Text(str("latency_test_one")) }, onClick = { menu = false; onTest() })
                     DropdownMenuItem(text = { Text(str("speed_test_one")) }, enabled = !speedBusy, onClick = { menu = false; onSpeed() })
                     DropdownMenuItem(text = { Text(str("edit_profile")) }, onClick = { menu = false; onEdit() })
                     DropdownMenuItem(text = { Text(str("share_profile")) }, onClick = { menu = false; onShare() })
-                    DropdownMenuItem(text = { Text(str("delete")) }, onClick = { menu = false; onDelete() })
+                    DropdownMenuItem(text = { Text(str(if (favourite) "fav_remove" else "fav_add")) }, onClick = { menu = false; onFavourite() })
                 }
+                DropdownMenuItem(text = { Text(str("delete")) }, onClick = { menu = false; onDelete() })
             }
-        }
-    }
-}
-
-/** The bandwidth of the last speed test ("down 12.3 · up 4.1 Mbit/s", when it was measured), "testing", or its failure. */
-@Composable
-private fun SpeedLines(r: SpeedResult?, nowMs: Long) {
-    val dim = MaterialTheme.colorScheme.onSurfaceVariant
-    when {
-        r == null -> {}
-        r.testing -> Text(str("speed_testing"), style = MaterialTheme.typography.bodySmall, color = dim)
-        r.ok -> {
-            Text(
-                ltr("↓ ${formatMbit(r.downMbit)} · ↑ ${formatMbit(r.upMbit)} Mbit/s"),
-                // numbers and arrows read left to right in every language (the isolate alone is not honoured everywhere)
-                style = MaterialTheme.typography.labelLarge.copy(textDirection = TextDirection.Ltr),
-                color = MaterialTheme.colorScheme.primary,
-            )
-            val (unit, n) = ageParts(nowMs - r.atMs)
-            val age = when (unit) {
-                "now" -> str("ago_now")
-                "min" -> str("ago_min", n)
-                "hour" -> str("ago_hour", n)
-                else -> str("ago_day", n)
-            }
-            Text(str("speed_measured", age), style = MaterialTheme.typography.bodySmall, color = dim)
-        }
-        else -> Text(str("speed_failed"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-    }
-}
-
-/** The handshake time of the last ping test (tap to test again), a spinner while it runs, or "no answer". */
-@Composable
-private fun LatencyBadge(r: LatencyResult?, onTest: () -> Unit) {
-    val sc = LocalStatusColors.current
-    Box(
-        Modifier.clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = r?.testing != true, onClickLabel = str("latency_test_one"), role = Role.Button, onClick = onTest)
-            .padding(horizontal = Space.s, vertical = Space.s),
-        contentAlignment = Alignment.Center,
-    ) {
-        val ms = r?.ms
-        when {
-            r == null -> Text(str("latency_test"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
-            r.testing -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            ms != null -> Text(
-                ltr("$ms ms"), style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
-                color = when {
-                    ms < 300 -> sc.connected
-                    ms < 800 -> sc.connecting
-                    else -> MaterialTheme.colorScheme.error
-                },
-            )
-            else -> Text(str("latency_failed"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
         }
     }
 }
