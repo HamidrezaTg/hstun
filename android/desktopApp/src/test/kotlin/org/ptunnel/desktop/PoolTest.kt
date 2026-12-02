@@ -14,7 +14,7 @@ import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.ProxyCredentials
 import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.SpeedResult
-import org.ptunnel.shared.data.exitGroups
+import org.ptunnel.shared.data.countryGroups
 import org.ptunnel.shared.data.int
 import org.ptunnel.shared.data.parseExit
 import org.ptunnel.shared.data.parseObject
@@ -45,22 +45,31 @@ class PoolTest {
 
     @Test
     fun targetsRoundTrip() {
-        for (t in listOf(PoolTarget.AnyExit, PoolTarget.Exit("46.0.0.1"), PoolTarget.Sub("s-1"), PoolTarget.Favourites)) assertEquals(t, parsePoolTarget(t.encode()))
+        for (t in listOf(PoolTarget.AnyExit, PoolTarget.Country("DE"), PoolTarget.Sub("s-1"), PoolTarget.Favourites)) assertEquals(t, parsePoolTarget(t.encode()))
+        assertEquals("country:DE", PoolTarget.Country("DE").encode())
+        assertEquals(PoolTarget.Country("DE"), parsePoolTarget("country:de")) // the code is kept in capitals
         assertEquals(PoolTarget.AnyExit, parsePoolTarget(""))
         assertEquals(PoolTarget.AnyExit, parsePoolTarget("junk"))
-        assertEquals(PoolTarget.AnyExit, parsePoolTarget("exit:"))
+        assertEquals(PoolTarget.AnyExit, parsePoolTarget("country:"))
+        assertEquals(PoolTarget.AnyExit, parsePoolTarget("country:DEU"))
+        // pools by exit address are gone: an old saved value falls back to any exit
+        assertEquals(PoolTarget.AnyExit, parsePoolTarget("exit:46.0.0.1"))
     }
 
     @Test
-    fun groupsByExitAddressBiggestFirst() {
+    fun groupsByExitCountryBiggestFirst() {
         val list = listOf(h("a"), x("b"), h("c"), h("d"))
-        val g = exitGroups(list, exits)
-        assertEquals(listOf("46.0.0.1", "95.0.0.9"), g.map { it.ip })
+        val g = countryGroups(list, exits)
+        assertEquals(listOf("DE", "FI"), g.map { it.code })
+        assertEquals("Germany", g[0].country)
+        // two servers with different addresses in one country are one group
+        val two = countryGroups(listOf(h("a"), h("d")), exits + ("d" to ExitRecord("46.0.0.2", "Germany", "DE", 500)))
+        assertEquals(listOf("DE"), two.map { it.code })
+        assertEquals(listOf("a", "d"), two[0].profiles.map { it.id })
         assertEquals(listOf("a", "b"), g[0].profiles.map { it.id })
         assertEquals(1, g[0].hstunCount)
         assertEquals(1, g[0].xrayCount)
-        assertEquals("DE", g[0].code)
-        // "d" has no known exit: in no group
+                // "d" has no known exit: in no group
         assertTrue(g.none { gr -> gr.profiles.any { it.id == "d" } })
     }
 
@@ -68,7 +77,7 @@ class PoolTest {
     fun membersOfEachTarget() {
         val list = listOf(h("a", "s1"), x("b", "s1"), h("c", "s2"))
         assertEquals(listOf("a", "b", "c"), poolMembers(PoolTarget.AnyExit, list, exits, emptySet()).map { it.id })
-        assertEquals(listOf("a", "b"), poolMembers(PoolTarget.Exit("46.0.0.1"), list, exits, emptySet()).map { it.id })
+        assertEquals(listOf("a", "b"), poolMembers(PoolTarget.Country("DE"), list, exits, emptySet()).map { it.id })
         assertEquals(listOf("c"), poolMembers(PoolTarget.Sub("s2"), list, exits, emptySet()).map { it.id })
         assertEquals(listOf("b"), poolMembers(PoolTarget.Favourites, list, exits, setOf("b")).map { it.id })
         assertEquals(emptyList(), poolMembers(PoolTarget.Favourites, list, exits, emptySet()))
@@ -88,7 +97,7 @@ class PoolTest {
     fun coreJsonHasTheMembersTheExitAndTheResults() {
         val all = listOf(h("a"), x("b"), h("c"))
         val s = AppSettings(
-            poolMode = true, poolHot = 3, poolTarget = "exit:46.0.0.1", exits = exits,
+            poolMode = true, poolHot = 3, poolTarget = "country:DE", exits = exits,
             speeds = mapOf("b" to SpeedResult(downMbit = 40.0, upMbit = 5.0, ms = 60, atMs = 5)),
         )
         val lat = mapOf("a" to LatencyResult(ms = 80))
@@ -99,7 +108,7 @@ class PoolTest {
         assertEquals("9.9.9.9:53", j.str("dns"))
         val pool = j.obj("pool")!!
         assertEquals(3, pool.int("hot"))
-        assertEquals("46.0.0.1", pool.str("exit_ip"))
+        assertEquals("DE", pool.str("exit_country"))
         val ms = pool.array("members")!!
         // "b" has a speed result, so it goes first; "c" is not in the exit group
         assertEquals(2, ms.size)
@@ -122,7 +131,7 @@ class PoolTest {
         val all = listOf(h("a"), h("b"))
         val j = requireObject(PoolProfiles.coreJson(all[0], null, true, AppSettings(poolMode = true, poolHot = 9), all, emptyMap())!!)
         val pool = j.obj("pool")!!
-        assertEquals("", pool.str("exit_ip"))
+        assertEquals("", pool.str("exit_country"))
         assertEquals(4, pool.int("hot")) // clamped to 1..4
         assertEquals("", j.str("proxy_listen")) // VPN mode without credentials: no proxy
     }
@@ -148,7 +157,7 @@ class PoolTest {
         assertNull(parseExit(requireObject("""{"country":"x"}"""), 7))
     }
 
-    private val statsJson = """{"state":"up","hot_target":2,"hot":2,"exit_ip":"","exit_now":"46.0.0.1","active":5,"members":[
+    private val statsJson = """{"state":"up","hot_target":2,"hot":2,"exit_country":"","exit_now":"46.0.0.1","country_now":"DE","active":5,"members":[
         {"id":"a","name":"A","kind":"hstun","state":"hot","active":3,"latency_ms":41.5,"exit_ip":"46.0.0.1","exit_country":"Germany","exit_code":"DE","exit_at":3,"bytes_down":10,"bytes_up":2},
         {"id":"b","name":"B","kind":"xray","state":"idle","active":0,"latency_ms":90,"exit_ip":"","exit_at":0}]}"""
 
@@ -158,6 +167,8 @@ class PoolTest {
         assertEquals("up", p.state)
         assertEquals(2, p.hot)
         assertEquals("46.0.0.1", p.exitNow)
+        assertEquals("DE", p.countryNow)
+        assertEquals("", p.exitCountry)
         assertEquals(2, p.members.size)
         assertEquals(3L, p.members[0].active)
         assertTrue(p.members[0].shown)

@@ -90,7 +90,7 @@ class StringsTest {
     @Test
     fun formatsLikeAndroid() {
         val en = XmlStrings(Locale.ENGLISH)
-        assertEquals("Up for 3 min 7 s", en.get("stat_uptime", 3L, 7L))
+        assertEquals("Connections: 3 (failed 7)", en.get("stat_streams", 3L, 7L))
         assertTrue(en.get("probe_speeds", "ws", 120, 2.345, 0.5).contains("down 2.3 Mbit/s"))
         assertEquals("it's", XmlStrings.unescape("it\\'s"))
     }

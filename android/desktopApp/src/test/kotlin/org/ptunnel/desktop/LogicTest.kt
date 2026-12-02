@@ -8,6 +8,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.ptunnel.shared.core.flagEmoji
 import org.ptunnel.shared.data.AppSettings
 import org.ptunnel.shared.data.Backoff
+import org.ptunnel.shared.data.Mode
+import org.ptunnel.shared.data.Split
+import org.ptunnel.shared.data.Store
+import org.ptunnel.shared.data.parseAddInput
+import org.ptunnel.shared.data.isHttpUrl
 import org.ptunnel.shared.data.LatencyResult
 import org.ptunnel.shared.data.Latencies
 import org.ptunnel.shared.data.Languages
@@ -27,6 +32,7 @@ import org.ptunnel.shared.data.formatBytes
 import org.ptunnel.shared.data.formatClock
 import org.ptunnel.shared.data.parseLatency
 import org.ptunnel.shared.data.sortProfiles
+import org.ptunnel.shared.data.Settings
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -202,5 +208,89 @@ class LogicTest {
         val dir = Files.createTempDirectory("ptunnel-settings").toFile()
         SettingsFile(dir).write(s.toJson())
         assertEquals(s, AppSettings.parse(SettingsFile(dir).read()))
+    }
+
+    @Test
+    fun sortsByName() {
+        val l = listOf(p("b"), p("A"), p("c")).map { it.copy(name = it.id) }
+        assertEquals(listOf("A", "b", "c"), sortProfiles(l, emptySet(), emptyMap(), emptyMap(), SortMode.NAME).map { it.id })
+        // favourites still come first
+        assertEquals(listOf("c", "A", "b"), sortProfiles(l, setOf("c"), emptyMap(), emptyMap(), SortMode.NAME).map { it.id })
+    }
+
+    @Test
+    fun theAddInputSortsWhatItFinds() {
+        val code = "hstun-pair:" + "A".repeat(40)
+        // a subscription URL
+        assertEquals(listOf("https://panel.example/sub/tok"), parseAddInput("  https://panel.example/sub/tok \n").subs)
+        // a ptunnel link carries one
+        assertEquals(listOf("https://panel.example/s"), parseAddInput("ptunnel://import?url=https%3A%2F%2Fpanel.example%2Fs").subs)
+        // an hstun code, and a share line
+        assertEquals(listOf(code), parseAddInput(code).hstun)
+        assertEquals(listOf("hstun://" + "A".repeat(40) + "#Name"), parseAddInput("hstun://" + "A".repeat(40) + "#Name").hstun)
+        // several lines of several kinds at once
+        val many = parseAddInput(
+            "vless://u@a.example:443?type=ws#A\nvmess://eyJhZGQiOiJ4In0=\n\ntrojan://pw@b.example:443#B\nss://YWVzOnB3@c.example:1#C\nhttps://p.example/sub/1\n$code\n",
+        )
+        assertEquals(4, many.xray.size)
+        assertEquals(listOf("https://p.example/sub/1"), many.subs)
+        assertEquals(listOf(code), many.hstun)
+        assertEquals(5, many.servers)
+        // a 3x-ui JSON entry is one server
+        assertEquals(1, parseAddInput("{\"outbounds\":[{\"protocol\":\"vless\"}]}").xray.size)
+        // a base64 blob that holds links is read too (standard and URL-safe alphabets)
+        val blob = java.util.Base64.getEncoder().encodeToString("vless://u@a.example:443?type=ws#A\ntrojan://pw@b.example:443#B".toByteArray())
+        assertEquals(2, parseAddInput(blob).xray.size)
+        assertEquals(2, parseAddInput(blob.replace('+', '-').replace('/', '_')).xray.size)
+        // nothing to add
+        assertTrue(parseAddInput("hello world").isEmpty)
+        assertTrue(parseAddInput("").isEmpty)
+        assertTrue(parseAddInput(null).isEmpty)
+        assertTrue(parseAddInput("AbCdEfGhIjKlMnOpQrSt").isEmpty) // base64-looking, but not links
+    }
+
+    @Test
+    fun httpUrlCheck() {
+        assertTrue(isHttpUrl("https://www.gstatic.com/generate_204"))
+        assertTrue(!isHttpUrl("ftp://x") && !isHttpUrl("https://") && !isHttpUrl("https://a b"))
+    }
+
+    @Test
+    fun theGlobalOptionsComeFromTheSelectedProfileOnceAndThenFollowTheSettings() {
+        Store.load(FileBackend(Files.createTempDirectory("ptunnel-globals").toFile()))
+        val old = Profile(id = "g-old", name = "old", code = "hstun-pair:x", server = "o.example:443", mode = Mode.PROXY, proxyPort = 1081, proxyAuth = false, split = Split.ONLY_SELECTED, apps = setOf("org.app"))
+        // before the first sync nothing is forced onto a profile
+        Settings.update { it.copy(modeChosen = false) }
+        Store.upsert(old)
+        Store.select(old.id)
+        Store.syncGlobals()
+        val s = Settings.current()
+        assertTrue(s.modeChosen)
+        assertEquals(Mode.PROXY, s.mode)
+        assertEquals(1081, s.proxyPort)
+        assertEquals(false, s.proxyAuth)
+        assertEquals(Split.ONLY_SELECTED, s.split)
+        assertEquals(setOf("org.app"), s.apps)
+        // a new profile gets the app-wide values, whatever it says itself
+        Store.upsert(Profile(id = "g-new", name = "new", code = "hstun-pair:y", server = "n.example:443", mode = Mode.VPN))
+        assertTrue(Store.profiles.value.all { it.mode == Mode.PROXY && it.proxyPort == 1081 })
+        // changing the mode changes every profile
+        Store.changeGlobals(restart = false) { it.copy(mode = Mode.VPN, proxyPort = 0) }
+        assertTrue(Store.profiles.value.all { it.mode == Mode.VPN && it.proxyPort == 0 })
+        assertEquals(Mode.VPN, AppSettings.parse(Settings.current().toJson()).mode)
+        Store.delete("g-old")
+        Store.delete("g-new")
+    }
+
+    @Test
+    fun globalOptionsSurviveTheSettingsFile() {
+        val s = AppSettings(modeChosen = true, mode = Mode.PROXY, proxyPort = 2000, proxyAuth = false, split = Split.ALL_EXCEPT_SELECTED, apps = setOf("a", "b"), pingUrl = "https://example.org/ping")
+        assertEquals(s, AppSettings.parse(s.toJson()))
+        // an old settings file has none of them: nothing chosen yet, the defaults
+        val old = AppSettings.parse("""{"theme":"DARK"}""")
+        assertTrue(!old.modeChosen && old.mode == Mode.VPN && old.proxyAuth && old.pingUrl.isEmpty())
+        // a ping URL that is not a web address is dropped, a port outside 1024..65535 means random
+        assertEquals("", AppSettings.parse("""{"pingUrl":"javascript:1"}""").pingUrl)
+        assertEquals(0, AppSettings.parse("""{"mode":"VPN","proxyPort":80}""").proxyPort)
     }
 }
