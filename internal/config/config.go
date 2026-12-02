@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -235,6 +237,27 @@ type ClientSection struct {
 	// (`hstun hello-key`, a `hello_key` line in a pair code): with it the user token is
 	// sealed in the hello, without it the token travels in clear inside the authenticated hello.
 	HelloKey string `toml:"hello_key"`
+
+	// Subscription (entry role) is a URL that lists the exit's paths (docs/subscriptions.md): the agent fetches it every
+	// SubscriptionInterval, groups the hstun lines like the PTunnel app does, runs the best path and fails over to the next one
+	// (docs/agent.md). server, secret_file and the other per-exit keys are then not needed; the rest of this section (tuning,
+	// fingerprint, padding, conns) applies to every path, the forwards and socks come from this file.
+	Subscription         string `toml:"subscription"`
+	SubscriptionInterval string `toml:"subscription_interval"` // default 12h
+	// Group picks one server of a subscription that lists several (its name or group id); default the first.
+	Group string `toml:"group"`
+	// Path pins a path of the group by name (or id); the agent never switches away from a pinned path.
+	Path string `toml:"path"`
+	// SpeedTop paths with the lowest ping are speed-tested, each with at most SpeedBytes of data; results are reused for 48 h.
+	SpeedTop   int    `toml:"speed_top"`   // default 5
+	SpeedBytes string `toml:"speed_bytes"` // default 5MB
+	// EdgeCheck is how often the Cloudflare edges of a path are verified: 24h (default), 48h or off.
+	EdgeCheck string `toml:"edge_check"`
+	// Report sends the daily diagnostics report when the subscription asks for it (header PTunnel-Report: 1); default true.
+	Report *bool `toml:"report"`
+	// StateDir keeps paths.json (speeds, edges, counters) and the last good subscription; default /var/lib/hstun
+	// (%ProgramData%\hstun on Windows).
+	StateDir string `toml:"state_dir"`
 }
 
 type SocksExit struct {
@@ -487,6 +510,10 @@ func DefaultClient() *ClientFile {
 	f.Client.DrainTimeout = "10s"
 	f.Client.Padding = "light"
 	f.Client.SessionAge = "auto"
+	f.Client.SubscriptionInterval = "12h"
+	f.Client.SpeedTop = 5
+	f.Client.SpeedBytes = "5MB"
+	f.Client.EdgeCheck = "24h"
 	f.SocksExit.DenyPrivate = true
 	f.SocksExit.UDP = UDPDNS
 	return f
@@ -494,11 +521,17 @@ func DefaultClient() *ClientFile {
 
 func (f *ClientFile) validate() error {
 	c := &f.Client
-	if c.Server == "" || (c.SecretFile == "" && len(c.Secret) == 0) {
+	if c.Subscription != "" {
+		if err := c.checkSubscription(); err != nil {
+			return err
+		}
+	} else if c.Server == "" || (c.SecretFile == "" && len(c.Secret) == 0) {
 		return errors.New("client: server and secret_file are required")
 	}
-	if _, _, err := net.SplitHostPort(c.Server); err != nil {
-		return fmt.Errorf("client: server: %w", err)
+	if c.Server != "" {
+		if _, _, err := net.SplitHostPort(c.Server); err != nil {
+			return fmt.Errorf("client: server: %w", err)
+		}
 	}
 	if c.UserToken != "" {
 		if _, err := auth.ParseUserTokenHex(c.UserToken); err != nil {
@@ -638,6 +671,59 @@ func (f *ClientFile) validate() error {
 	}
 	return nil
 }
+
+// checkSubscription validates the agent keys (used when subscription is set).
+func (c *ClientSection) checkSubscription() error {
+	u, err := url.Parse(c.Subscription)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("client: subscription must be an http or https URL")
+	}
+	if c.Role != RoleEntry {
+		return errors.New("client: subscription only applies to the entry role")
+	}
+	if c.SubscriptionInterval != "" {
+		if d, err := time.ParseDuration(c.SubscriptionInterval); err != nil || d < 10*time.Minute || d > 7*24*time.Hour {
+			return fmt.Errorf("client: subscription_interval must be a duration from 10m to 168h, got %q", c.SubscriptionInterval)
+		}
+	}
+	if c.SpeedTop < 0 || c.SpeedTop > 20 {
+		return errors.New("client: speed_top must be 0 (off) or 1..20")
+	}
+	if c.SpeedBytes != "" {
+		if n, err := ParseBytes(c.SpeedBytes); err != nil || n < 64<<10 || n > 100<<20 {
+			return fmt.Errorf("client: speed_bytes must be from 64KB to 100MB (for example 5MB), got %q", c.SpeedBytes)
+		}
+	}
+	switch c.EdgeCheck {
+	case "", "24h", "48h", "off":
+	default:
+		return fmt.Errorf("client: edge_check must be 24h, 48h or off, got %q", c.EdgeCheck)
+	}
+	return nil
+}
+
+// ParseBytes reads a size such as "5MB", "5MiB", "512KB" or "1048576" (KB and MB are 1024-based, like the apps' "Data per speed test").
+func ParseBytes(s string) (int64, error) {
+	t := strings.ToUpper(strings.TrimSpace(s))
+	mult := int64(1)
+	for _, u := range []struct {
+		suf string
+		m   int64
+	}{{"KIB", 1 << 10}, {"MIB", 1 << 20}, {"GIB", 1 << 30}, {"KB", 1 << 10}, {"MB", 1 << 20}, {"GB", 1 << 30}, {"B", 1}} {
+		if strings.HasSuffix(t, u.suf) {
+			t, mult = strings.TrimSpace(strings.TrimSuffix(t, u.suf)), u.m
+			break
+		}
+	}
+	n, err := strconv.ParseFloat(t, 64)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("bad size %q", s)
+	}
+	return int64(n * float64(mult)), nil
+}
+
+// ReportOn is whether diagnostics reports are on (default: yes).
+func (c *ClientSection) ReportOn() bool { return c.Report == nil || *c.Report }
 
 // checkMinProtocol validates min_protocol (0 means the default, 2).
 func checkMinProtocol(who string, v int) error {
