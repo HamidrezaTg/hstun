@@ -62,6 +62,16 @@ type Options struct {
 	// ChunkWarm is how many connections the chunk_reuse pool keeps dialed ahead
 	// while traffic moves (chunk_warm; 0 = the default, -1 = none).
 	ChunkWarm int
+	// ChunkConnRequests and ChunkConnAge are the per-connection random ranges of
+	// the chunk_reuse pool (requests a connection carries, its lifetime); a zero
+	// range means the default (8-32 requests, 15-20 s).
+	ChunkConnRequests IntRange
+	ChunkConnAge      DurRange
+	// NewConns caps new TCP/TLS connections per second client-wide (chunk_new_conns_per_sec);
+	// nil = no cap. ChunkReuseGap is the longest random idle gap before a kept
+	// connection carries its next request (0 = the default 30 ms, negative = none).
+	NewConns      *ConnLimiter
+	ChunkReuseGap time.Duration
 
 	// HTTP2 is the http2 client setting for the http and chunk carriers: "auto"
 	// (or empty) offers h2 with Chrome's fetch hello and speaks HTTP/2 when the
