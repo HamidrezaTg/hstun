@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"net"
 	"net/http"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -121,6 +122,7 @@ func edgeTester(t *testing.T, edge, ca string, mut func(*Config)) *Tester {
 	t.Helper()
 	cfg := testConfig(t, edge, ca)
 	cfg.Edges = []string{edge}
+	cfg.Dial = edge
 	if mut != nil {
 		mut(&cfg)
 	}
@@ -128,6 +130,30 @@ func edgeTester(t *testing.T, edge, ca string, mut func(*Config)) *Tester {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tt.baseEdge = edge
 	return tt
+}
+
+func runWithEdge(t *testing.T, cfg Config, edge string) (*Record, error) {
+	t.Helper()
+	cfg.Dial = edge
+	return Run(t.Context(), cfg)
+}
+
+func appendRaw(t *testing.T, path, s string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(s)
+	f.Close()
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

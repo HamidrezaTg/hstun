@@ -36,6 +36,7 @@ type Config struct {
 	Fingerprint             string // base ClientHello profile (default chrome)
 	UserAgent               string
 	Edges                   []string // ip[:port] candidates for the edge experiment
+	Dial                    string   // ip[:port] dialed by every variant that names no edge (default: resolve Server)
 
 	Exps         []string // A B C D
 	Budget       int64    // bytes, both directions, whole run (default 50 MB)
@@ -170,9 +171,6 @@ type Tester struct {
 	rng    *rand.Rand
 	mu     sync.Mutex // rng
 	blob   []byte
-	// baseEdge, when set, is dialed by variants that name no edge (tests, or
-	// a run pinned to one address).
-	baseEdge string
 }
 
 // NewTester normalizes cfg and builds the tester.
@@ -252,7 +250,7 @@ func (t *Tester) dial(ctx context.Context, v Variant) (*sess, error) {
 	o := carrier.Options{Server: t.cfg.Server, SNI: sni, TLS: tc, Fingerprint: fp, UserAgent: t.cfg.UserAgent}
 	addr := v.Edge
 	if addr == "" {
-		addr = t.baseEdge
+		addr = t.cfg.Dial
 	}
 	if addr == "" {
 		addr = t.cfg.Server

@@ -62,8 +62,8 @@ type Result struct {
 	Trials  []Trial            `json:"trials,omitempty"`
 }
 
-// Run is one JSONL line: one execution of the selected experiments.
-type Run struct {
+// Record is one JSONL line: one execution of the selected experiments.
+type Record struct {
 	Schema      int       `json:"schema"`
 	Start       time.Time `json:"start"` // UTC
 	HourUTC     int       `json:"hour_utc"`
