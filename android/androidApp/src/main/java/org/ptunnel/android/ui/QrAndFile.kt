@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.ptunnel.android.R
 import org.ptunnel.shared.core.QrMatrix
-import org.ptunnel.shared.data.findPairCode
+import org.ptunnel.shared.data.parseAddInput
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 
@@ -54,18 +54,19 @@ private fun readCapped(i: InputStream): ByteArray? {
     return out.toByteArray()
 }
 
-/** A pair code in a file: as text (a saved message or note), or as a QR code in a picture. */
+/** What the add sheet can use in a file: its text (a saved message, a list of links), or the text of a QR code in a picture. */
 private fun codeFromBytes(b: ByteArray): String? {
-    findPairCode(runCatching { String(b, Charsets.UTF_8) }.getOrNull())?.let { return it }
+    val text = if (b.size <= 200_000) runCatching { String(b, Charsets.UTF_8) }.getOrNull() else null
+    if (text != null && !parseAddInput(text).isEmpty) return text
     val bmp = BitmapFactory.decodeByteArray(b, 0, b.size) ?: return null
     val px = IntArray(bmp.width * bmp.height)
     bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
     val bin = BinaryBitmap(HybridBinarizer(RGBLuminanceSource(bmp.width, bmp.height, px)))
     val hints = mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE), DecodeHintType.TRY_HARDER to true)
-    return findPairCode(MultiFormatReader().decode(bin, hints).text)
+    return MultiFormatReader().decode(bin, hints).text?.takeIf { !parseAddInput(it).isEmpty }
 }
 
-/** "Open a file": a text file with the code, or a picture of its QR code. */
+/** "Open a file": a text file with codes or links, or a picture of a QR code. */
 @Composable
 fun FileButton(setCode: (String) -> Unit) {
     val ctx = LocalContext.current

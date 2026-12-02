@@ -54,6 +54,48 @@ object Store {
         unreadable = r.isFailure
         _profiles.value = r.getOrDefault(emptyList())
         loaded = true
+        syncGlobals()
+    }
+
+    /**
+     * The mode, proxy port and password and the split tunnelling are app-wide settings now: the first time they are taken from the
+     * selected profile (what the user had), and from then on every profile carries the settings' values (the services read the profile).
+     */
+    @kotlin.jvm.Synchronized
+    fun syncGlobals() {
+        if (!loaded) return
+        if (!Settings.current().modeChosen) {
+            val src = selectedProfile() ?: _profiles.value.firstOrNull()
+            Settings.update {
+                it.copy(
+                    mode = src?.mode ?: it.mode, proxyPort = src?.proxyPort ?: it.proxyPort, proxyAuth = src?.proxyAuth ?: it.proxyAuth,
+                    split = src?.split ?: it.split, apps = src?.apps ?: it.apps, modeChosen = true,
+                )
+            }
+        }
+        val s = Settings.current()
+        val list = _profiles.value
+        val fixed = list.map { it.withGlobals(s) }
+        if (fixed != list) save(fixed)
+    }
+
+    /** Changes an app-wide connection option, copies it into the profiles and, when a tunnel is up, reconnects with it. */
+    fun changeGlobals(restart: Boolean = true, f: (AppSettings) -> AppSettings) {
+        Settings.update { f(it).copy(modeChosen = true) }
+        syncGlobals()
+        if (restart) reconnectIfRunning()
+    }
+
+    /** A tunnel that is up (or showing a failure with its service still there) reconnects, so a changed option applies at once. */
+    fun reconnectIfRunning() {
+        val p = selectedProfile() ?: return
+        val st = CoreState.status.value
+        val there = AppState.vpnAlive.value || AppState.proxyAlive.value
+        val busy = st.phase != Phase.STOPPED && st.phase != Phase.STOPPING
+        if (!there || !busy) return
+        CoreState.setSwitching(p.name)
+        CoreState.addLog("reconnecting with new options")
+        Switcher.restart?.invoke(p)
     }
 
     /** The profile to connect to: the selected one, else the first; one this version cannot run (Hysteria, TUIC, ...) never. */
@@ -74,8 +116,10 @@ object Store {
             runCatching { backend.keepUnreadable() }
             unreadable = false
         }
-        backend.writeProfiles(JsonArray(list.map { it.toJson() }).toString())
-        _profiles.value = list
+        val s = Settings.current()
+        val fixed = if (s.modeChosen) list.map { it.withGlobals(s) } else list
+        backend.writeProfiles(JsonArray(fixed.map { it.toJson() }).toString())
+        _profiles.value = fixed
     }
 
     fun upsert(p: Profile) {

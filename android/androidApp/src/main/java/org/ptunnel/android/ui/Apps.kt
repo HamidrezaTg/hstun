@@ -38,6 +38,7 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.ptunnel.android.R
+import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.Store
 
 private data class AppEntry(val pkg: String, val label: String, val system: Boolean)
@@ -61,9 +62,9 @@ private fun AppIcon(pkg: String) {
 
 /** Pick the apps for "only these" / "all except these". Saved as you tick. */
 @Composable
-fun AppsScreen(modifier: Modifier, id: String) {
+fun AppsScreen(modifier: Modifier) {
     val ctx = LocalContext.current
-    val profile = Store.profiles.collectAsState().value.firstOrNull { it.id == id } ?: return
+    val chosen = Settings.state.collectAsState().value.apps
     var apps by remember { mutableStateOf<List<AppEntry>?>(null) }
     var filter by remember { mutableStateOf("") }
     var showSystem by remember { mutableStateOf(false) }
@@ -91,7 +92,7 @@ fun AppsScreen(modifier: Modifier, id: String) {
         }
         // what the list shows now: the search and the system-apps switch; "all" and "none" act on exactly these
         val visible = list.filter {
-            (showSystem || !it.system || it.pkg in profile.apps) &&
+            (showSystem || !it.system || it.pkg in chosen) &&
                 (filter.isBlank() || it.label.contains(filter, true) || it.pkg.contains(filter, true))
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -99,16 +100,16 @@ fun AppsScreen(modifier: Modifier, id: String) {
             Text(stringResource(R.string.apps_show_system), Modifier.padding(start = 8.dp).weight(1f), style = MaterialTheme.typography.bodyMedium)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.choose_apps, profile.apps.size), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-            TextButton(onClick = { Store.upsert(profile.copy(apps = profile.apps + visible.map { it.pkg })) }) { Text(stringResource(R.string.apps_select_all)) }
-            TextButton(onClick = { Store.upsert(profile.copy(apps = profile.apps - visible.map { it.pkg }.toSet())) }) { Text(stringResource(R.string.apps_select_none)) }
+            Text(stringResource(R.string.choose_apps, chosen.size), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+            TextButton(onClick = { Store.changeGlobals(restart = false) { it.copy(apps = it.apps + visible.map { a -> a.pkg }) } }) { Text(stringResource(R.string.apps_select_all)) }
+            TextButton(onClick = { Store.changeGlobals(restart = false) { it.copy(apps = it.apps - visible.map { a -> a.pkg }.toSet()) } }) { Text(stringResource(R.string.apps_select_none)) }
         }
         LazyColumn {
             items(visible, key = { it.pkg }) { a ->
-                val checked = a.pkg in profile.apps
+                val checked = a.pkg in chosen
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = checked, onCheckedChange = { on ->
-                        Store.upsert(profile.copy(apps = if (on) profile.apps + a.pkg else profile.apps - a.pkg))
+                        Store.changeGlobals(restart = false) { it.copy(apps = if (on) it.apps + a.pkg else it.apps - a.pkg) }
                     })
                     AppIcon(a.pkg)
                     Column(Modifier.padding(start = 12.dp)) {

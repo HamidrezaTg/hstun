@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- نصوص خاصة بتطبيق سطح المكتب فقط؛ النصوص المشتركة تأتي من androidApp/src/main/res (تُنسخ وقت البناء). -->
 <resources>
-    <string name="desktop_mode_vpn">VPN (كل البرامج، يتطلب «التشغيل كمسؤول»)</string>
     <string name="desktop_vpn_hint">ينشئ وضع VPN محوّل شبكة Wintun ويرسل حركة كل برنامج عبر النفق. شغّل PTunnel عبر «التشغيل كمسؤول» لاستخدامه. هذا هو الجزء الأقل اختباراً في تطبيق سطح المكتب؛ أما وضع البروكسي فلا يحتاج إلى صلاحيات.</string>
     <string name="desktop_sysproxy">استخدامه كبروكسي النظام في Windows</string>
     <string name="desktop_sysproxy_hint">أثناء الاتصال تمر المتصفحات التي تتبع بروكسي النظام (Edge وChrome) عبر النفق. بروكسي HTTP بلا كلمة مرور (إعداد بروكسي النظام لا يقبل كلمة مرور)، لذا يستمع على 127.0.0.1 فقط، وعلى منفذ عشوائي جديد عند كل اتصال. يتوقف الكشف التلقائي عن البروكسي (WPAD) أثناء الاتصال. يعود إعدادك السابق عند قطع الاتصال، وعند التشغيل التالي بعد أي انهيار.</string>
@@ -9,8 +8,6 @@
     <string name="desktop_sysproxy_failed">تعذّر ضبط بروكسي النظام: %1$s</string>
     <string name="desktop_http_proxy">بروكسي HTTP: 127.0.0.1:%1$d</string>
     <string name="desktop_open_image">فتح صورة QR</string>
-    <string name="desktop_no_qr">لم يُعثر على رمز QR في هذه الصورة.</string>
-    <string name="desktop_import_help">الصق رمز الاقتران الذي حصلت عليه، أو افتح صورة رمز QR الخاص به أو ملفاً نصياً يحتويه. يحتوي على مفتاحك الشخصي.</string>
     <string name="desktop_http_proxy_random">بروكسي HTTP: 127.0.0.1، منفذ عشوائي عند كل اتصال</string>
     <string name="desktop_tray_show">إظهار PTunnel</string>
     <string name="desktop_tray_quit">خروج</string>

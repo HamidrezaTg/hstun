@@ -30,21 +30,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import org.ptunnel.android.R
 
-/** Settings only Android has: the kill switch is Android's own "Always-on VPN" + "Block connections without VPN". */
-@Composable
-fun AndroidSettingsExtras() {
-    val ctx = LocalContext.current
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.kill_switch), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.kill_switch_hint), style = MaterialTheme.typography.bodyMedium)
-            OutlinedButton(onClick = {
-                runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            }) { Text(stringResource(R.string.kill_switch_open)) }
-        }
-    }
-}
-
 /** The first-run permission page: the VPN consent (once) and the notification permission (Android 13+). */
 @Composable
 fun OnboardingPermission() {

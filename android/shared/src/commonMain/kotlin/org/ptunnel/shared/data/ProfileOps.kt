@@ -54,8 +54,8 @@ object Latencies {
     }
 }
 
-/** The order of the server list after the favourites: as saved, fastest download first, or lowest ping first. */
-enum class SortMode { SAVED, SPEED, PING }
+/** The order of the server list after the favourites: as saved, fastest download first, lowest ping first, or by name. */
+enum class SortMode { SAVED, SPEED, PING, NAME }
 
 /** A speed compared at the precision the screens show it: 12.31 and 12.34 Mbit/s are a tie, and ping decides. */
 private fun speedKey(r: SpeedResult?): Int = if (r != null && r.ok) (r.downMbit * 10).roundToInt() else -1
@@ -73,7 +73,8 @@ fun sortProfiles(
             compareBy<IndexedValue<Profile>>(
                 { if (it.value.id in favorites) 0 else 1 },
                 { if (mode == SortMode.SPEED) -speedKey(speeds[it.value.id]) else 0 },
-                { if (mode == SortMode.SAVED) 0 else latency[it.value.id]?.ms ?: Int.MAX_VALUE },
+                { if (mode == SortMode.SAVED || mode == SortMode.NAME) 0 else latency[it.value.id]?.ms ?: Int.MAX_VALUE },
+                { if (mode == SortMode.NAME) it.value.name.lowercase() else "" },
                 { it.index },
             ),
         )

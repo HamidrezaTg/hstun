@@ -40,7 +40,7 @@ import org.ptunnel.shared.data.SubRefresher
 import org.ptunnel.shared.ui.AppSlots
 import org.ptunnel.shared.ui.PTunnelApp
 import org.ptunnel.shared.ui.PTunnelTheme
-import org.ptunnel.shared.ui.SwitchRow
+import org.ptunnel.shared.ui.ExtraSwitch
 import org.ptunnel.shared.ui.Screen
 import org.ptunnel.shared.ui.backFrom
 import java.awt.Toolkit
@@ -77,16 +77,15 @@ fun main() {
             runCatching { Toolkit.getDefaultToolkit().systemClipboard.getData(DataFlavor.stringFlavor) as String }.getOrNull()
         },
         qr = { encodeQr(it) },
+        openUrl = { url -> runCatching { if (java.awt.Desktop.isDesktopSupported()) java.awt.Desktop.getDesktop().browse(java.net.URI(url)) } },
         updates = DesktopUpdates(quit = { quitApp() }),
         nowMs = System::currentTimeMillis,
     )
     val slots = AppSlots(
         control = { remember { TunnelControl(start = { Tunnel.start(it) }, stop = { Tunnel.stop() }) } },
-        importSources = { setCode -> OpenImageButton(setCode) },
-        subSources = { setUrl -> OpenQrPictureButton(setUrl) },
-        importHelp = { str("desktop_import_help") },
-        vpnLabel = { str("desktop_mode_vpn") },
-        modeExtras = { p, set, _ -> DesktopModeExtras(p, set) },
+        addSources = { add -> OpenImageButton(add) },
+        modeInfo = { str("desktop_vpn_hint") },
+        modeExtras = { p, set -> DesktopModeExtras(p, set) },
         homeExtras = { p -> DesktopHomeExtras(p) },
         settingsExtras = { DesktopSettingsExtras() },
         autoConnectHint = { str("desktop_auto_connect_hint") },
@@ -143,18 +142,6 @@ fun main() {
     }
 }
 
-/** A picture of a subscription's QR code: its text (the URL) goes to the add dialog. */
-@Composable
-private fun OpenQrPictureButton(setUrl: (String) -> Unit) {
-    var failed by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = {
-        val text = pickQrImage(null)
-        failed = text == null
-        if (text != null) setUrl(text)
-    }) { Text(str("import_file")) }
-    if (failed) Text(str("sub_no_qr"), color = MaterialTheme.colorScheme.error)
-}
-
 @Composable
 private fun OpenImageButton(setCode: (String) -> Unit) {
     var failed by remember { mutableStateOf(false) }
@@ -166,7 +153,7 @@ private fun OpenImageButton(setCode: (String) -> Unit) {
     if (failed) Text(str("file_no_code"), color = MaterialTheme.colorScheme.error)
 }
 
-/** Proxy mode: the system proxy switch; VPN mode: what it needs. */
+/** Proxy mode: the system proxy switch (the VPN mode's needs are in Settings > Connection > Mode). */
 @Composable
 private fun DesktopModeExtras(p: Profile, set: (Profile) -> Unit) {
     if (p.mode == Mode.PROXY) {
@@ -179,8 +166,6 @@ private fun DesktopModeExtras(p: Profile, set: (Profile) -> Unit) {
             }
             Text(str("desktop_sysproxy_hint"), style = MaterialTheme.typography.bodySmall)
         }
-    } else {
-        Text(str("desktop_vpn_hint"), style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -201,12 +186,12 @@ private fun DesktopHomeExtras(p: Profile) {
 private fun DesktopSettingsExtras() {
     val s by Settings.state.collectAsState()
     val tray = isTraySupported
-    SwitchRow(str("desktop_start_minimized"), str(if (tray) "desktop_start_minimized_hint" else "desktop_no_tray"), s.startMinimized && tray) { v ->
+    ExtraSwitch(str("desktop_start_minimized"), s.startMinimized && tray, info = str(if (tray) "desktop_start_minimized_hint" else "desktop_no_tray")) { v ->
         if (tray) Settings.update { it.copy(startMinimized = v) }
     }
     if (WindowsStartup.supported) {
         var on by remember { mutableStateOf(WindowsStartup.isEnabled()) }
-        SwitchRow(str("desktop_start_windows"), str("desktop_start_windows_hint"), on) { v ->
+        ExtraSwitch(str("desktop_start_windows"), on, info = str("desktop_start_windows_hint")) { v ->
             if (WindowsStartup.set(v)) {
                 on = v
                 Settings.update { it.copy(startWithWindows = v) }

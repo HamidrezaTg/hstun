@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Strings only the desktop app has; the shared ones come from androidApp/src/main/res (copied in at build time). -->
 <resources>
-    <string name="desktop_mode_vpn">VPN (all programs, needs "Run as administrator")</string>
     <string name="desktop_vpn_hint">The VPN mode creates a Wintun network adapter and sends every program\'s traffic through the tunnel. Start PTunnel with "Run as administrator" for it. It is the least tested part of the desktop app; the proxy mode needs no rights.</string>
     <string name="desktop_sysproxy">Use as the Windows system proxy</string>
     <string name="desktop_sysproxy_hint">While connected, browsers that follow the system proxy (Edge, Chrome) go through the tunnel. The HTTP proxy has no password (the system proxy setting cannot give one), so it listens on 127.0.0.1 only, on a new random port at every connect. Automatic proxy detection (WPAD) is off while connected. Your previous setting comes back when you disconnect, and at the next start after a crash.</string>
@@ -9,8 +8,6 @@
     <string name="desktop_sysproxy_failed">Could not set the system proxy: %1$s</string>
     <string name="desktop_http_proxy">HTTP proxy: 127.0.0.1:%1$d</string>
     <string name="desktop_open_image">Open a QR image</string>
-    <string name="desktop_no_qr">No QR code found in that picture.</string>
-    <string name="desktop_import_help">Paste the pair code you were given, or open a picture of its QR code or a text file that holds it. It contains your personal key.</string>
     <string name="desktop_http_proxy_random">HTTP proxy: 127.0.0.1, a random port at every connect</string>
     <string name="desktop_tray_show">Show PTunnel</string>
     <string name="desktop_tray_quit">Quit</string>

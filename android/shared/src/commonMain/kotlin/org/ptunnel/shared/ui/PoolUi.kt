@@ -1,239 +1,256 @@
 package org.ptunnel.shared.ui
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Button
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.ptunnel.shared.core.AppState
 import org.ptunnel.shared.core.CoreState
 import org.ptunnel.shared.core.LocalPlatform
-import org.ptunnel.shared.core.PoolMemberStatus
-import org.ptunnel.shared.core.TunnelControl
 import org.ptunnel.shared.core.flagEmoji
 import org.ptunnel.shared.core.ltr
 import org.ptunnel.shared.core.str
+import org.ptunnel.shared.data.AppSettings
 import org.ptunnel.shared.data.ExitFinder
-import org.ptunnel.shared.data.ExitGroup
+import org.ptunnel.shared.data.Mode
+import org.ptunnel.shared.data.PoolTarget
 import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.data.Subs
-import org.ptunnel.shared.data.PoolTarget
-import org.ptunnel.shared.data.exitGroups
+import org.ptunnel.shared.data.Subscription
+import org.ptunnel.shared.data.countryGroups
+import org.ptunnel.shared.data.formatBytes
 import org.ptunnel.shared.data.parsePoolTarget
 import org.ptunnel.shared.data.poolMembers
 import org.ptunnel.shared.data.subLabel
+import org.ptunnel.shared.data.usageFraction
 
-// The pool screens: the Pools section of the Servers screen, the pool card of Home and the pool settings.
-
-@Composable
-private fun OneLine(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+/** Changes a pool setting; a tunnel that is up reconnects, so the change applies at once. */
+fun applyPool(f: (AppSettings) -> AppSettings) {
+    Settings.update(f)
+    Store.reconnectIfRunning()
 }
 
-/** "Exit 46.1.2.3 · Germany" with the flag; without a country just the address. */
+/** VPN | Proxy: the app-wide mode. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun exitTitle(ip: String, country: String, code: String): String {
-    val flag = flagEmoji(code).let { if (it.isEmpty()) "" else "$it " }
-    return if (country.isEmpty()) flag + str("pool_exit_group_nocountry", ltr(ip)) else flag + str("pool_exit_group", ltr(ip), country)
-}
-
-/** "🇩🇪 46.1.2.3 · Germany": the address with its flag and country (the part of the sentence "Leaves from ..."). */
-private fun exitPlain(ip: String, country: String, code: String): String {
-    val flag = flagEmoji(code).let { if (it.isEmpty()) "" else "$it " }
-    return flag + ltr(ip) + if (country.isEmpty()) "" else " · $country"
-}
-
-/** Settings: the Pool mode switch and how many servers are connected at once. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun PoolSettings() {
+fun ModeSelector(modifier: Modifier = Modifier) {
     val s by Settings.state.collectAsState()
-    SwitchRow(str("pool_mode"), str("pool_mode_hint"), s.poolMode) { v -> Settings.update { it.copy(poolMode = v) } }
-    if (s.poolMode) {
-        Text(str("pool_size"), style = MaterialTheme.typography.bodyLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-            for (n in 1..4) {
-                FilterChip(
-                    selected = s.poolHot == n, onClick = { Settings.update { it.copy(poolHot = n) } },
-                    label = { Text(n.toString(), maxLines = 1, softWrap = false) },
-                )
-            }
+    val options = listOf(Mode.VPN to str("mode_vpn_short"), Mode.PROXY to str("mode_proxy_short"))
+    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
+        options.forEachIndexed { i, (m, label) ->
+            SegmentedButton(
+                selected = s.mode == m, onClick = { if (s.mode != m) Store.changeGlobals { it.copy(mode = m) } },
+                shape = SegmentedButtonDefaults.itemShape(i, options.size), icon = {},
+            ) { Text(label, maxLines = 1, softWrap = false) }
         }
-        Text(str("pool_size_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-/** What a "Connect pool" does: remember the pool, pick a member as the profile that supplies the mode and options, connect. */
-fun connectPool(target: PoolTarget, usable: List<Profile>, control: TunnelControl, go: (Screen) -> Unit) {
-    val s = Settings.current()
-    val members = poolMembers(target, usable, s.exits, s.favorites)
-    if (members.isEmpty()) return
-    val profile = members.firstOrNull { it.id == Store.selected.value } ?: members.first()
-    Settings.update { it.copy(poolMode = true, poolTarget = target.encode()) }
-    Store.select(profile.id)
-    control.start(profile)
-    go(Screen.Home)
+/** 1 2 3 4: how many servers of the pool are kept active. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PoolSizeSelector(hot: Int, modifier: Modifier = Modifier) {
+    SingleChoiceSegmentedButtonRow(modifier) {
+        for (n in 1..4) {
+            SegmentedButton(
+                selected = hot == n, onClick = { if (hot != n) applyPool { it.copy(poolHot = n) } },
+                shape = SegmentedButtonDefaults.itemShape(n - 1, 4), icon = {}, modifier = Modifier.size(width = 48.dp, height = 40.dp),
+            ) { Text(n.toString(), maxLines = 1, softWrap = false) }
+        }
+    }
 }
 
+/** "🇩🇪 Germany", with a plain name for a country whose name is not known. */
+private fun countryLabel(code: String, name: String): String = listOf(flagEmoji(code), name.ifEmpty { code }).filter { it.isNotEmpty() }.joinToString(" ")
+
 /**
- * The Pools section at the top of the Servers screen: the servers grouped by where they leave from (their exit address), plus
- * all of them, the favourites and each subscription; "Connect pool" connects a group. "Find exit IPs" looks the addresses up.
+ * The menu to choose what the pool is made of: all servers, the favourites, a subscription, or the servers of one exit country.
+ * "Find exit countries" is there while some servers have no known exit.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PoolsSection(usable: List<Profile>, control: TunnelControl, go: (Screen) -> Unit) {
-    if (usable.isEmpty()) return
+fun PoolSourceMenu(expanded: Boolean, onDismiss: () -> Unit, usable: List<Profile>) {
     val pf = LocalPlatform.current
-    val settings by Settings.state.collectAsState()
+    val s by Settings.state.collectAsState()
     val subs by Subs.subs.collectAsState()
     val progress by ExitFinder.progress.collectAsState()
     val scope = rememberCoroutineScope()
-    val groups = exitGroups(usable, settings.exits)
-    val unknown = usable.count { settings.exits[it.id] == null }
-    val chosen = if (settings.poolMode) parsePoolTarget(settings.poolTarget) else null
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.s)) {
-            Text(str("pools_title"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-            if (!settings.poolMode) {
-                Text(str("pools_off_hint"), style = MaterialTheme.typography.bodyMedium)
-                Button(onClick = { Settings.update { it.copy(poolMode = true) } }) { OneLine(str("pool_turn_on")) }
-                return@Column
-            }
-            Text(str("pools_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FilledTonalButton(enabled = progress == null, onClick = { scope.launch { ExitFinder.findAll(pf, usable) } }) { OneLine(str("pool_find_exits")) }
-            progress?.let { (done, total) ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Text(str("pool_finding", minOf(done + 1, total), total), style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-            if (unknown > 0 && progress == null) {
-                Text(str("pool_unknown_exits", unknown), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            PoolRow(str("pool_any"), usable, chosen == PoolTarget.AnyExit) { connectPool(PoolTarget.AnyExit, usable, control, go) }
-            val favs = usable.filter { it.id in settings.favorites }
-            if (favs.isNotEmpty()) PoolRow(str("pool_favs"), favs, chosen == PoolTarget.Favourites) { connectPool(PoolTarget.Favourites, usable, control, go) }
-            for (sub in subs) {
-                val mine = usable.filter { it.subId == sub.id }
-                if (mine.isNotEmpty()) PoolRow(str("pool_sub", subLabel(sub)), mine, chosen == PoolTarget.Sub(sub.id)) { connectPool(PoolTarget.Sub(sub.id), usable, control, go) }
-            }
-            for (g in groups) ExitGroupRow(g, chosen == PoolTarget.Exit(g.ip)) { connectPool(PoolTarget.Exit(g.ip), usable, control, go) }
+    val chosen = parsePoolTarget(s.poolTarget)
+    @Composable
+    fun item(target: PoolTarget, label: String) {
+        DropdownMenuItem(
+            text = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = if (chosen == target) ({ Icon(Icons.Filled.Check, null) }) else null,
+            onClick = { onDismiss(); applyPool { it.copy(poolTarget = target.encode()) } },
+        )
+    }
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        item(PoolTarget.AnyExit, str("pool_all"))
+        if (usable.any { it.id in s.favorites }) item(PoolTarget.Favourites, str("pool_favs"))
+        for (sub in subs) if (usable.any { it.subId == sub.id }) item(PoolTarget.Sub(sub.id), subLabel(sub))
+        for (g in countryGroups(usable, s.exits)) item(PoolTarget.Country(g.code), countryLabel(g.code, g.country) + " · " + g.profiles.size)
+        if (usable.any { s.exits[it.id] == null } && progress == null) {
+            DropdownMenuItem(text = { Text(str("pool_find_exits")) }, onClick = { onDismiss(); scope.launch { ExitFinder.findAll(pf, usable) } })
         }
     }
 }
 
+/** Quick settings: the pool's source as a row with a menu. */
 @Composable
-private fun ExitGroupRow(g: ExitGroup, selected: Boolean, onConnect: () -> Unit) {
-    PoolRow(exitTitle(g.ip, g.country, g.code), g.profiles, selected, restricted = true, onConnect = onConnect)
+fun PoolSourcePicker(usable: List<Profile>) {
+    val s by Settings.state.collectAsState()
+    val subs by Subs.subs.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = { open = true }), verticalAlignment = Alignment.CenterVertically) {
+            Text(str("pool_source"), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            val target = parsePoolTarget(s.poolTarget)
+            val label = poolTargetLabel(target, subs, s.exits)
+            Text(
+                (target as? PoolTarget.Country)?.let { countryLabel(it.code, label) } ?: label,
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Icon(Icons.Filled.ArrowDropDown, null, tint = MaterialTheme.colorScheme.primary)
+        }
+        PoolSourceMenu(open, { open = false }, usable)
+    }
 }
 
-/** One pool: its title, the number of servers with a badge per kind (hstun, VLESS and the other protocols), and "Connect pool". */
-@OptIn(ExperimentalLayoutApi::class)
+/** The usage of a subscription as one card: name, bar, "x / y", days left. */
 @Composable
-private fun PoolRow(title: String, members: List<Profile>, selected: Boolean, restricted: Boolean = false, onConnect: () -> Unit) {
+private fun SubItem(title: String, sub: Subscription?, count: Int, selected: Boolean, onClick: () -> Unit) {
+    val frac = sub?.let { usageFraction(it) }
     Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)) else Modifier),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
-        Row(Modifier.fillMaxWidth().padding(Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                    Text(str("pool_servers_count", members.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val hstun = members.count { it.kind == Profile.KIND_HSTUN }
-                    if (hstun > 0) InfoChip("hstun $hstun")
-                    // the protocols of the Xray servers, VLESS, VMess, Trojan, SS, one badge each
-                    members.filter { it.kind == Profile.KIND_XRAY }.groupBy { it.xray?.protocol ?: "Xray" }.forEach { (proto, list) ->
-                        InfoChip("$proto ${list.size}", container = MaterialTheme.colorScheme.tertiaryContainer, content = MaterialTheme.colorScheme.onTertiaryContainer)
-                    }
-                    if (restricted) InfoChip(str("pool_same_exit"), container = MaterialTheme.colorScheme.primaryContainer, content = MaterialTheme.colorScheme.onPrimaryContainer)
-                }
+        Column(Modifier.fillMaxWidth().padding(Space.m), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(count.toString(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (selected) OutlinedButton(onClick = onConnect) { OneLine(str("pool_connect")) } else FilledTonalButton(onClick = onConnect) { OneLine(str("pool_connect")) }
+            if (sub != null && frac != null) {
+                LinearProgressIndicator(progress = { frac }, Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(ltr("${formatBytes(sub.upload + sub.download)} / ${formatBytes(sub.total)}"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    subExpiry(sub)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+                }
+            } else if (sub != null) {
+                subExpiry(sub)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+            }
         }
     }
 }
 
-/** Home, when the tunnel is a pool: how many servers are active, the exit address of the pool and each active server. */
+/** The bottom sheet of Home's subscription card: every subscription with its usage, and "My servers"; tapping one picks its best server. */
 @Composable
-fun PoolStatusCard() {
+fun SubscriptionsSheetContent(onPick: (Subscription?) -> Unit) {
+    val subs by Subs.subs.collectAsState()
+    val profiles by Store.profiles.collectAsState()
+    val selectedId by Store.selected.collectAsState()
+    val current = profiles.firstOrNull { it.id == selectedId }
+    val ids = subs.map { it.id }.toSet()
+    val manual = profiles.count { it.subId.isEmpty() || it.subId !in ids }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Space.l, end = Space.l, bottom = Space.xl), verticalArrangement = Arrangement.spacedBy(Space.s)) {
+        Text(str("subscriptions"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = Space.xs))
+        for (s in subs) SubItem(subLabel(s), s, profiles.count { it.subId == s.id }, current?.subId == s.id) { onPick(s) }
+        if (manual > 0) SubItem(str("servers_manual"), null, manual, current != null && (current.subId.isEmpty() || current.subId !in ids)) { onPick(null) }
+    }
+}
+
+/** The days left (or the expiry) of a subscription as one short line; null when it has no expiry. */
+@Composable
+fun subExpiry(s: Subscription): String? {
+    if (s.expire <= 0) return null
+    val now = LocalPlatform.current.nowMs()
+    val ms = s.expire * 1000 - now
+    if (ms <= 0) return str("sub_expired_short")
+    val days = ((ms + 86_399_999L) / 86_400_000L).toInt()
+    return if (days == 1) str("sub_day_left") else str("sub_days_left", days)
+}
+
+/**
+ * The card on top of the server list while pool mode is on: how many servers run, how many are in the pool and how many are down
+ * (while connected), the "Top N" size, the source (country) and "Test again" (a ping of the pool's servers).
+ */
+@Composable
+fun PoolCard(usable: List<Profile>, testing: Boolean, onTestAgain: () -> Unit) {
+    val s by Settings.state.collectAsState()
     val status by CoreState.status.collectAsState()
     val vpnAlive by AppState.vpnAlive.collectAsState()
     val proxyAlive by AppState.proxyAlive.collectAsState()
-    val pool = status.pool ?: return
-    if (!vpnAlive && !proxyAlive) return
-    val profiles by Store.profiles.collectAsState()
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.fillMaxWidth().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-            Text(str("pool_home_title", pool.hot, pool.hotTarget), style = MaterialTheme.typography.titleMedium)
-            val sc = LocalStatusColors.current
-            when {
-                pool.state == "down" ->
-                    Text(str(if (pool.exitIp.isNotEmpty()) "pool_down_exit" else "pool_down"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                pool.exitNow.isNotEmpty() -> {
-                    val m = pool.members.firstOrNull { it.exitIp == pool.exitNow }
-                    Text(str("pool_exit_line", exitPlain(pool.exitNow, m?.exitCountry ?: "", m?.exitCode ?: "")), style = MaterialTheme.typography.bodyMedium, color = sc.connected)
-                }
-                pool.hot > 0 -> Text(str("pool_exit_mixed"), style = MaterialTheme.typography.bodyMedium)
-                else -> Text(str("pool_exit_unknown"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val subs by Subs.subs.collectAsState()
+    var sizeMenu by remember { mutableStateOf(false) }
+    var sourceMenu by remember { mutableStateOf(false) }
+    val target = parsePoolTarget(s.poolTarget)
+    val members = poolMembers(target, usable, s.exits, s.favorites)
+    val pool = if (vpnAlive || proxyAlive) status.pool else null
+    val label = poolTargetLabel(target, subs, s.exits)
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)) {
+        Column(Modifier.fillMaxWidth().padding(start = Space.l, end = Space.s, top = Space.m, bottom = Space.xs), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (pool != null) str("pool_counts", pool.hot, members.size.coerceAtLeast(pool.hot), pool.members.count { it.state == "down" })
+                    else str("pool_servers_count", members.size),
+                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                // in the title line, so the chips below have the whole row (the country chip was cut to "DE…")
+                TextButton(enabled = !testing, onClick = onTestAgain) { Text(str("pool_test_again"), maxLines = 1, softWrap = false) }
             }
-            for (m in pool.members.filter { it.shown }) PoolMemberLine(m, profiles.firstOrNull { it.id == m.id })
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PoolMemberLine(m: PoolMemberStatus, profile: Profile?) {
-    val sc = LocalStatusColors.current
-    val stateColor = when (m.state) {
-        "hot" -> sc.connected
-        "starting", "draining" -> sc.connecting
-        else -> MaterialTheme.colorScheme.error
-    }
-    Row(Modifier.fillMaxWidth().padding(top = Space.xs), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(m.name.ifEmpty { m.id }, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                InfoChip(if (m.kind == "xray") profile?.xray?.protocol ?: "Xray" else "hstun")
-                if (m.state == "hot" || m.state == "draining") {
-                    Text(str("pool_streams", m.active), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (m.latencyMs > 0) Text(ltr("${m.latencyMs.toInt()} ms"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                Box {
+                    AssistChip(onClick = { sizeMenu = true }, label = { Text(str("pool_top", s.poolHot), maxLines = 1, softWrap = false) })
+                    DropdownMenu(expanded = sizeMenu, onDismissRequest = { sizeMenu = false }) {
+                        for (n in 1..4) DropdownMenuItem(text = { Text(str("pool_top", n)) }, onClick = { sizeMenu = false; applyPool { it.copy(poolHot = n) } })
+                    }
+                }
+                Box(Modifier.weight(1f, fill = false)) {
+                    AssistChip(
+                        onClick = { sourceMenu = true },
+                        label = { Text((target as? PoolTarget.Country)?.let { countryLabel(it.code, label) } ?: label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    )
+                    PoolSourceMenu(sourceMenu, { sourceMenu = false }, usable)
                 }
             }
         }
-        val label = when (m.state) {
-            "hot" -> str("pool_state_hot")
-            "starting" -> str("pool_state_starting")
-            "draining" -> str("pool_state_draining")
-            "down" -> str("pool_state_down")
-            else -> str("pool_state_idle")
-        }
-        Text(label, style = MaterialTheme.typography.labelLarge, color = stateColor, maxLines = 1, softWrap = false)
     }
 }

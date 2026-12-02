@@ -8,7 +8,7 @@ The phone and PC client for hstun: Kotlin and Compose Multiplatform around the G
 
 ```
 android/                      Gradle root (gradle -p android ...)
-  shared/                     Kotlin Multiplatform: the screens (home, profiles, import, editor, log, about),
+  shared/                     Kotlin Multiplatform: the screens (home, servers, add sheet, settings pages, about, editor, log),
                               the profile model, the store logic, the core interface (Android and JVM targets)
   androidApp/                 the Android app: services, VpnService, tile, Keystore store, gomobile binding,
                               string resources (also used by the desktop app), APK splits and signing
@@ -22,7 +22,7 @@ The shared screens look their strings up by Android resource name (`str("stat_ca
 language has exactly the keys of English with the same placeholders per key, and that the product names (PTunnel, hstun, VPN,
 Cloudflare, SOCKS5) are kept.
 
-- **Modes:** VPN (all apps, or only / all except chosen apps; "only" with no installed app refuses to connect) and proxy
+- **Modes:** the mode is an app-wide setting (Home > Quick settings, or Settings > Connection; the profile editor no longer has it, and the proxy port and password and the split tunnelling moved there too: Settings > Advanced and Connection; the first start of this version takes them from the selected profile, and `Store.syncGlobals` copies them into every profile, which is what the services read). VPN (all apps, or only / all except chosen apps; "only" with no installed app refuses to connect) and proxy
   (SOCKS5 on 127.0.0.1 for apps that support a proxy). Proxy mode uses a new random port and a new username and password at
   every connect by default (shown on the home screen, with a copy button); a profile can fix the port and turn the password off,
   and then any app on the phone can use the proxy and learn the exit's address.
@@ -34,11 +34,19 @@ Cloudflare, SOCKS5) are kept.
   `hstun-pair:` link or "share" from a messenger. Profiles are encrypted with a key in the Android Keystore; backups and
   device-to-device transfer are off; the import and edit screens are kept out of screenshots (FLAG_SECURE); a list that cannot be
   decrypted is set aside, not overwritten.
-- **Home:** the profile's server and mode, connect button, status (carrier, sessions, connections, DNS queries, UDP state and
-  counters, uptime); a log screen.
+- **Home (one screen, no scrolling on 360 x 780 dp):** top bar with "+" (the add sheet); the subscription card (name, usage bar, days left, refresh; tap the name for the list of
+  subscriptions and "My servers"; hidden without subscriptions); the connect button with one status line ("Tap to connect", "Connecting…",
+  "Connected · 34 ms") and an (i) that opens the technical details (carrier, sessions, connections, DNS queries, UDP counters, the proxy to
+  copy, the data moved, "Test the path"); while connected one row with the live speed and the exit ("🇩🇪 Germany", looked up on a tap, or after every
+  connect if turned on); the selected server (flag, name, "VLESS · WS · TLS"; in pool mode "Pool · Germany" and "2/5 active"); and "Quick settings"
+  (mode, pool mode, servers kept active, pool source, Iran sites direct; a change reconnects a running tunnel).
+- **Add (the "+" buttons):** one sheet takes a subscription URL (a confirm step shows its title and server count first), an hstun pair code or
+  `hstun://` line, `vless://`, `vmess://`, `trojan://`, `ss://` links, several lines at once, a base64 blob, a 3x-ui entry, a QR scan (Android),
+  the clipboard, or a file (picture of a QR code or a text file). `parseAddInput` sorts the text; `addServers` adds the servers.
 - **Path test:** runs the core's probe and says in plain words (English, Persian, Arabic, Turkish, Russian, Chinese) whether the path works, is slow, gets cut or is
   blocked, the speeds, and one suggestion (try the chunk carrier, try another network, check the code); `mobile.ProbeSummary`.
-- **Speed test:** on the Servers screen, "Speed test" in a card's menu and "Speed test all" (one server at a time, so the tests do not
+- **Servers:** an app bar (search, add, sort by ping, speed or name, and a menu: Ping all, Speed test all, Update subscriptions, Find exit countries, Connect to the fastest), a tab row of groups (All, My servers, one per subscription with its usage and expiry), and compact rows (flag of the exit country, name, "VLESS · WS · TLS", ping, last download speed; long press or the row's menu: test, edit, share, pin, delete).
+- **Speed test:** on the Servers screen, "Speed test" in a row's menu and "Speed test all" (one server at a time, so the tests do not
   take each other's bandwidth; progress "2 of 5" and Cancel). Each test opens its own session to the exit (no tunnel needed; one that is
   up shares its bandwidth, and the screen says so), downloads and uploads up to 4 MB or 6 s per direction over the exit's probe streams
   and times the steady part, not the handshake (`mobile.SpeedTest`, `ptn_speed_test`; at most 20 s; Cancel stops it through
@@ -56,7 +64,7 @@ Cloudflare, SOCKS5) are kept.
   `XmlStrings.valuesDir`, the desktop copy list in `desktopApp/build.gradle.kts` and the test lists.
 - **Exit IP:** "Show exit location" while connected (or after every connect, if turned on in Settings): one HTTPS request to `ipwho.is` through the tunnel (address and country; falls back to `api.ipify.org`), nothing otherwise.
 - **Carrier:** default (the code's), automatic (ws, then http, then chunk), or one fixed; chunk is the one that crosses Cloudflare.
-- **Updates:** About has "Check for updates" and an automatic check at most once a day (a setting, on by default). It reads the
+- **Updates:** Settings > About has "Check for updates" (the answer is "You have the latest version" with no link, or the new version with the notes, "Open release page" and the download) and an automatic check at most once a day (a setting, on by default). It reads the
   newest `ptunnel-X.Y.Z` release from GitHub (through the tunnel when it is connected, with the tunnel's SOCKS5 and its session
   password; in VPN mode the core serves a second, internal SOCKS5 for the app alone), shows the notes and size. On Android it then
   opens the APK for the device's ABI (or the release page) in the browser, and Android's installer takes it from there: the app
@@ -65,9 +73,10 @@ Cloudflare, SOCKS5) are kept.
   app quits). The F-Droid build (`-Pptunnel.fdroid=true`) has no update check.
 - **System:** foreground notification with Disconnect, Quick Settings tile, always-on VPN, reconnect on a network change. The tile and
   the home screen take their state from the services actually running, so they are right after Android killed or restarted the app.
+- **Settings:** General (language, theme, dynamic colour, show exit, screenshots), Connection (mode, pool, Iran sites, connect on start, reconnect, split tunnelling), "Block internet when disconnected" (a row that opens Android's VPN settings), Advanced (ping test URL, local proxy port and password), Logs, About (version, updates, source code, licences, report a problem). Rows have a short title and one short line; the longer explanation is behind their (i) icon.
 - **Automation (Settings):** "connect automatically" (Android: after the phone starts, only if the VPN permission was granted before;
   Windows: when PTunnel starts), "reconnect after a network change" (sessions redialled at once and again after 4, 8, 16, 32, 60 s while
-  none is up; the VPN interface stays up, so traffic is dropped, not leaked), a kill switch row that opens Android's VPN settings, and
+  none is up; the VPN interface stays up, so traffic is dropped, not leaked), the "Block internet when disconnected" row that opens Android's VPN settings, and
   a notification with Disconnect and Switch (next profile of the same mode). A first-run introduction is shown once.
 - **Battery:** the core is polled every second only while the app is on screen (or for 30 s while connecting); otherwise every 10 s,
   and the notification is redrawn at most every 10 s.
@@ -83,7 +92,7 @@ Cloudflare, SOCKS5) are kept.
 A subscription is a URL that lists servers, the way v2rayNG and Hiddify use them (a 3x-ui panel's sub URL works too). Format and
 parsing: `docs/subscriptions.md` in the hstun repository (`internal/sub`).
 
-- **Add:** Servers > Subscriptions > Add (typed, pasted, a QR scan on Android or a picture of the QR on Windows), or a
+- **Add:** the "+" sheet (typed, pasted, a QR scan on Android or a picture of the QR on Windows), or a
   `ptunnel://import/<url-encoded URL>` or `ptunnel://import?url=<url-encoded URL>` link (Android intent filter), which only fills the
   dialog in: the app always asks before adding. The URL is downloaded once first and kept only if that worked.
 - **Share lines:** a server in a subscription is a line `hstun://<pair code body>#<url-encoded name>`. Every place that takes a pair
@@ -108,23 +117,19 @@ parsing: `docs/subscriptions.md` in the hstun repository (`internal/sub`).
 
 ## Pool mode
 
-Settings > Pool mode (off by default: one server, as before) keeps several servers connected at once, spreads new connections over
+Pool mode (off by default: one server, as before) keeps several servers connected at once, spreads new connections over
 them and moves new connections to another at once when one fails. "Servers connected at once" is 1 to 4 (default 2); the others wait
 and take over when one fails or is clearly slower. It costs more data and battery than one server. The core side is `mobile/pool.go`
 (`mobile/README.md`, "Pool mode"); hstun and VLESS/VMess/Trojan/Shadowsocks servers can be mixed in one pool.
 
-- **Pools** (top of Servers; with pool mode off it offers to turn it on): the servers grouped by where they leave from ("Exit
-  46.0.0.1 · Germany", the count and a badge per kind), plus "Any exit", the favourites and each subscription. "Connect pool" saves
-  that choice (`poolTarget` in the settings: `any`, `exit:<ip>`, `sub:<id>`, `favs`) and connects; a connect then uses the pool, with
-  the selected server (or the first of the group) giving the mode (VPN or proxy), split tunnelling, DNS and proxy port. A group by exit
-  address is a "same exit IP" pool: only its servers are used, failover stays inside it, and when all are down the pool says so and
-  carries nothing (it never leaves from another address). Any exit, a subscription and the favourites can leave from different addresses.
-- **Find exit IPs** looks up the exit address and country of every server (`CoreApi.exitInfoFor`, `mobile.ExitInfoFor`: its own
+- **Pools** are by exit country, not exit address. Pool mode is switched in Quick settings or Settings > Connection; the pool card at the top of
+  Servers shows "N / M active · K down" while connected, the "Top N" size, the source (a country, all servers, the favourites or a subscription;
+  `poolTarget` in the settings: `any`, `country:<CC>`, `sub:<id>`, `favs`; an old `exit:<ip>` becomes `any`) and "Test again". A country pool uses only
+  servers whose exit is in that country (`exit_country` in the core's pool spec): failover stays inside it, and when all are down the pool says so.
+  Pool servers that wait are dimmed with a moon on the Servers screen.
+- **Find exit countries** (Servers menu) looks up the exit address and country of every server (`CoreApi.exitInfoFor`, `mobile.ExitInfoFor`: its own
   short-lived connection, 4 at a time, at most 30 s each) and stores them (`exits` in the settings). A running pool also learns an
-  address in its first probe and moves a server whose address changed to the right group.
-- **Home** shows a pool card: servers active of the wanted number, the exit address of the pool (or that the servers leave from several
-  addresses, or that none is up), and each server with its state (active, connecting, finishing, down), streams and ping. The
-  notification says "2 servers active".
+  exit it saw itself.
 - The speed and ping results of the servers rank them: the pool starts with the best (the app passes at most 40, best first).
 
 Code: `shared/.../data/Pool.kt` (targets, groups, the pool JSON, `connectJson` which the Android services and the desktop `Tunnel`
@@ -143,7 +148,7 @@ supported) as the upstream of the VPN mode, the proxy mode and the DNS answers, 
   request to `gstatic.com/generate_204` through the server, the speed test uses Cloudflare's speed endpoints (so, unlike an hstun exit's probe
   streams, it needs Cloudflare to be reachable through that server).
 - **Settings > Connection > "Iran sites direct"** (default on): Iranian addresses and `.ir` names skip the proxy.
-- **Edit:** name, mode, UDP, QUIC and DNS only; the carrier, edge addresses, fingerprint and padding belong to hstun exits. The home screen's
+- **Edit:** name, UDP, QUIC and DNS only (the mode is app-wide); the carrier, edge addresses, fingerprint and padding belong to hstun exits. The home screen's
   "test the path" is hstun-only.
 - **Size:** the Xray core adds about 27 MB to the native library of each ABI (about 9 MB compressed), measured with a plain `go build` of the core for android/arm64.
 

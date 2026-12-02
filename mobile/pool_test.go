@@ -127,14 +127,15 @@ type memberDef struct {
 	exit string
 	// what the app knows
 	knownExit string
+	knownCode string
 	speed     float64
 }
 
-func spec(hot int, exit string, defs ...memberDef) *poolSpec {
-	s := &poolSpec{Hot: hot, ExitIP: exit}
+func spec(hot int, country string, defs ...memberDef) *poolSpec {
+	s := &poolSpec{Hot: hot, ExitCountry: country}
 	for _, d := range defs {
 		s.Members = append(s.Members, poolMemberSpec{ID: d.id, Name: "n-" + d.id, Profile: json.RawMessage(`{"code":"x"}`),
-			ExitIP: d.knownExit, DownMbit: d.speed, LatencyMs: float64(d.ms)})
+			ExitIP: d.knownExit, ExitCode: d.knownCode, DownMbit: d.speed, LatencyMs: float64(d.ms)})
 	}
 	return s
 }
@@ -486,8 +487,8 @@ func TestPoolExitRestriction(t *testing.T) {
 	fn.ctl("de1").exit = exitInfo{IP: "46.0.0.1", Country: "Germany", Code: "DE"}
 	fn.ctl("de2").exit = exitInfo{IP: "46.0.0.1", Country: "Germany", Code: "DE"}
 	fn.ctl("fi").exit = exitInfo{IP: "95.0.0.9", Country: "Finland", Code: "FI"}
-	defs := []memberDef{{id: "fi", ms: 5, knownExit: "95.0.0.9"}, {id: "de1", ms: 30, knownExit: "46.0.0.1"}, {id: "de2", ms: 60, knownExit: "46.0.0.1"}}
-	pl := startPool(t, fn, spec(2, "46.0.0.1", defs...), fastTimings())
+	defs := []memberDef{{id: "fi", ms: 5, knownCode: "FI"}, {id: "de1", ms: 30, knownCode: "DE"}, {id: "de2", ms: 60, knownCode: "DE"}}
+	pl := startPool(t, fn, spec(2, "de", defs...), fastTimings())
 	waitFor(t, "two de hot", func() bool { return pl.stateOf("de1") == mHot && pl.stateOf("de2") == mHot })
 	if pl.stateOf("fi") != mIdle || fn.ctl("fi").opens.Load() != 0 {
 		t.Fatal("a member with another exit must not be started")
@@ -522,15 +523,15 @@ func TestPoolExitRestriction(t *testing.T) {
 
 func TestPoolMemberWhoseExitChangedLeavesTheGroup(t *testing.T) {
 	fn := newFakeNet()
-	// the app thinks m1 exits at 46.0.0.1, but it now exits at 77.0.0.7
+	// the app thinks m1 exits in Germany, but it now exits in Sweden
 	fn.ctl("m1").exit = exitInfo{IP: "77.0.0.7", Country: "Sweden", Code: "SE"}
 	fn.ctl("m2").exit = exitInfo{IP: "46.0.0.1", Country: "Germany", Code: "DE"}
-	defs := []memberDef{{id: "m1", ms: 5, knownExit: "46.0.0.1"}, {id: "m2", ms: 50, knownExit: "46.0.0.1"}}
+	defs := []memberDef{{id: "m1", ms: 5, knownCode: "DE"}, {id: "m2", ms: 50, knownCode: "DE"}}
 	// no cached lookup time: the first probe looks the exit up
-	pl := startPool(t, fn, spec(1, "46.0.0.1", defs...), fastTimings())
+	pl := startPool(t, fn, spec(1, "DE", defs...), fastTimings())
 	waitFor(t, "m2 hot", func() bool { return pl.stateOf("m2") == mHot })
 	if pl.stateOf("m1") == mHot {
-		t.Fatal("m1 left through 77.0.0.7 and must not serve a 46.0.0.1 pool")
+		t.Fatal("m1 left through Sweden and must not serve a DE pool")
 	}
 	st := map[string]any{}
 	pl.FillStats(st)
@@ -539,7 +540,7 @@ func TestPoolMemberWhoseExitChangedLeavesTheGroup(t *testing.T) {
 			t.Fatalf("the observed exit must be reported so the app moves it: %v", mm)
 		}
 	}
-	if st["pool"].(map[string]any)["exit_now"] != "46.0.0.1" {
+	if st["pool"].(map[string]any)["country_now"] != "DE" || st["pool"].(map[string]any)["exit_now"] != "46.0.0.1" {
 		t.Fatalf("exit_now: %v", st["pool"])
 	}
 }
@@ -589,8 +590,11 @@ func TestNewPoolValidatesTheSpec(t *testing.T) {
 	if mk(spec(5, "", memberDef{id: "a"})) == nil {
 		t.Fatal("hot 5 must be refused")
 	}
-	if mk(spec(1, "not-an-ip", memberDef{id: "a"})) == nil {
-		t.Fatal("bad exit_ip must be refused")
+	if mk(spec(1, "not-a-country", memberDef{id: "a"})) == nil || mk(spec(1, "1x", memberDef{id: "a"})) == nil {
+		t.Fatal("bad exit_country must be refused")
+	}
+	if err := mk(spec(1, "de", memberDef{id: "a"})); err != nil {
+		t.Fatalf("a lower-case country code is fine: %v", err)
 	}
 	if mk(spec(1, "", memberDef{id: "a"}, memberDef{id: "a"})) == nil {
 		t.Fatal("duplicate ids must be refused")

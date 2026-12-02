@@ -85,6 +85,7 @@ data class Profile(
             // an Xray profile: the link, and whether Iranian addresses go around the proxy
             put("xray", code)
             put("iran_direct", iranDirect)
+            Settings.current().pingUrl.takeIf { it.isNotEmpty() }?.let { put("ping_url", it) }
         } else {
             put("code", code)
             if (carrier.isNotEmpty()) put("carrier", carrier)
@@ -99,6 +100,11 @@ data class Profile(
         if (udp != UDP_AUTO) put("udp", udp)
         if (quic != QUIC_BLOCK) put("quic", quic)
     }.toString()
+
+    /** This profile with the app-wide connection options of [s] (mode, proxy port and password, split tunnelling). */
+    fun withGlobals(s: AppSettings): Profile =
+        if (mode == s.mode && proxyPort == s.proxyPort && proxyAuth == s.proxyAuth && split == s.split && apps == s.apps) this
+        else copy(mode = s.mode, proxyPort = s.proxyPort, proxyAuth = s.proxyAuth, split = s.split, apps = s.apps)
 
     fun toJson(): JsonObject = buildJsonObject {
         put("id", id); put("name", name); put("code", code); put("server", server)

@@ -18,6 +18,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -59,7 +62,8 @@ import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.data.Subs
 import org.ptunnel.shared.data.subUrlFromLink
 import org.ptunnel.shared.ui.AppSlots
-import org.ptunnel.shared.ui.Choice
+import org.ptunnel.shared.ui.ChoiceSetting
+import org.ptunnel.shared.ui.SettingRow
 import org.ptunnel.shared.ui.PTunnelApp
 import org.ptunnel.shared.ui.PTunnelTheme
 import org.ptunnel.shared.ui.Screen
@@ -128,6 +132,7 @@ class MainActivity : ComponentActivity() {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
                 startActivity(Intent.createChooser(send, null))
             },
+            openUrl = { url -> runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } },
             // F-Droid forbids self-updating apps: no updater in that build
             updates = if (AndroidUpdates.enabled(this)) AndroidUpdates(this) else null,
             nowMs = System::currentTimeMillis,
@@ -148,10 +153,11 @@ class MainActivity : ComponentActivity() {
                         else if (language != appliedTag) recreate()
                     }
                     BackHandler(enabled = screen != Screen.Home) { screen = backFrom(screen) }
-                    // the pair code (the user's key) shows on these: keep it out of screenshots and the Recents thumbnail,
-                    // unless the user allowed screenshots in Settings
+                    // the pair code (the user's key) shows on these (the add sheet, edit, share; PTunnelApp says which is open): keep
+                    // it out of screenshots and the Recents thumbnail, unless the user allowed screenshots in Settings
                     val allowShots = Settings.state.collectAsState().value.allowScreenshots
-                    val secret = !allowShots && (screen is Screen.Import || screen is Screen.Edit || screen is Screen.ShareProfile || screen is Screen.Subs)
+                    val shown = AppState.secretShown.collectAsState().value
+                    val secret = !allowShots && (shown || screen is Screen.Import || screen is Screen.Subs)
                     LaunchedEffect(secret) {
                         if (secret) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -197,13 +203,12 @@ class MainActivity : ComponentActivity() {
 
     private val slots = AppSlots(
         control = { rememberControl() },
-        importSources = { setCode -> ScanButton(setCode); FileButton(setCode) },
-        subSources = { setUrl -> ScanButton(setUrl) },
-        modeExtras = { p, set, go -> SplitChoice(p, set, go) },
-        appsScreen = { m, id -> AppsScreen(m, id) },
+        addSources = { add -> ScanButton(add); FileButton(add) },
+        appsScreen = { m -> AppsScreen(m) },
+        connectionExtras = { go -> SplitSettings(go) },
         dynamicColorSupported = Build.VERSION.SDK_INT >= 31,
         screenshotOption = true,
-        settingsExtras = { AndroidSettingsExtras() },
+        killSwitch = { runCatching { startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } },
         onboardingPermission = { OnboardingPermission() },
     )
 }
@@ -247,16 +252,21 @@ private fun ScanButton(setCode: (String) -> Unit) {
     }) { Text(stringResource(R.string.scan_qr)) }
 }
 
-/** VPN mode: which apps use the tunnel. */
+/** VPN mode: which apps use the tunnel (app-wide; see Settings > Connection). */
 @Composable
-private fun SplitChoice(p: org.ptunnel.shared.data.Profile, set: (org.ptunnel.shared.data.Profile) -> Unit, go: (Screen) -> Unit) {
-    if (p.mode != Mode.VPN) return
-    Choice(stringResource(R.string.split), p.split.name, listOf(
-        Split.ALL.name to stringResource(R.string.split_all),
-        Split.ONLY_SELECTED.name to stringResource(R.string.split_only),
-        Split.ALL_EXCEPT_SELECTED.name to stringResource(R.string.split_except),
-    )) { set(p.copy(split = Split.valueOf(it))) }
-    if (p.split != Split.ALL) {
-        OutlinedButton(onClick = { Store.upsert(p); go(Screen.Apps(p.id)) }) { Text(stringResource(R.string.choose_apps, p.apps.size)) }
+private fun SplitSettings(go: (Screen) -> Unit) {
+    val s = Settings.state.collectAsState().value
+    if (s.mode != Mode.VPN) return
+    ChoiceSetting(
+        Icons.Filled.Build, stringResource(R.string.split), s.split.name,
+        listOf(
+            Split.ALL.name to stringResource(R.string.split_all),
+            Split.ONLY_SELECTED.name to stringResource(R.string.split_only),
+            Split.ALL_EXCEPT_SELECTED.name to stringResource(R.string.split_except),
+        ),
+        info = stringResource(R.string.split_hint),
+    ) { Store.changeGlobals { x -> x.copy(split = Split.valueOf(it)) } }
+    if (s.split != Split.ALL) {
+        SettingRow(Icons.Filled.Person, stringResource(R.string.choose_apps, s.apps.size), onClick = { go(Screen.Apps) })
     }
 }
