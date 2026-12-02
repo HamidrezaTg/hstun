@@ -6,7 +6,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Update
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
@@ -50,7 +51,7 @@ fun UpdateRows() {
         is UpdateState.Failed -> s.message
     }
     SettingRow(
-        Icons.Filled.Refresh, str("update_check"), line, enabled = !busy,
+        Icons.Filled.SystemUpdate, str("update_check"), line, enabled = !busy,
         onClick = { Updates.reset(); Updates.check(b, pf.io, pf.appVersion) },
         trailing = { if (state is UpdateState.Checking) CircularProgressIndicator(Modifier.padding(end = Space.m).size(20.dp), strokeWidth = 2.dp) },
     )
@@ -77,7 +78,7 @@ fun UpdateRows() {
         else -> Unit
     }
     SwitchSetting(
-        Icons.Filled.Refresh, str("update_auto"), auto, info = str(if (b.opensPage) "update_hint_page" else "update_hint"),
+        Icons.Filled.Update, str("update_auto"), auto, info = str(if (b.opensPage) "update_hint_page" else "update_hint"),
     ) { auto = it; b.autoCheck = it }
 }
 

@@ -30,6 +30,8 @@ kotlin {
             implementation(compose.material3)
             implementation(compose.ui)
             implementation("org.jetbrains.compose.material:material-icons-core:1.7.3")
+            // the setting rows' icons (Translate, Palette, Screenshot, AltRoute, ...); R8 keeps only the ones used on Android
+            implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
             api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
             api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
         }

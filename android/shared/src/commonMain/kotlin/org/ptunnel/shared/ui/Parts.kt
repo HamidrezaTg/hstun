@@ -13,9 +13,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -80,7 +80,7 @@ fun FlagBox(code: String, modifier: Modifier = Modifier, size: Int = 40) {
         contentAlignment = Alignment.Center,
     ) {
         if (flag.isNotEmpty()) Text(flag, style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false)
-        else Icon(Icons.Filled.Place, null, Modifier.size((size / 2).dp), tint = MaterialTheme.colorScheme.outline)
+        else Icon(Icons.Filled.Public, null, Modifier.size((size / 2).dp), tint = MaterialTheme.colorScheme.outline)
     }
 }
 

@@ -12,10 +12,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,10 +53,10 @@ fun AboutScreen(modifier: Modifier, go: (Screen) -> Unit) {
         )
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             UpdateRows()
-            SettingRow(Icons.AutoMirrored.Filled.ArrowForward, str("source_code"), onClick = { pf.openUrl?.invoke(SOURCE_URL) ?: pf.copyText("url", SOURCE_URL) })
-            CategoryRow(Icons.AutoMirrored.Filled.List, str("licenses_title")) { go(Screen.Licenses) }
+            SettingRow(Icons.Filled.Code, str("source_code"), onClick = { pf.openUrl?.invoke(SOURCE_URL) ?: pf.copyText("url", SOURCE_URL) })
+            CategoryRow(Icons.Filled.Gavel, str("licenses_title")) { go(Screen.Licenses) }
             SettingRow(
-                Icons.Filled.Warning, str("report_problem"), if (copied) str("share_copied") else null,
+                Icons.Filled.BugReport, str("report_problem"), if (copied) str("share_copied") else null,
                 onClick = {
                     val text = lines.joinToString("\n")
                     val share = pf.shareText

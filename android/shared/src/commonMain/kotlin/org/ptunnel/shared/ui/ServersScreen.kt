@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
@@ -270,7 +271,7 @@ fun ProfilesScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelCont
                         IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, str("search")) }
                         IconButton(onClick = { onAdd("") }) { Icon(Icons.Filled.Add, str("add_short")) }
                         Box {
-                            IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.List, str("sort")) }
+                            IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, str("sort")) }
                             DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
                                 for ((mode, k) in listOf(SortMode.PING to "sort_ping", SortMode.SPEED to "sort_speed", SortMode.NAME to "sort_name")) {
                                     DropdownMenuItem(
