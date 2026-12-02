@@ -7,6 +7,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Speed
@@ -29,6 +30,15 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -37,6 +47,8 @@ import androidx.compose.ui.Modifier
 import org.ptunnel.shared.core.S
 import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.AppSettings
+import org.ptunnel.shared.data.DiagSender
+import org.ptunnel.shared.data.diagnosticsOn
 import org.ptunnel.shared.data.Features
 import org.ptunnel.shared.data.Languages
 import org.ptunnel.shared.data.Mode
@@ -100,7 +112,32 @@ fun GeneralSettings(modifier: Modifier, dynamicColorSupported: Boolean, screensh
         if (screenshotOption) {
             SwitchSetting(Icons.Filled.Screenshot, str("allow_screenshots"), s.allowScreenshots, info = str("allow_screenshots_hint")) { v -> Settings.update { it.copy(allowScreenshots = v) } }
         }
+        SwitchSetting(Icons.Filled.BugReport, str("diag_send"), s.diagnosticsOn, info = str("diag_send_hint")) { v -> Settings.update { it.copy(diagnostics = v) } }
+        LastReportRow()
         extras()
+    }
+}
+
+private val pretty = Json { prettyPrint = true }
+
+/** "Last report": the JSON that was sent last, exactly as it left the device (pretty-printed), or "none yet". */
+@Composable
+private fun LastReportRow() {
+    val last by DiagSender.lastReport.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    SettingRow(Icons.Filled.Description, str("diag_last"), if (last == null) str("diag_last_none") else str("diag_last_view"), onClick = if (last != null) ({ open = true }) else null)
+    val text = last
+    if (open && text != null) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(str("diag_last")) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Text(runCatching { pretty.encodeToString(JsonElement.serializer(), Json.parseToJsonElement(text)) }.getOrDefault(text), fontFamily = FontFamily.Monospace, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { open = false }) { Text(str("ok")) } },
+        )
     }
 }
 

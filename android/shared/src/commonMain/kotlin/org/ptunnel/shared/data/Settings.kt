@@ -70,6 +70,10 @@ data class AppSettings(
     val cfScanHours: Int = DEFAULT_CF_SCAN_HOURS,
     /** What is known about each path's Cloudflare edges, per network (network id to profile id to record). */
     val edgeScans: Map<String, Map<String, EdgeScan>> = emptyMap(),
+    /** "Send diagnostics": null = the default of this install (on, except from an F-Droid client), else the user's choice. */
+    val diagnostics: Boolean? = null,
+    /** What the diagnostics counted since the last report (see Diagnostics.kt). */
+    val diag: DiagLedger = DiagLedger(),
 ) {
     fun toJson(): String = buildJsonObject {
         put("theme", theme.name)
@@ -99,6 +103,8 @@ data class AppSettings(
         if (speedDataMb != DEFAULT_SPEED_DATA_MB) put("speedDataMb", speedDataMb)
         if (pinnedPaths.isNotEmpty()) put("pinnedPaths", JsonObject(pinnedPaths.mapValues { JsonPrimitive(it.value) }))
         if (cfScanHours != DEFAULT_CF_SCAN_HOURS) put("cfScanHours", cfScanHours)
+        diagnostics?.let { put("diagnostics", it) }
+        if (diag != DiagLedger()) put("diag", diag.toJson())
         if (edgeScans.isNotEmpty()) put("edgeScans", JsonObject(edgeScans.mapValues { (_, m) -> JsonObject(m.mapValues { it.value.toJson() }) }))
     }.toString()
 
@@ -155,6 +161,8 @@ data class AppSettings(
                     m.entries.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }?.let { k to it } }.toMap()
                 } ?: d.pinnedPaths,
                 cfScanHours = if (o.containsKey("cfScanHours")) o.int("cfScanHours").takeIf { it in CF_SCAN_CHOICES } ?: d.cfScanHours else d.cfScanHours,
+                diagnostics = if (o.containsKey("diagnostics")) o.bool("diagnostics") else null,
+                diag = o.obj("diag")?.let { DiagLedger.fromJson(it) } ?: d.diag,
                 edgeScans = o.obj("edgeScans")?.let { nets ->
                     nets.entries.associate { (net, v) ->
                         net to ((v as? JsonObject)?.entries?.mapNotNull { (id, r) -> (r as? JsonObject)?.let { id to EdgeScan.fromJson(it) } }?.toMap() ?: emptyMap())

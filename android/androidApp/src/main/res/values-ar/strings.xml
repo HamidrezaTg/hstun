@@ -72,7 +72,7 @@
     <string name="loading">جارٍ التحميل…</string>
     <string name="copy_log">نسخ السجل</string>
     <string name="core_version">نواة hstun %1$s</string>
-    <string name="about_text">لا خوادم خاصة به ولا يجمع أي شيء.</string>
+    <string name="about_text">لا خوادم خاصة به. لا يرسل شيئًا ما لم تسمح بالتشخيص الاختياري.</string>
     <string name="licenses_title">تراخيص المصدر المفتوح</string>
     <string name="channel_tunnel">حالة النفق</string>
     <string name="notif_switching">جارٍ التبديل إلى %1$s…</string>
@@ -187,7 +187,7 @@
     <string name="ob_grant">سماح</string>
     <string name="ob_granted">تم. يمكنك تغيير ذلك في إعدادات Android.</string>
     <string name="ob_title_1">مرحباً بك في PTunnel</string>
-    <string name="ob_body_1">يرسل PTunnel اتصالاتك عبر خادم hstun الخاص بك داخل HTTPS عادي. ليس له خوادم خاصة ولا يجمع أي بيانات.</string>
+    <string name="ob_body_1">يرسل PTunnel اتصالاتك عبر خادم hstun الخاص بك داخل HTTPS عادي. لا يملك خوادم خاصة به.</string>
     <string name="ob_title_2">أضف ملفك الشخصي الأول</string>
     <string name="ob_body_2">اطلب من الشخص الذي يدير خادمك رمز اقتران (يبدأ بـ hstun-pair:). امسحه ضوئياً أو الصقه أو افتحه من ملف.</string>
     <string name="ob_title_3">اسمح بالاتصال</string>
@@ -310,4 +310,9 @@
     <string name="age_min">قبل %1$d دقيقة</string>
     <string name="age_hour">قبل %1$d ساعة</string>
     <string name="age_day">قبل %1$d يومًا</string>
+    <string name="diag_send">إرسال التشخيص</string>
+    <string name="diag_send_hint">مرة في اليوم، وبعد وقت قصير من أي انهيار، يرسل PTunnel تقريرًا موجزًا إلى خادم اشتراك طلبه (عنوان الاشتراك مضافًا إليه /report)، عبر النفق إن كان متصلًا. يتضمن: إصدار التطبيق وإصدار أندرويد ونوع الشبكة (Wi-Fi أو جوال أو غيره) ولمسارات ذلك الاشتراك فقط: مفتاحًا مجهولًا والناقل وأعداد الاتصالات والإخفاقات والانقطاعات وأنواع الأخطاء والاستجابة والسرعة والبيانات المنقولة ومدة الاتصال وعناوين Cloudflare وكيف جرى التحقق منها. ولكل شبكة يضيف المزوّد (ASN والمنظمة والبلد) الذي يخبر به الخادم نفسه التطبيق مرة في اليوم (يُسأل خارج النفق فيرى اتصالك أنت؛ ولا تُسأل أي خدمة أخرى) ورمز المشغّل واسمه وهل IPv6 وDNS الخاص مفعّلان وأي المسارات استُخدمت. ويتضمن أيضًا آثار انهيارات التطبيق وهل يقيّد توفير البطارية التطبيق وأحدث أسطر التحذير في النفق بعد حذف كل عنوان واسم. لا يتضمن أبدًا المواقع التي تزورها أو عنوان IP الخاص بك أو أسماء Wi-Fi أو معرّفات الجهاز أو الموقع أو التطبيقات المثبتة أو رمز الاقتران أو المفاتيح. "آخر تقرير" يعرض بالضبط ما أُرسل.</string>
+    <string name="diag_last">آخر تقرير</string>
+    <string name="diag_last_none">لم يُرسل شيء بعد</string>
+    <string name="diag_last_view">اضغط للعرض</string>
 </resources>

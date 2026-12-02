@@ -34,12 +34,18 @@ data class Subscription(
     val total: Long = 0,
     val expire: Long = 0,
     val autoUpdate: Boolean = true,
+    /** Its responses carried "PTunnel-Report: 1": it takes diagnostics reports at its URL + "/report" and answers "/asn". */
+    val report: Boolean = false,
+    /** The last try to send it a report (wall clock; a failed one counts: the next try is a day later). */
+    val lastReportMs: Long = 0,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("id", id); put("url", url); put("title", title); put("intervalHours", intervalHours)
         put("lastUpdateMs", lastUpdateMs); put("lastTryMs", lastTryMs); put("lastError", lastError)
         put("upload", upload); put("download", download); put("total", total); put("expire", expire)
         put("autoUpdate", autoUpdate)
+        if (report) put("report", true)
+        if (lastReportMs != 0L) put("lastReportMs", lastReportMs)
     }
 
     companion object {
@@ -59,6 +65,8 @@ data class Subscription(
             total = o.long("total"),
             expire = o.long("expire"),
             autoUpdate = if (o.containsKey("autoUpdate")) o.bool("autoUpdate") else true,
+            report = o.bool("report"),
+            lastReportMs = o.long("lastReportMs"),
         )
     }
 }
@@ -78,6 +86,8 @@ data class SubResult(
     val title: String = "",
     val intervalS: Long = 0,
     val userinfo: SubUserinfo? = null,
+    /** The response carried "PTunnel-Report: 1". */
+    val report: Boolean = false,
 )
 
 /** A subscription with links PTunnel cannot use (vless://, vmess://, JSON configs, ...) is refused as a whole. */
@@ -99,6 +109,7 @@ fun parseSubResult(o: JsonObject): SubResult {
         title = o.str("title"),
         intervalS = o.long("interval_s"),
         userinfo = u?.let { SubUserinfo(it.long("upload"), it.long("download"), it.long("total"), it.long("expire")) },
+        report = o.bool("report"),
     )
 }
 
@@ -106,7 +117,7 @@ fun parseSubResult(o: JsonObject): SubResult {
 fun Subscription.withResult(r: SubResult, nowMs: Long): Subscription = copy(
     title = r.title.ifBlank { title },
     intervalHours = if (r.intervalS > 0) ((r.intervalS + 3599) / 3600).coerceIn(1, Subscription.MAX_INTERVAL_HOURS.toLong()).toInt() else intervalHours,
-    lastUpdateMs = nowMs, lastTryMs = nowMs, lastError = "",
+    lastUpdateMs = nowMs, lastTryMs = nowMs, lastError = "", report = r.report,
     upload = r.userinfo?.upload ?: 0, download = r.userinfo?.download ?: 0, total = r.userinfo?.total ?: 0, expire = r.userinfo?.expire ?: 0,
 )
 

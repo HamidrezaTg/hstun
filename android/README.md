@@ -180,6 +180,15 @@ Results are stored per network (`NetworkId`: Android `wifi:<hash of the SSID, el
 `gw:<hash of the default gateway>` or `default`), because clean addresses differ between ISPs. The path's edit screen shows the edges, the one in
 use, and when and how the list was last verified.
 
+## Diagnostics
+
+Settings > General > "Send diagnostics" (on by default, off by default when an F-Droid client installed the app; (i) says exactly what is sent;
+"Last report" shows the last JSON sent). Only for subscriptions whose responses carry `PTunnel-Report: 1`: once a day, and soon after a crash,
+a report (schema v1, at most 64 KiB, scrubbed of every destination, address and name) is POSTed to the subscription URL + `/report`, through
+the tunnel when it is up; the same server is asked once a day per network for the ISP (`/asn`, outside the tunnel). Format and the list of what
+is never sent: `docs/diagnostics.md` in the hstun repository. Code: `Diagnostics.kt` (ledger, tracker, scrubbing, report), `DiagSender.kt`
+(schedule and sending), `FileDiag.kt` (crash files and the uncaught-exception handler); tests `DiagnosticsTest`.
+
 ## Pool mode in this version
 
 The pool code stays but is hidden: `Features.POOL` (`shared/.../data/Features.kt`) is `false`, which removes the pool rows from Quick settings and

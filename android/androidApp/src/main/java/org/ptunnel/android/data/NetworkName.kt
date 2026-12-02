@@ -38,5 +38,33 @@ class NetworkName(private val ctx: Context) : () -> String {
         }
     }
 
+    /** What the OS says about the network without any permission: its kind, the registered mobile operator (MCC-MNC and name), a global IPv6 address, Private DNS. */
+    fun info(): org.ptunnel.shared.data.NetInfo {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val best = cm.allNetworks.mapNotNull { n -> cm.getNetworkCapabilities(n)?.let { n to it } }
+            .filter { (_, c) -> c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) }
+            .sortedByDescending { (_, c) -> c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) }
+            .firstOrNull() ?: return org.ptunnel.shared.data.NetInfo()
+        val (net, caps) = best
+        val lp = cm.getLinkProperties(net)
+        val kind = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cell"
+            else -> "other"
+        }
+        val tm = runCatching { ctx.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager }.getOrNull()
+        val v6 = lp?.linkAddresses?.any { la ->
+            val a = la.address
+            a is java.net.Inet6Address && !a.isLinkLocalAddress && !a.isSiteLocalAddress && !a.isLoopbackAddress && !a.isMulticastAddress && (a.address[0].toInt() and 0xfe) != 0xfc
+        } == true
+        val pd = android.os.Build.VERSION.SDK_INT >= 28 && lp?.isPrivateDnsActive == true
+        return org.ptunnel.shared.data.NetInfo(
+            kind,
+            if (kind == "cell") runCatching { tm?.networkOperator }.getOrNull().orEmpty() else "",
+            if (kind == "cell") runCatching { tm?.networkOperatorName }.getOrNull().orEmpty() else "",
+            v6, pd,
+        )
+    }
+
     private fun hash(s: String): String = MessageDigest.getInstance("SHA-256").digest(("ptunnel-net\u0000$s").toByteArray()).take(4).joinToString("") { "%02x".format(it) }
 }

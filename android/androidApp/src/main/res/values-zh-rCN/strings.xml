@@ -72,7 +72,7 @@
     <string name="loading">正在加载…</string>
     <string name="copy_log">复制日志</string>
     <string name="core_version">hstun 内核 %1$s</string>
-    <string name="about_text">没有自己的服务器，不收集任何数据。</string>
+    <string name="about_text">没有自己的服务器。除非你允许可选的诊断信息，否则不发送任何内容。</string>
     <string name="licenses_title">开源许可证</string>
     <string name="channel_tunnel">隧道状态</string>
     <string name="notif_switching">正在切换到 %1$s…</string>
@@ -187,7 +187,7 @@
     <string name="ob_grant">允许</string>
     <string name="ob_granted">完成。你可以在 Android 设置中更改。</string>
     <string name="ob_title_1">欢迎使用 PTunnel</string>
-    <string name="ob_body_1">PTunnel 通过你自己的 hstun 服务器，在普通 HTTPS 中传送你的连接。它没有自己的服务器，也不收集任何数据。</string>
+    <string name="ob_body_1">PTunnel 通过你自己的 hstun 服务器、在普通 HTTPS 中转发你的连接。它没有自己的服务器。</string>
     <string name="ob_title_2">添加你的第一个配置</string>
     <string name="ob_body_2">请向管理服务器的人索取配对码（以 hstun-pair: 开头）。可以扫描、粘贴，或从文件中打开。</string>
     <string name="ob_title_3">允许连接</string>
@@ -310,4 +310,9 @@
     <string name="age_min">%1$d 分钟前</string>
     <string name="age_hour">%1$d 小时前</string>
     <string name="age_day">%1$d 天前</string>
+    <string name="diag_send">发送诊断信息</string>
+    <string name="diag_send_hint">每天一次，并在崩溃后不久，PTunnel 会向要求它的订阅的服务器（订阅地址加 /report）发送一份简短报告；已连接时经由隧道发送。内容：应用版本、Android 版本、网络类型（Wi-Fi、移动或其他），以及仅该订阅各路径的：匿名密钥、载体、连接/失败/中断次数、错误类型、延迟和速度、传输数据量、连接时长、Cloudflare 地址及其验证方式。每个网络还会加上：同一台服务器每天告诉应用一次的运营商信息（ASN、机构、国家；在隧道之外询问，因此它看到的是你自己的连接，不会询问任何其他服务）、移动运营商代码和名称、是否开启 IPv6 和私人 DNS，以及用过哪些路径。还包括崩溃堆栈、电池优化是否限制了应用，以及隧道最近的警告行（已去掉所有地址和名称）。绝不包含你访问的网站、你自己的 IP 地址、Wi-Fi 名称、设备 ID、位置、已安装的应用、配对码或密钥。“上次报告”会原样显示发送的内容。</string>
+    <string name="diag_last">上次报告</string>
+    <string name="diag_last_none">尚未发送</string>
+    <string name="diag_last_view">点按查看</string>
 </resources>

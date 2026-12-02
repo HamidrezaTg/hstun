@@ -61,6 +61,12 @@ interface CoreApi {
      */
     fun cfScan(profileJson: String, mode: String, extra: String): JsonObject = errorObject("this core cannot scan Cloudflare addresses")
 
+    /** POSTs a diagnostics report (JSON, at most 64 KiB) to [url], through the tunnel when it is up: {"status": 200} or {"error"}. */
+    fun reportSend(url: String, body: String): JsonObject = errorObject("this core cannot send reports")
+
+    /** Asks [url] (a subscription's /asn) which network this is, directly and outside the tunnel: {"asn", "org", "cc"} or {"error"}. */
+    fun asnLookup(url: String): JsonObject = errorObject("this core cannot look up the network")
+
     /** Ends the speed test that is running, so [speedTest] returns an error at once. Harmless when none runs. */
     fun speedCancel()
 }

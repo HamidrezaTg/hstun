@@ -2,6 +2,7 @@ package org.ptunnel.shared.core
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.ptunnel.shared.data.DiagTracker
 import org.ptunnel.shared.data.EdgeScanner
 import org.ptunnel.shared.data.PathFailover
 import org.ptunnel.shared.data.array
@@ -137,6 +138,7 @@ object CoreState {
         }
         PathFailover.onStatus(_status.value)
         EdgeScanner.onStatus(_status.value)
+        DiagTracker.onStatus(_status.value)
     }
 
     /** Marks a switch to the profile called [name] (null clears it). */
@@ -170,5 +172,6 @@ object CoreState {
         if (o.containsKey("bytes_down")) Traffic.onStats(o.long("bytes_down"), o.long("bytes_up"))
         PathFailover.onStatus(_status.value)
         EdgeScanner.onStatus(_status.value)
+        DiagTracker.onStatus(_status.value)
     }
 }

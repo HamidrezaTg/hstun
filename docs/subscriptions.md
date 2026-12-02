@@ -54,6 +54,9 @@ Metadata comes from the HTTP headers, or from `#key: value` lines in the body wh
 `base64:...`), `Profile-Update-Interval` (hours), `Subscription-Userinfo` (`upload=; download=; total=; expire=`, expire in unix
 seconds), `Support-Url`, `Profile-Web-Page-Url`.
 
+A response with the header `PTunnel-Report: 1` (`Result.Report`, `"report"` in `mobile.FetchSub`) tells the app the server takes diagnostics reports
+at `<subscription URL>/report` and answers `/asn`: see [diagnostics.md](diagnostics.md).
+
 `sub.Fetch` is a GET with `User-Agent: PTunnel/<version>` (the hsub server answers it with hstun lines only), 15 s in all,
 http and https only (also across redirects), status 200 only. Errors never contain the URL, which can hold a token.
 

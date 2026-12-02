@@ -166,6 +166,7 @@ object EdgeScanner {
         while (true) {
             try {
                 tick(pf)
+                DiagSender.tick(pf)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

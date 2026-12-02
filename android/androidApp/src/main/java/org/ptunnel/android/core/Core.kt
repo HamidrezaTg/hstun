@@ -84,6 +84,12 @@ object Core : CoreApi {
     override fun exitInfoFor(profileJson: String): JsonObject =
         runCatching { requireObject(Mobile.exitInfoFor(profileJson, protector)) }.getOrElse { errorObject(it.message) }
 
+    override fun reportSend(url: String, body: String): JsonObject =
+        runCatching { requireObject(Mobile.reportSend(url, body)) }.getOrElse { errorObject(it.message) }
+
+    override fun asnLookup(url: String): JsonObject =
+        runCatching { requireObject(Mobile.asnLookup(url, protector)) }.getOrElse { errorObject(it.message) }
+
     override fun cfScan(profileJson: String, mode: String, extra: String): JsonObject =
         runCatching { requireObject(Mobile.cfScan(profileJson, mode, extra, protector)) }.getOrElse { errorObject(it.message) }
 

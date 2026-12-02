@@ -72,7 +72,7 @@
     <string name="loading">Loading…</string>
     <string name="copy_log">Copy the log</string>
     <string name="core_version">hstun core %1$s</string>
-    <string name="about_text">No servers of its own. Collects nothing.</string>
+    <string name="about_text">No servers of its own. Sends nothing unless you allow the optional diagnostics.</string>
     <string name="licenses_title">Open-source licenses</string>
     <string name="channel_tunnel">Tunnel status</string>
     <string name="notif_switching">Switching to %1$s…</string>
@@ -187,7 +187,7 @@
     <string name="ob_grant">Allow</string>
     <string name="ob_granted">Done. You can change this in Android settings.</string>
     <string name="ob_title_1">Welcome to PTunnel</string>
-    <string name="ob_body_1">PTunnel sends your connections through your own hstun server, inside ordinary HTTPS. It has no servers of its own and collects nothing.</string>
+    <string name="ob_body_1">PTunnel sends your connections through your own hstun server, inside ordinary HTTPS. It has no servers of its own.</string>
     <string name="ob_title_2">Add your first profile</string>
     <string name="ob_body_2">Ask the person who runs your server for a pair code (it starts with hstun-pair:). Scan it, paste it or open it from a file.</string>
     <string name="ob_title_3">Allow the connection</string>
@@ -310,4 +310,9 @@
     <string name="age_min">%1$d min ago</string>
     <string name="age_hour">%1$d h ago</string>
     <string name="age_day">%1$d d ago</string>
+    <string name="diag_send">Send diagnostics</string>
+    <string name="diag_send_hint">Once a day, and soon after a crash, PTunnel sends a short report to the server of a subscription that asked for it (the subscription address plus /report), through the tunnel when it is connected. It holds: the app version, the Android version, the network type (Wi-Fi, mobile or other) and, for that subscription\'s paths only: an anonymous key, the carrier, counts of connects, failures and drops, kinds of errors, ping and speed, data moved, time connected, the Cloudflare addresses and how they were verified. Per network it adds the provider (ASN, organization, country) that the same server tells the app once a day (asked outside the tunnel, so it sees your own connection; no other service is asked), the mobile operator\'s code and name, whether IPv6 and private DNS are on, and which paths were used. It also holds crash stack traces, whether battery optimization restricts the app, and recent warning lines of the tunnel with every address and name removed. It never holds the sites you visit, your own IP address, Wi-Fi names, device IDs, location, installed apps, your pair code or keys. "Last report" shows exactly what was sent.</string>
+    <string name="diag_last">Last report</string>
+    <string name="diag_last_none">None sent yet</string>
+    <string name="diag_last_view">Tap to view</string>
 </resources>

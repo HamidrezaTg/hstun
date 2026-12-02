@@ -50,6 +50,12 @@ object DesktopCore : CoreApi {
     override fun exitInfoFor(profileJson: String): JsonObject =
         runCatching { requireObject(s(lib.ptn_exit_info_for(profileJson))) }.getOrElse { errorObject(it.message) }
 
+    override fun reportSend(url: String, body: String): JsonObject =
+        runCatching { requireObject(s(lib.ptn_report_send(url, body))) }.getOrElse { errorObject(it.message) }
+
+    override fun asnLookup(url: String): JsonObject =
+        runCatching { requireObject(s(lib.ptn_asn_lookup(url))) }.getOrElse { errorObject(it.message) }
+
     override fun cfScan(profileJson: String, mode: String, extra: String): JsonObject =
         runCatching { requireObject(s(lib.ptn_cf_scan(profileJson, mode, extra))) }.getOrElse { errorObject(it.message) }
 

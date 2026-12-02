@@ -72,7 +72,7 @@
     <string name="loading">Yükleniyor…</string>
     <string name="copy_log">Günlüğü kopyala</string>
     <string name="core_version">hstun çekirdeği %1$s</string>
-    <string name="about_text">Kendi sunucusu yok, hiçbir şey toplamaz.</string>
+    <string name="about_text">Kendi sunucusu yok. İsteğe bağlı tanılamaya izin vermezseniz hiçbir şey göndermez.</string>
     <string name="licenses_title">Açık kaynak lisansları</string>
     <string name="channel_tunnel">Tünel durumu</string>
     <string name="notif_switching">%1$s profiline geçiliyor…</string>
@@ -187,7 +187,7 @@
     <string name="ob_grant">İzin ver</string>
     <string name="ob_granted">Tamam. Bunu Android ayarlarından değiştirebilirsiniz.</string>
     <string name="ob_title_1">PTunnel’a hoş geldiniz</string>
-    <string name="ob_body_1">PTunnel bağlantılarınızı, sıradan HTTPS içinde, kendi hstun sunucunuz üzerinden geçirir. Kendi sunucuları yoktur ve hiçbir şey toplamaz.</string>
+    <string name="ob_body_1">PTunnel bağlantılarınızı kendi hstun sunucunuz üzerinden, sıradan HTTPS içinde gönderir. Kendi sunucusu yoktur.</string>
     <string name="ob_title_2">İlk profilinizi ekleyin</string>
     <string name="ob_body_2">Sunucunuzu işleten kişiden bir eşleştirme kodu isteyin (hstun-pair: ile başlar). Tarayın, yapıştırın ya da bir dosyadan açın.</string>
     <string name="ob_title_3">Bağlantıya izin verin</string>
@@ -310,4 +310,9 @@
     <string name="age_min">%1$d dk önce</string>
     <string name="age_hour">%1$d sa önce</string>
     <string name="age_day">%1$d g önce</string>
+    <string name="diag_send">Tanılama gönder</string>
+    <string name="diag_send_hint">Günde bir kez ve bir çökmeden kısa süre sonra PTunnel, bunu isteyen bir aboneliğin sunucusuna (abonelik adresi artı /report) kısa bir rapor gönderir; bağlıysa tünelden geçer. İçeriği: uygulama sürümü, Android sürümü, ağ türü (Wi-Fi, mobil veya diğer) ve yalnızca o aboneliğin yolları için: anonim bir anahtar, taşıyıcı, bağlanma, hata ve kopma sayıları, hata türleri, ping ve hız, aktarılan veri, bağlı kalınan süre, Cloudflare adresleri ve nasıl doğrulandıkları. Ağ başına şunları ekler: aynı sunucunun uygulamaya günde bir kez söylediği sağlayıcı (ASN, kuruluş, ülke; tünel dışında sorulur, yani kendi bağlantınızı görür, başka hiçbir servise sorulmaz), mobil operatörün kodu ve adı, IPv6 ve özel DNS\'in açık olup olmadığı ve hangi yolların kullanıldığı. Ayrıca çökme izlerini, pil optimizasyonunun uygulamayı kısıtlayıp kısıtlamadığını ve tünelin son uyarı satırlarını (her adres ve ad silinerek) içerir. Asla ziyaret ettiğiniz siteleri, kendi IP adresinizi, Wi-Fi adlarını, cihaz kimliklerini, konumu, yüklü uygulamaları, eşleştirme kodunuzu veya anahtarlarınızı içermez. "Son rapor" tam olarak gönderileni gösterir.</string>
+    <string name="diag_last">Son rapor</string>
+    <string name="diag_last_none">Henüz gönderilmedi</string>
+    <string name="diag_last_view">Görmek için dokunun</string>
 </resources>
