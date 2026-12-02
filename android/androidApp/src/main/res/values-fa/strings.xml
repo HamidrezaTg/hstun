@@ -172,10 +172,8 @@
     <string name="auto_connect_hint">پس از روشن شدن گوشی. مجوز VPN باید قبلاً داده شده باشد (یک بار از داخل برنامه وصل شوید)؛ بدون آن در شروع کاری انجام نمی‌شود.</string>
     <string name="auto_reconnect">اتصال دوباره خودکار</string>
     <string name="auto_reconnect_hint">وقتی وای‌فای یا اینترنت همراه عوض می‌شود یا برمی‌گردد، تونل فوراً دوباره وصل می‌شود و با مکث‌های بلندتر (از ۴ تا ۶۰ ثانیه) تلاش می‌کند. در حالت VPN در این مدت ترافیک بسته می‌ماند و بیرون از تونل نمی‌رود.</string>
-    <string name="iran_direct">سایت‌های ایرانی مستقیم</string>
-    <string name="iran_direct_hint">برای سرورهای VLESS، VMess، Trojan و Shadowsocks: وب‌سایت‌ها و نشانی‌های ایرانی (.ir) از پروکسی رد نمی‌شوند و مستقیم وصل می‌شوند؛ این کار سریع‌تر است و از حجم اینترنت شما مصرف نمی‌کند.</string>
     <string name="kill_switch">مسدود کردن اینترنت هنگام قطع اتصال</string>
-    <string name="kill_switch_hint">اندروید می‌تواند هر وقت VPN بالا نیست، حتی پیش از شروع PTunnel، همهٔ ترافیک را ببندد. تنظیمات VPN را باز کنید، چرخ‌دندهٔ کنار PTunnel را بزنید و «VPN همیشه روشن» و «مسدود کردن اتصال‌ها بدون VPN» را روشن کنید.</string>
+    <string name="kill_switch_hint">«VPN همیشه روشن» اندروید همراه با «مسدود کردن اتصال‌ها بدون VPN» باعث می‌شود هر وقت تونل PTunnel بالا نیست، اندروید همهٔ ترافیک را ببندد: بعد از تغییر شبکه، قطع شدن سرور یا بسته شدن برنامه. پس برنامه‌ها هرگز چیزی بیرون از تونل نمی‌فرستند. PTunnel خودش نمی‌تواند این کار را بکند: دکمه، تنظیمات VPN اندروید را باز می‌کند؛ آنجا چرخ‌دندهٔ کنار PTunnel را بزنید و هر دو را روشن کنید.</string>
     <string name="kill_switch_open">باز کردن</string>
     <string name="notif_switch">تعویض</string>
     <string name="apps_show_system">نمایش برنامه‌های سیستمی</string>
@@ -194,7 +192,7 @@
     <string name="ob_body_2">از کسی که سرور شما را اداره می‌کند یک کد اتصال (که با hstun-pair: شروع می‌شود) بگیرید. آن را اسکن کنید، بچسبانید یا از یک فایل باز کنید.</string>
     <string name="ob_title_3">اجازهٔ اتصال</string>
     <string name="ob_body_3">اندروید یک بار می‌پرسد که PTunnel اجازهٔ ساخت VPN داشته باشد و برای نمایش اعلان. هنوز چیزی روشن نمی‌شود.</string>
-    <string name="speed_test_all">آزمایش سرعت همه</string>
+    <string name="speed_test_all">آزمایش سرعت</string>
     <string name="speed_test_one">آزمایش سرعت</string>
     <string name="sort_speed">سرعت</string>
     <string name="sort_ping">پینگ</string>
@@ -223,7 +221,6 @@
     <string name="sub_err_duplicate">این اشتراک قبلاً اضافه شده است.</string>
     <string name="sub_err_unknown">به‌روزرسانی ناموفق بود.</string>
     <string name="servers_manual">سرورهای من</string>
-    <string name="xray_unsupported_snack">این نوع سرور هنوز در این نسخه پشتیبانی نمی‌شود.</string>
     <string name="share_copy_line">کپی به‌شکل خط hstun://</string>
     <string name="share_line_hint">خط hstun:// همان کلید است، در قالبی که اشتراک می‌تواند فهرست کند. مثل خود کد آن را محرمانه نگه دارید.</string>
     <string name="pool_mode">حالت استخر</string>
@@ -248,9 +245,6 @@
     <string name="settings_general">عمومی</string>
     <string name="mode_info">VPN همهٔ برنامه‌ها را از تونل عبور می‌دهد. پروکسی یک پروکسی SOCKS5 روی این دستگاه باز می‌کند که برنامه‌هایی با پشتیبانی از پروکسی از آن استفاده می‌کنند.</string>
     <string name="split_hint">مشخص کنید در حالت VPN کدام برنامه‌ها از تونل استفاده کنند. برای همهٔ سرورها اعمال می‌شود.</string>
-    <string name="ping_url">نشانی آزمون پینگ</string>
-    <string name="ping_url_hint">صفحه‌ای که آزمون پینگ از طریق هر سرور (VLESS، VMess، Trojan، Shadowsocks) باز می‌کند. پیش‌فرض: https://www.gstatic.com/generate_204. صفحهٔ کوچکی انتخاب کنید که همیشه پاسخ می‌دهد.</string>
-    <string name="ping_url_bad">نشانی وب نیست</string>
     <string name="proxy_port_bad">1024 تا 65535</string>
     <string name="version_is">نسخهٔ %1$s</string>
     <string name="source_code">کد منبع</string>
@@ -277,5 +271,23 @@
     <string name="add_found_servers">سرورها: %1$d</string>
     <string name="add_unknown">هنوز چیزی شناسایی نشد.</string>
     <string name="add_already">قبلاً اضافه شده است.</string>
-    <string name="xray_unsupported_short">پشتیبانی نمی‌شود</string>
+    <string name="speed_test_again">آزمون دوباره</string>
+    <string name="sub_err_foreign">این اشتراک لینک‌هایی دارد که PTunnel نمی‌تواند استفاده کند. لینک PTunnel (hstun) را بخواهید.</string>
+    <string name="paths_title">%1$s · %2$d مسیر</string>
+    <string name="paths_show">نمایش مسیرها</string>
+    <string name="paths_hide">پنهان کردن مسیرها</string>
+    <string name="path_pinned">سنجاق‌شده</string>
+    <string name="path_auto">انتخاب خودکار مسیر</string>
+    <string name="path_switched">تغییر به مسیر %1$s</string>
+    <string name="latency_test_paths">پینگ مسیرها</string>
+    <string name="speed_test_paths">آزمایش سرعت مسیرها</string>
+    <string name="speed_servers">تعداد سرور در آزمایش سرعت</string>
+    <string name="speed_servers_hint">آزمایش سرعت همین تعداد مسیر را می‌سنجد: مسیرهایی که کمترین پینگ را داشتند و پاسخ دادند (۱ تا ۲۰). مسیرهایی که در ۴۸ ساعت گذشته آزمایش شده‌اند رد می‌شوند؛ «آزمون دوباره» آن‌ها را هم می‌سنجد.</string>
+    <string name="speed_servers_bad">عددی از ۱ تا ۲۰ وارد کنید</string>
+    <string name="speed_data">حجم داده هر آزمایش سرعت</string>
+    <string name="speed_data_hint">بیشترین داده‌ای که یک مسیر در آزمایش سرعت مصرف می‌کند، دانلود و آپلود روی هم. عدد کوچک‌تر داده کمتری مصرف می‌کند، عدد بزرگ‌تر خطوط سریع را بهتر می‌سنجد.</string>
+    <string name="speed_data_mb">%1$d MB</string>
+    <string name="speed_nothing">چیز تازه‌ای برای آزمایش نیست.</string>
+    <string name="speed_down">دانلود</string>
+    <string name="speed_up">آپلود</string>
 </resources>

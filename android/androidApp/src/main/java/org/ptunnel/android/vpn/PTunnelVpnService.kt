@@ -18,6 +18,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.hstun.mobile.Protector
 import org.ptunnel.shared.core.AppState
+import org.ptunnel.shared.core.Switcher
 import org.ptunnel.android.update.AndroidUpdates
 import org.ptunnel.android.R
 import org.ptunnel.android.core.Core
@@ -49,6 +50,7 @@ class PTunnelVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         AppState.vpnAlive.value = true
+        Switcher.fallback = { p -> Control.start(applicationContext, p) }
         Control.refreshTile(this)
     }
 
@@ -190,6 +192,7 @@ class PTunnelVpnService : VpnService() {
         if (Core.status.value.phase != Phase.FAILED) Core.setPhase(Phase.STOPPED, null)
         scope.cancel()
         AppState.vpnAlive.value = false
+        Switcher.fallback = null
         Control.refreshTile(this)
         super.onDestroy()
     }

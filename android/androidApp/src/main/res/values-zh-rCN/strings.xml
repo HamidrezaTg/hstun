@@ -172,10 +172,8 @@
     <string name="auto_connect_hint">手机启动后。必须事先已授予 VPN 权限（先在应用中连接一次），否则启动时不会发生任何事。</string>
     <string name="auto_reconnect">自动重连</string>
     <string name="auto_reconnect_hint">当 Wi-Fi 或移动数据变化或恢复时，隧道会立即重新拨号，并以越来越长的间隔（4 秒到 60 秒）继续尝试。在 VPN 模式下，期间流量保持被阻止，绝不会发送到隧道之外。</string>
-    <string name="iran_direct">伊朗网站直连</string>
-    <string name="iran_direct_hint">适用于 VLESS、VMess、Trojan 和 Shadowsocks 服务器：伊朗网站和地址（.ir）绕过代理直接连接，速度更快，也不消耗你的流量。</string>
     <string name="kill_switch">断开时阻止上网</string>
-    <string name="kill_switch_hint">只要 VPN 没有运行，Android 就可以阻止所有流量，包括 PTunnel 启动之前。请打开 VPN 设置，点按 PTunnel 旁边的齿轮，开启“始终开启的 VPN”和“阻止没有 VPN 的连接”。</string>
+    <string name="kill_switch_hint">Android 的“始终开启的 VPN”加上“禁止没有 VPN 的连接”，会在 PTunnel 隧道中断时（网络切换、服务器断开或应用被结束后）让 Android 阻止所有流量，这样应用不会在隧道之外发送任何数据。PTunnel 自己做不到这一点：按钮会打开 Android 的 VPN 设置，在那里点按 PTunnel 旁的齿轮并打开这两项。</string>
     <string name="kill_switch_open">打开</string>
     <string name="notif_switch">切换</string>
     <string name="apps_show_system">显示系统应用</string>
@@ -194,7 +192,7 @@
     <string name="ob_body_2">请向管理服务器的人索取配对码（以 hstun-pair: 开头）。可以扫描、粘贴，或从文件中打开。</string>
     <string name="ob_title_3">允许连接</string>
     <string name="ob_body_3">Android 会询问一次，是否允许 PTunnel 建立 VPN 并显示通知。现在还不会开启任何东西。</string>
-    <string name="speed_test_all">全部测速</string>
+    <string name="speed_test_all">测速</string>
     <string name="speed_test_one">测速</string>
     <string name="sort_speed">速度</string>
     <string name="sort_ping">延迟</string>
@@ -223,7 +221,6 @@
     <string name="sub_err_duplicate">已添加此订阅。</string>
     <string name="sub_err_unknown">更新失败。</string>
     <string name="servers_manual">我的服务器</string>
-    <string name="xray_unsupported_snack">此版本暂不支持这种服务器类型。</string>
     <string name="share_copy_line">复制为 hstun:// 行</string>
     <string name="share_line_hint">hstun:// 行是同一个密钥，格式可被订阅列出。请像对待代码一样保密。</string>
     <string name="pool_mode">池模式</string>
@@ -248,9 +245,6 @@
     <string name="settings_general">通用</string>
     <string name="mode_info">VPN 会让所有应用走隧道。代理会在本机开启 SOCKS5 代理，供支持代理的应用使用。</string>
     <string name="split_hint">选择在 VPN 模式下使用隧道的应用，对所有服务器生效。</string>
-    <string name="ping_url">延迟测试网址</string>
-    <string name="ping_url_hint">延迟测试通过每台服务器加载的页面（VLESS、VMess、Trojan、Shadowsocks）。默认：https://www.gstatic.com/generate_204。请选择始终有响应的小页面。</string>
-    <string name="ping_url_bad">不是网址</string>
     <string name="proxy_port_bad">1024 到 65535</string>
     <string name="version_is">版本 %1$s</string>
     <string name="source_code">源代码</string>
@@ -277,5 +271,23 @@
     <string name="add_found_servers">服务器：%1$d</string>
     <string name="add_unknown">暂未识别到内容。</string>
     <string name="add_already">已添加。</string>
-    <string name="xray_unsupported_short">不支持</string>
+    <string name="speed_test_again">重新测试</string>
+    <string name="sub_err_foreign">此订阅包含 PTunnel 无法使用的链接。请索取 PTunnel（hstun）链接。</string>
+    <string name="paths_title">%1$s · %2$d 条路径</string>
+    <string name="paths_show">显示路径</string>
+    <string name="paths_hide">隐藏路径</string>
+    <string name="path_pinned">已固定</string>
+    <string name="path_auto">自动选择路径</string>
+    <string name="path_switched">已切换到 %1$s 路径</string>
+    <string name="latency_test_paths">测试各路径延迟</string>
+    <string name="speed_test_paths">测试各路径速度</string>
+    <string name="speed_servers">测速服务器数</string>
+    <string name="speed_servers_hint">测速只测这么多条路径：已响应且延迟最低的（1 到 20）。最近 48 小时内测过的会跳过；“再次测试”会重新测。</string>
+    <string name="speed_servers_bad">请输入 1 到 20 的数字</string>
+    <string name="speed_data">每次测速的流量</string>
+    <string name="speed_data_hint">一次测速中每条路径最多使用的流量（下载与上传合计）。数值小更省流量，数值大对高速线路更准确。</string>
+    <string name="speed_data_mb">%1$d MB</string>
+    <string name="speed_nothing">没有需要测试的新项目。</string>
+    <string name="speed_down">下载</string>
+    <string name="speed_up">上传</string>
 </resources>

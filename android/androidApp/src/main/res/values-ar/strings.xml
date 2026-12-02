@@ -172,10 +172,8 @@
     <string name="auto_connect_hint">بعد تشغيل الهاتف. يجب أن يكون إذن VPN قد مُنح من قبل (اتصل مرة من التطبيق)، وبدونه لا يحدث شيء عند التشغيل.</string>
     <string name="auto_reconnect">إعادة الاتصال تلقائيًا</string>
     <string name="auto_reconnect_hint">عندما يتغير Wi-Fi أو بيانات الجوال أو يعودان، يعيد النفق الاتصال فوراً ويواصل المحاولة بفواصل أطول (من 4 ث إلى 60 ث). في وضع VPN تبقى الحركة محجوبة خلال ذلك، ولا تُرسل أبداً خارج النفق.</string>
-    <string name="iran_direct">المواقع الإيرانية مباشرةً</string>
-    <string name="iran_direct_hint">لخوادم VLESS وVMess وTrojan وShadowsocks: المواقع والعناوين الإيرانية (‎.ir) تتجاوز الوكيل وتتصل مباشرةً، وهذا أسرع ولا يستهلك باقة بياناتك.</string>
     <string name="kill_switch">حجب الإنترنت عند انقطاع الاتصال</string>
-    <string name="kill_switch_hint">يستطيع Android حجب كل الحركة كلما لم يكن VPN قيد العمل، حتى قبل بدء PTunnel. افتح إعدادات VPN، وانقر على رمز الترس بجانب PTunnel وفعّل «VPN دائم التشغيل» و«حظر الاتصالات بدون VPN».</string>
+    <string name="kill_switch_hint">ميزة «VPN دائم التشغيل» مع «حظر الاتصالات بدون VPN» في أندرويد تجعل النظام يحظر كل حركة المرور كلما كان نفق PTunnel متوقفًا: بعد تغيّر الشبكة أو انقطاع الخادم أو إغلاق التطبيق. عندها لا ترسل التطبيقات شيئًا خارج النفق. لا يستطيع PTunnel فعل ذلك بنفسه: يفتح الزر إعدادات VPN في أندرويد، حيث تضغط على الترس بجانب PTunnel وتفعّل الخيارين.</string>
     <string name="kill_switch_open">فتح</string>
     <string name="notif_switch">تبديل</string>
     <string name="apps_show_system">إظهار تطبيقات النظام</string>
@@ -194,7 +192,7 @@
     <string name="ob_body_2">اطلب من الشخص الذي يدير خادمك رمز اقتران (يبدأ بـ hstun-pair:). امسحه ضوئياً أو الصقه أو افتحه من ملف.</string>
     <string name="ob_title_3">اسمح بالاتصال</string>
     <string name="ob_body_3">يطلب Android مرة واحدة السماح لـ PTunnel بإعداد VPN، وإذناً لإظهار إشعاره. لن يُفعَّل شيء بعد.</string>
-    <string name="speed_test_all">اختبار سرعة الكل</string>
+    <string name="speed_test_all">اختبار السرعة</string>
     <string name="speed_test_one">اختبار السرعة</string>
     <string name="sort_speed">السرعة</string>
     <string name="sort_ping">البينغ</string>
@@ -223,7 +221,6 @@
     <string name="sub_err_duplicate">هذا الاشتراك مضاف بالفعل.</string>
     <string name="sub_err_unknown">فشل التحديث.</string>
     <string name="servers_manual">خوادمي</string>
-    <string name="xray_unsupported_snack">نوع الخادم هذا غير مدعوم في هذا الإصدار بعد.</string>
     <string name="share_copy_line">نسخ كسطر hstun://</string>
     <string name="share_line_hint">سطر hstun:// هو المفتاح نفسه بصيغة يمكن أن يسردها اشتراك. أبقِه سرياً مثل الرمز.</string>
     <string name="pool_mode">وضع المجموعة</string>
@@ -248,9 +245,6 @@
     <string name="settings_general">عام</string>
     <string name="mode_info">VPN يمرّر كل التطبيقات عبر النفق. الوكيل يفتح وكيل SOCKS5 على هذا الجهاز للتطبيقات التي تدعمه.</string>
     <string name="split_hint">اختر التطبيقات التي تستخدم النفق في وضع VPN. ينطبق على كل الخوادم.</string>
-    <string name="ping_url">عنوان اختبار البينغ</string>
-    <string name="ping_url_hint">الصفحة التي يحمّلها اختبار البينغ عبر كل خادم (VLESS وVMess وTrojan وShadowsocks). الافتراضي: https://www.gstatic.com/generate_204. اختر صفحة صغيرة تستجيب دائمًا.</string>
-    <string name="ping_url_bad">ليس عنوان ويب</string>
     <string name="proxy_port_bad">من 1024 إلى 65535</string>
     <string name="version_is">الإصدار %1$s</string>
     <string name="source_code">الشيفرة المصدرية</string>
@@ -277,5 +271,23 @@
     <string name="add_found_servers">الخوادم: %1$d</string>
     <string name="add_unknown">لم يتم التعرف على شيء بعد.</string>
     <string name="add_already">مضاف مسبقًا.</string>
-    <string name="xray_unsupported_short">غير مدعوم</string>
+    <string name="speed_test_again">اختبار مجددًا</string>
+    <string name="sub_err_foreign">يحتوي هذا الاشتراك على روابط لا يستطيع PTunnel استخدامها. اطلب رابط PTunnel (hstun).</string>
+    <string name="paths_title">%1$s · %2$d مسارات</string>
+    <string name="paths_show">إظهار المسارات</string>
+    <string name="paths_hide">إخفاء المسارات</string>
+    <string name="path_pinned">مثبّت</string>
+    <string name="path_auto">اختيار المسار تلقائيًا</string>
+    <string name="path_switched">تم التبديل إلى مسار %1$s</string>
+    <string name="latency_test_paths">فحص زمن استجابة المسارات</string>
+    <string name="speed_test_paths">اختبار سرعة المسارات</string>
+    <string name="speed_servers">عدد الخوادم في اختبار السرعة</string>
+    <string name="speed_servers_hint">يقيس اختبار السرعة هذا العدد من المسارات: الأقل زمن استجابة ممن ردّ (من 1 إلى 20). تُتخطى المسارات التي اختُبرت خلال آخر 48 ساعة، و«إعادة الاختبار» تقيسها على أي حال.</string>
+    <string name="speed_servers_bad">أدخل رقمًا من 1 إلى 20</string>
+    <string name="speed_data">البيانات لكل اختبار سرعة</string>
+    <string name="speed_data_hint">أقصى بيانات يستهلكها مسار واحد في اختبار السرعة، التنزيل والرفع معًا. الرقم الأصغر يوفّر البيانات والأكبر يقيس الاتصالات السريعة بدقة أفضل.</string>
+    <string name="speed_data_mb">%1$d MB</string>
+    <string name="speed_nothing">لا جديد لاختباره.</string>
+    <string name="speed_down">تنزيل</string>
+    <string name="speed_up">رفع</string>
 </resources>

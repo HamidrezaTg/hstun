@@ -12,14 +12,8 @@ import org.ptunnel.shared.update.UpdateBackend
 interface CoreApi {
     fun version(): String
 
-    /** Checks a code; returns the server, or throws with the reason. */
+    /** Checks a code; returns {"server", "carrier", "tls", "has_secret", "connect", "name", "group"}, or throws with the reason. */
     fun parsePair(code: String): JsonObject
-
-    /**
-     * Checks a vless://, vmess://, trojan:// or ss:// link (or one 3x-ui JSON entry); returns {"name", "protocol", "address",
-     * "port", "transport", "security"}, or throws with the reason (a protocol or option the core cannot run).
-     */
-    fun parseLink(link: String): JsonObject = throw UnsupportedOperationException("this core cannot check links")
 
     /**
      * Path test turned into a verdict for people (blocking, up to about a minute): JSON with state (works, slow, unstable,
@@ -47,7 +41,8 @@ interface CoreApi {
 
     /**
      * Downloads a subscription (blocking, up to 15 s; through the tunnel when it is up, else direct) and returns the core's JSON:
-     * {"entries": [{"kind", "raw", "name", "key"}], "skipped", "title", "interval_s", "userinfo": {...} | null} or {"error"}.
+     * {"entries": [{"kind", "raw", "name", "group", "key"}], "skipped", "title", "interval_s", "userinfo": {...} | null} or {"error"}
+     * ({"error", "foreign": N} when the subscription has links that are not hstun ones: it is refused as a whole).
      */
     fun fetchSub(url: String): JsonObject
 

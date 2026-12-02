@@ -30,7 +30,6 @@ interface CoreLib : Library {
     fun ptn_exit_info_for(profile: String): Pointer
     fun ptn_pool_set_visible(visible: Int)
     fun ptn_parse_pair(code: String): Pointer
-    fun ptn_parse_link(link: String): Pointer
     fun ptn_fetch_sub(url: String): Pointer
     fun ptn_scan_edges(profile: String, addrs: String): Pointer
     fun ptn_log_poll(): Pointer

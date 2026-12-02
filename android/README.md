@@ -37,24 +37,27 @@ Cloudflare, SOCKS5) are kept.
 - **Home (one screen, no scrolling on 360 x 780 dp):** top bar with "+" (the add sheet); the subscription card (name, usage bar, days left, refresh; tap the name for the list of
   subscriptions and "My servers"; hidden without subscriptions); the connect button with one status line ("Tap to connect", "Connecting…",
   "Connected · 34 ms") and an (i) that opens the technical details (carrier, sessions, connections, DNS queries, UDP counters, the proxy to
-  copy, the data moved, "Test the path"); while connected one row with the live speed and the exit ("🇩🇪 Germany", looked up on a tap, or after every
-  connect if turned on); the selected server (flag, name, "VLESS · WS · TLS"; in pool mode "Pool · Germany" and "2/5 active"); and "Quick settings"
-  (mode, pool mode, servers kept active, pool source, Iran sites direct; a change reconnects a running tunnel).
+  copy, the live speed (down and up, updated every second, with a graph of the last minute), the data moved, "Test the path"); while connected one row with the live speed and the exit ("🇩🇪 Germany", looked up on a tap, or after every
+  connect if turned on); the selected server (flag, name, "hstun · ws"; for a server with several paths its name and the path in use); and "Quick settings"
+  (the mode; a change reconnects a running tunnel). The pool rows and cards are hidden in this version (`Features.POOL`, see "Pool mode in this version").
 - **Add (the "+" buttons):** one sheet takes a subscription URL (a confirm step shows its title and server count first), an hstun pair code or
-  `hstun://` line, `vless://`, `vmess://`, `trojan://`, `ss://` links, several lines at once, a base64 blob, a 3x-ui entry, a QR scan (Android),
+  `hstun://` line, several lines at once, a base64 blob, a QR scan (Android),
   the clipboard, or a file (picture of a QR code or a text file). `parseAddInput` sorts the text; `addServers` adds the servers.
 - **Path test:** runs the core's probe and says in plain words (English, Persian, Arabic, Turkish, Russian, Chinese) whether the path works, is slow, gets cut or is
   blocked, the speeds, and one suggestion (try the chunk carrier, try another network, check the code); `mobile.ProbeSummary`.
-- **Servers:** an app bar (search, add, sort by ping, speed or name, and a menu: Ping all, Speed test all, Update subscriptions, Find exit countries, Connect to the fastest), a tab row of groups (All, My servers, one per subscription with its usage and expiry), and compact rows (flag of the exit country, name, "VLESS · WS · TLS", ping, last download speed; long press or the row's menu: test, edit, share, pin, delete).
-- **Speed test:** on the Servers screen, "Speed test" in a row's menu and "Speed test all" (one server at a time, so the tests do not
-  take each other's bandwidth; progress "2 of 5" and Cancel). Each test opens its own session to the exit (no tunnel needed; one that is
-  up shares its bandwidth, and the screen says so), downloads and uploads up to 4 MB or 6 s per direction over the exit's probe streams
-  and times the steady part, not the handshake (`mobile.SpeedTest`, `ptn_speed_test`; at most 20 s; Cancel stops it through
-  `SpeedCancel`). Cards show the download and upload in Mbit/s and "Measured 5 min ago"; the last good result of each profile is kept
-  in the settings and survives a restart. The old latency test is the "Ping" (card badge, "Ping all", "Test ping"). "Connect to the
-  fastest" picks the highest measured download speed (equal speeds: the lower ping); results older than 30 minutes, and servers without
-  one, are measured first (with progress), then it connects as before. Sorting: "Fastest first" (download speed) or "Lowest ping first";
-  tap the chosen chip again for the saved order. The exit must be hstun 0.5.0 or later with probes on.
+- **Servers:** an app bar (search, add, sort by ping, speed or name, and a menu: Ping all, Speed test, Test again, Update subscriptions, Connect to the fastest), a tab row of groups (All, My servers, one per subscription with its usage and expiry), and compact rows (flag of the exit country, name, "hstun · ws", ping, last download speed; long press or the row's menu: test, edit, share, favourite, delete). A server with several paths is one row ("Helsinki · 3 paths") that expands to its paths (see "Several paths to one server").
+- **Speed test:** "Ping all" pings every server and path (cheap, nothing is downloaded). "Speed test" measures only the N lowest-ping paths that
+  answered (Settings > Advanced > "Speed test servers", 1 to 20, default 5; paths never pinged are pinged first), each with at most
+  "Data per speed test" (1, 2, 5, 10, 20 or 50 MB, default 5) in both directions together: the app puts `speed_bytes` in the profile JSON and
+  the core asks the exit's probe stream for half of it down and sends half up (`mobile.SpeedTest`, `client.SpeedOptions.Bytes`). A path with a speed
+  result younger than 48 hours is skipped (it still takes one of the N places); "Test again" in the menu measures them anyway. The row menu's
+  "Speed test" tests that row (all paths of a server with several) whatever the age. One test at a time, so the tests do not take each other's
+  bandwidth; progress "2 of 5" and Cancel (`SpeedCancel`). Each test opens its own session to the exit (no tunnel needed; one that is up
+  shares its bandwidth), times the steady part, not the handshake (`ptn_speed_test`; at most 20 s). Rows show the download in Mbit/s; the last
+  good result of each profile is kept in the settings and survives a restart. "Connect to the fastest" runs the same speed test first (pings
+  the unpinged paths, tests the lowest-ping ones without a fresh result), then picks the highest measured download speed (equal speeds: the
+  lower ping) and connects. Sorting: "Fastest first" (download speed) or "Lowest ping first"; tap the chosen chip again for the saved order.
+  The exit must be hstun 0.5.0 or later with probes on.
 - **Languages:** Settings > Language: System default, English, فارسی, العربية, Türkçe, Русский, 中文 (Simplified), each in its own
   name; Persian and Arabic are laid out right to left. Android 13+ uses the system's per-app language (`LocaleManager`; the same list is
   under Android Settings > Apps > PTunnel > Language through `res/xml/locales_config.xml`, and the app follows a change made there);
@@ -73,7 +76,7 @@ Cloudflare, SOCKS5) are kept.
   app quits). The F-Droid build (`-Pptunnel.fdroid=true`) has no update check.
 - **System:** foreground notification with Disconnect, Quick Settings tile, always-on VPN, reconnect on a network change. The tile and
   the home screen take their state from the services actually running, so they are right after Android killed or restarted the app.
-- **Settings:** General (language, theme, dynamic colour, show exit, screenshots), Connection (mode, pool, Iran sites, connect on start, reconnect, split tunnelling), "Block internet when disconnected" (a row that opens Android's VPN settings), Advanced (ping test URL, local proxy port and password), Logs, About (version, updates, source code, licences, report a problem). Rows have a short title and one short line; the longer explanation is behind their (i) icon.
+- **Settings:** General (language, theme, dynamic colour, show exit, screenshots), Connection (mode, connect on start, reconnect, "Block internet when disconnected" (a row that opens Android's VPN settings), split tunnelling), Advanced (speed test servers, data per speed test, local proxy port and password), Logs, About (version, updates, source code, licences, report a problem). Rows have a short title and one short line; the longer explanation is behind their (i) icon.
 - **Automation (Settings):** "connect automatically" (Android: after the phone starts, only if the VPN permission was granted before;
   Windows: when PTunnel starts), "reconnect after a network change" (sessions redialled at once and again after 4, 8, 16, 32, 60 s while
   none is up; the VPN interface stays up, so traffic is dropped, not leaked), the "Block internet when disconnected" row that opens Android's VPN settings, and
@@ -89,8 +92,10 @@ Cloudflare, SOCKS5) are kept.
 
 ## Subscriptions
 
-A subscription is a URL that lists servers, the way v2rayNG and Hiddify use them (a 3x-ui panel's sub URL works too). Format and
-parsing: `docs/subscriptions.md` in the hstun repository (`internal/sub`).
+A subscription is a URL that lists hstun servers (one line per path). PTunnel only runs hstun: a subscription with any other kind of link
+(vless://, vmess://, trojan://, ss://, JSON configs) is refused with "This subscription has links PTunnel can't use. Ask for the PTunnel
+(hstun) link." (a typed `ForeignSubscriptionException`; in the add sheet it is the error under the field, on a refresh it is the
+subscription's last error and the old servers stay). Format and parsing: `docs/subscriptions.md` in the hstun repository (`internal/sub`).
 
 - **Add:** the "+" sheet (typed, pasted, a QR scan on Android or a picture of the QR on Windows), or a
   `ptunnel://import/<url-encoded URL>` or `ptunnel://import?url=<url-encoded URL>` link (Android intent filter), which only fills the
@@ -103,14 +108,12 @@ parsing: `docs/subscriptions.md` in the hstun repository (`internal/sub`).
   removed. A profile that is connected when its entry disappears stays, marked "stale", and the first refresh after it was disconnected
   removes it. Profiles added by hand and those of other subscriptions are never touched. Deleting a subscription deletes its servers
   (the connected one stays as a normal profile).
-- **Xray entries** (vless, vmess, trojan, ss, JSON configs) are stored as profiles of kind `xray` and run on the embedded Xray core
-  (see "VLESS, VMess, Trojan, Shadowsocks" below); hysteria2, tuic and options the core cannot run stay greyed out ("not supported")
-  and are skipped by the tests, the speed tests and "connect to the fastest".
 - **Updates:** when the app starts, then by interval (the provider's `Profile-Update-Interval`, else 12 h; at least 1 h). Android also
   runs one periodic `JobScheduler` job (network connected, persisted over reboots; the platform API instead of WorkManager, which
   is not a dependency of the app) at the shortest interval of the subscriptions with auto update on; Windows checks every 15 minutes
   while the app runs. The fetch goes through the tunnel when it is up, else direct. A failed refresh keeps the servers and shows
   the error; it is retried after 30 minutes at the earliest.
+- **Saved profiles of other kinds:** profiles of kind `xray` saved by 0.9.x are dropped when the profile list is loaded (one line in the log).
 - **Storage:** subscriptions are saved with the profiles, encrypted the same way (Keystore on Android, DPAPI on Windows), because the
   URL can hold a panel token. The screens show only the host, and Android blocks screenshots of the Subscriptions screen unless
   "Allow screenshots" is on.
@@ -120,7 +123,7 @@ parsing: `docs/subscriptions.md` in the hstun repository (`internal/sub`).
 Pool mode (off by default: one server, as before) keeps several servers connected at once, spreads new connections over
 them and moves new connections to another at once when one fails. "Servers connected at once" is 1 to 4 (default 2); the others wait
 and take over when one fails or is clearly slower. It costs more data and battery than one server. The core side is `mobile/pool.go`
-(`mobile/README.md`, "Pool mode"); hstun and VLESS/VMess/Trojan/Shadowsocks servers can be mixed in one pool.
+(`mobile/README.md`, "Pool mode"); a pool is made of hstun servers.
 
 - **Pools** are by exit country, not exit address. Pool mode is switched in Quick settings or Settings > Connection; the pool card at the top of
   Servers shows "N / M active · K down" while connected, the "Top N" size, the source (a country, all servers, the favourites or a subscription;
@@ -136,21 +139,29 @@ Code: `shared/.../data/Pool.kt` (targets, groups, the pool JSON, `connectJson` w
 connect with, `ExitFinder`), `shared/.../core/PoolState.kt` (the core's pool figures), `shared/.../ui/PoolUi.kt`; tests `PoolTest`
 and `PoolRenderTest` in `desktopApp`.
 
-## VLESS, VMess, Trojan, Shadowsocks
+## Several paths to one server
 
-Besides hstun exits, a profile can be a **VLESS, VMess, Trojan or Shadowsocks** server: from a subscription (3x-ui and others), or one link
-pasted, scanned (QR) or shared into the Import screen (`vless://`, `vmess://`, `trojan://`, `ss://`, also one 3x-ui JSON entry). The Go core
-runs it with the embedded Xray core (`internal/xlink`, `internal/xrun`; see `docs/subscriptions.md` for the link forms and what is not
-supported) as the upstream of the VPN mode, the proxy mode and the DNS answers, the same as for an hstun exit.
+A subscription can list the same server and user several times, each line a **path**: another carrier (ws, http, chunk), another server
+address (direct or a Cloudflare hostname) or other edge addresses. The core gives every line a `group` (`pair.Code.GroupID`: a hash of the
+secret and the user token), the profile keeps it, and `groupServers` (`shared/.../data/Paths.kt`) groups the profiles with the same group and
+subscription.
 
-- **Server list:** a protocol badge (VLESS, VMess, Trojan, SS) and the transport with its security (`ws+tls`, `tcp+reality`, `grpc+tls`) in
-  place of the carrier; ping, speed test, favourites, sorting and "connect to the fastest" work for both kinds together. The ping is an HTTPS
-  request to `gstatic.com/generate_204` through the server, the speed test uses Cloudflare's speed endpoints (so, unlike an hstun exit's probe
-  streams, it needs Cloudflare to be reachable through that server).
-- **Settings > Connection > "Iran sites direct"** (default on): Iranian addresses and `.ir` names skip the proxy.
-- **Edit:** name, UDP, QUIC and DNS only (the mode is app-wide); the carrier, edge addresses, fingerprint and padding belong to hstun exits. The home screen's
-  "test the path" is hstun-only.
-- **Size:** the Xray core adds about 27 MB to the native library of each ABI (about 9 MB compressed), measured with a plain `go build` of the core for android/arm64.
+- **List:** a group with several paths is one row, "Helsinki · 3 paths" (the name is what the paths' names share), with the path a connect would
+  use under it and that path's ping and speed; the arrow expands the paths (carrier and host, ping, speed). A group with one path looks like
+  any server.
+- **Best path:** `rankPaths`: the lowest ping that passed, pings in the same 10 ms step ordered by download speed, then the saved order. Tapping
+  the row connects with the pinned path, else the best one (`Store.chooseGroup`).
+- **Pin:** tapping a path pins it (`Store.choosePath`, `pinnedPaths` in the settings); the app never switches away from a pinned path. The row's menu
+  has "Choose the path automatically" to unpin.
+- **Automatic switch** (`PathFailover`, called by `CoreState` on every status change, so it also works with the app in the background; the services
+  and the desktop `Tunnel` set `Switcher.fallback` to restart the tunnel): if the first connect fails, or the session drops and does not come back
+  within 15 s, the tunnel restarts on the next best path that was not tried yet (`Store.switchPath`, log line "Switched to http path"). Each path is
+  tried once per outage; when all were tried it waits for a connect or the user. Unit-tested in `PathsTest`.
+
+## Pool mode in this version
+
+The pool code stays but is hidden: `Features.POOL` (`shared/.../data/Features.kt`) is `false`, which removes the pool rows from Quick settings and
+Settings, the pool card on Servers and Home, and makes a connect ignore a saved pool mode. `PoolTest` and `PoolRenderTest` switch it on.
 
 ## Build
 

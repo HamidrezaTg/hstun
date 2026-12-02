@@ -52,15 +52,13 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** A pair code body like the installer writes it (base64 of key=value lines). */
-private fun body(server: String, connect: String = ""): String =
-    Base64.getEncoder().encodeToString("server=$server\ncarrier=chunk\nws_path=\nhttp_path=\ntls=system\nspki=\nsecret=${"ab".repeat(32)}\n${if (connect.isEmpty()) "" else "connect=$connect\n"}".toByteArray())
+private fun body(server: String, connect: String = "", carrier: String = "chunk"): String =
+    Base64.getEncoder().encodeToString("server=$server\ncarrier=$carrier\nws_path=\nhttp_path=\ntls=system\nspki=\nsecret=${"ab".repeat(32)}\n${if (connect.isEmpty()) "" else "connect=$connect\n"}".toByteArray())
 
-private fun pairCode(server: String, connect: String = "") = "hstun-pair:" + body(server, connect)
+private fun pairCode(server: String, connect: String = "", carrier: String = "chunk") = "hstun-pair:" + body(server, connect, carrier)
 
-private fun hstun(server: String, name: String, connect: String = "") =
-    SubEntry("hstun", shareLine(pairCode(server, connect), name), name, "hstun:$server|chunk|-")
-
-private fun xray(host: String, name: String) = SubEntry("xray", "vless://u@$host:443#$name", name, "vless://u@$host:443")
+private fun hstun(server: String, name: String, connect: String = "", carrier: String = "chunk", group: String = "") =
+    SubEntry(shareLine(pairCode(server, connect, carrier), name), name, "hstun:$server|$carrier|-", group)
 
 class SubsLogicTest {
     @Test
@@ -114,16 +112,23 @@ class SubsLogicTest {
     @Test
     fun parsesTheCoresAnswer() {
         val o = requireObject(
-            """{"entries":[{"kind":"hstun","raw":"hstun://x","name":"A","key":"k1"},{"kind":"xray","raw":"vless://u@h:1","name":"","key":"k2"},{"kind":"hstun","raw":"","name":"","key":"k3"}],
+            """{"entries":[{"kind":"hstun","raw":"hstun://x","name":"A","key":"k1","group":"g1"},{"kind":"hstun","raw":"hstun://y","name":"","key":"k2"},{"kind":"hstun","raw":"","name":"","key":"k3"}],
                 "skipped":2,"title":"T","interval_s":43200,"userinfo":{"upload":1,"download":2,"total":10,"expire":99}}""",
         )
         val r = parseSubResult(o)
         assertEquals(listOf("k1", "k2"), r.entries.map { it.key }) // an entry without a line is dropped
         assertEquals(SubResult(r.entries, 2, "T", 43200, SubUserinfo(1, 2, 10, 99)), r)
+        assertEquals("g1", r.entries[0].group)
+        assertEquals("", r.entries[1].group)
         assertNull(parseSubResult(requireObject("""{"entries":[]}""")).userinfo)
         assertNull(parseSubResult(requireObject("""{"entries":[],"userinfo":null}""")).userinfo)
         val e = assertFailsWithMessage { parseSubResult(requireObject("""{"error":"sub: HTTP 403"}""")) }
         assertEquals("sub: HTTP 403", e)
+        // a subscription with links PTunnel cannot use is refused as a whole, with the short message
+        S.impl = XmlStrings(Locale.ENGLISH)
+        val refused = runCatching { parseSubResult(requireObject("""{"error":"sub: the subscription has 2 link(s) PTunnel can't use (json, vless)","foreign":2}""")) }.exceptionOrNull()
+        assertTrue(refused is org.ptunnel.shared.data.ForeignSubscriptionException, "$refused")
+        assertEquals("This subscription has links PTunnel can't use. Ask for the PTunnel (hstun) link.", refused?.message)
     }
 
     private fun assertFailsWithMessage(f: () -> Unit): String? = try { f(); null } catch (e: IllegalStateException) { e.message }
@@ -186,7 +191,7 @@ class SubsLogicTest {
         val sub = Subscription(id = "sub1", url = "https://a.b")
         val manual = Profile(id = "manual", name = "mine", code = pairCode("m.example:443"), server = "m.example:443")
         val other = Profile(id = "other", name = "x", code = "c", server = "o:1", subId = "sub2", subKey = "k")
-        val first = mergeSub(listOf(manual, other), sub, listOf(hstun("a.example:443", "A"), hstun("b.example:443", "B"), xray("x.example", "X")), null)
+        val first = mergeSub(listOf(manual, other), sub, listOf(hstun("a.example:443", "A"), hstun("b.example:443", "B"), hstun("x.example:443", "X", group = "gx")), null)
         assertEquals(3, first.added)
         assertEquals(5, first.profiles.size)
         assertEquals(listOf("manual", "other"), first.profiles.take(2).map { it.id }) // others untouched and first
@@ -194,11 +199,9 @@ class SubsLogicTest {
         assertEquals(listOf("A", "B", "X"), listOf(a.name, b.name, x.name))
         assertEquals("a.example:443", a.server)
         assertEquals(pairCode("a.example:443"), a.code) // the line is stored as the pair code
-        assertEquals("hstun", a.kind)
-        assertTrue(a.supported && x.supported) // a VLESS entry runs on the embedded Xray core
-        assertEquals("VLESS", x.xray?.protocol)
+        assertEquals("gx", x.group) // the group of the entry goes on the profile
         assertEquals("x.example:443", x.server)
-        assertEquals("vless://u@x.example:443#X", x.code)
+        assertEquals(pairCode("x.example:443"), x.code)
         assertTrue(first.profiles.drop(2).all { it.subId == "sub1" && it.subKey.isNotEmpty() && it.name == it.subName })
 
         // second refresh: A renamed by the provider and gets new edge IPs; B renamed by the user; X gone; C new
@@ -286,14 +289,12 @@ class SubsLogicTest {
         assertEquals(s, Subscription.fromJson(s.toJson()))
         assertEquals(Subscription(id = "i", url = "u"), Subscription.fromJson(requireObject("""{"id":"i","url":"u"}""")))
         assertEquals(1, Subscription.fromJson(requireObject("""{"id":"i","url":"u","intervalHours":0}""")).intervalHours)
-        val p = Profile(id = "p", name = "n", code = "hstun-pair:x", server = "a:1", subId = "s", subKey = "k", subName = "sn", kind = "xray", stale = true)
+        val p = Profile(id = "p", name = "n", code = "hstun-pair:x", server = "a:1", subId = "s", subKey = "k", subName = "sn", group = "g1", stale = true)
         assertEquals(p, Profile.fromJson(p.toJson()))
         // a profile added by hand writes none of the new keys, and an old one reads without them
         val plain = Profile(id = "p", name = "n", code = "c").toJson()
-        assertTrue(listOf("subId", "subKey", "subName", "kind", "stale").none { plain.containsKey(it) })
-        val old = Profile.fromJson(plain)
-        assertEquals("hstun", old.kind)
-        assertTrue(old.supported)
+        assertTrue(listOf("subId", "subKey", "subName", "group", "stale").none { plain.containsKey(it) })
+        assertEquals("", Profile.fromJson(plain).group)
     }
 
     @Test
@@ -308,20 +309,15 @@ class SubsLogicTest {
     }
 
     @Test
-    fun anUnsupportedProfileIsNeverTheOneToConnect() {
-        Store.load(FileBackend(Files.createTempDirectory("ptunnel-sel").toFile()))
-        // a kind the embedded core cannot run (Hysteria): kept, never connected to
-        val x = Profile(id = "xr-${System.nanoTime()}", name = "x", code = "hysteria2://pw@h:1", kind = "xray")
-        val h = Profile(id = "hs-${System.nanoTime()}", name = "h", code = pairCode("h.example:443"), server = "h.example:443")
-        Store.upsert(x)
-        Store.upsert(h)
-        Store.select(x.id)
-        assertTrue(Store.selectedProfile()?.supported == true)
-        assertTrue(!x.supported)
-        Store.choose(x.id)
-        assertEquals(x.id, Store.selected.value) // not changed by choose: it is not usable
-        Store.delete(x.id)
-        Store.delete(h.id)
+    fun savedXrayProfilesAreDroppedOnLoad() {
+        val hs = Profile(id = "h", name = "h", code = pairCode("h.example:443"), server = "h.example:443", group = "g").toJson()
+        val xr = buildJsonObject {
+            put("id", "x"); put("name", "x"); put("code", "vless://u@h:443"); put("server", "h:443"); put("kind", "xray")
+        }
+        val (list, dropped) = org.ptunnel.shared.data.parseProfiles(JsonArray(listOf(xr, hs, xr)).toString())
+        assertEquals(listOf("h"), list.map { it.id })
+        assertEquals(2, dropped)
+        assertEquals(0, org.ptunnel.shared.data.parseProfiles("[]").second)
     }
 }
 
@@ -342,7 +338,7 @@ class SubRefresherTest {
     }
 
     private fun answer(vararg e: SubEntry, title: String = "Panel", interval: Int = 21600): JsonObject = buildJsonObject {
-        put("entries", JsonArray(e.map { x -> buildJsonObject { put("kind", x.kind); put("raw", x.raw); put("name", x.name); put("key", x.key) } }))
+        put("entries", JsonArray(e.map { x -> buildJsonObject { put("kind", "hstun"); put("raw", x.raw); put("name", x.name); put("key", x.key); put("group", x.group) } }))
         put("skipped", 0); put("title", title); put("interval_s", interval)
         put("userinfo", buildJsonObject { put("upload", 10); put("download", 20); put("total", 100); put("expire", 1_767_225_600) })
     }
@@ -361,7 +357,14 @@ class SubRefresherTest {
         assertEquals("sub: HTTP 403", SubRefresher.add(pf, url))
         assertTrue(Subs.subs.value.none { it.url == url })
 
-        core.answer = answer(hstun("a.example:443", "A"), xray("x.example", "X"))
+        // links PTunnel cannot use: the subscription is refused as a whole and nothing is saved
+        core.answer = JsonObject(mapOf("error" to JsonPrimitive("sub: foreign"), "foreign" to JsonPrimitive(2)))
+        assertEquals("This subscription has links PTunnel can't use. Ask for the PTunnel (hstun) link.", SubRefresher.add(pf, url))
+        assertTrue(Subs.subs.value.none { it.url == url })
+        val preview = SubRefresher.preview(pf, url)
+        assertTrue(preview.isFailure && preview.exceptionOrNull() is org.ptunnel.shared.data.ForeignSubscriptionException)
+
+        core.answer = answer(hstun("a.example:443", "A"), hstun("x.example:443", "X"))
         assertNull(SubRefresher.add(pf, url))
         assertEquals(url, core.asked)
         val sub = Subs.subs.value.single { it.url == url }
@@ -371,7 +374,7 @@ class SubRefresherTest {
         assertEquals(1_800_000_000_000L, sub.lastUpdateMs)
         assertTrue(SubRefresher.add(pf, url)!!.isNotEmpty()) // the same link twice
         var mine = Store.profiles.value.filter { it.subId == sub.id }
-        assertEquals(listOf("hstun", "xray"), mine.map { it.kind })
+        assertEquals(listOf("A", "X"), mine.map { it.name })
         val a = mine[0]
 
         // a refresh that fails keeps the servers and says why
@@ -381,8 +384,16 @@ class SubRefresherTest {
         assertEquals(2, Store.profiles.value.count { it.subId == sub.id })
         assertEquals(100L, Subs.get(sub.id)!!.total)
 
+        // the provider suddenly lists links PTunnel cannot use: the old servers stay and the refusal is the subscription's last error
+        core.answer = JsonObject(mapOf("error" to JsonPrimitive("sub: foreign"), "foreign" to JsonPrimitive(1)))
+        assertEquals("This subscription has links PTunnel can't use. Ask for the PTunnel (hstun) link.", SubRefresher.refresh(pf, sub.id))
+        assertEquals(sub.title, Subs.get(sub.id)!!.title)
+        assertTrue(Subs.get(sub.id)!!.lastError.startsWith("This subscription has links"))
+        assertEquals(2, Store.profiles.value.count { it.subId == sub.id })
+        assertEquals(100L, Subs.get(sub.id)!!.total)
+
         // the provider drops A; A is in use, so it stays marked until it is free
-        core.answer = answer(xray("x.example", "X"))
+        core.answer = answer(hstun("x.example:443", "X"))
         CoreState.setPhase(Phase.CONNECTING, a.id)
         AppState.vpnAlive.value = true
         try {
@@ -394,7 +405,7 @@ class SubRefresherTest {
         }
         assertNull(SubRefresher.refresh(pf, sub.id))
         mine = Store.profiles.value.filter { it.subId == sub.id }
-        assertEquals(listOf("xray"), mine.map { it.kind })
+        assertEquals(listOf("X"), mine.map { it.name })
         assertEquals("", Subs.get(sub.id)!!.lastError)
 
         // only due subscriptions are refreshed in the background (the other tests' subscriptions are switched off for this)

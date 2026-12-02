@@ -28,12 +28,6 @@ object DesktopCore : CoreApi {
         return o
     }
 
-    override fun parseLink(link: String): JsonObject {
-        val o = requireObject(s(lib.ptn_parse_link(link)))
-        o.str("error").takeIf { it.isNotEmpty() }?.let { throw IllegalArgumentException(it) }
-        return o
-    }
-
     override fun probeSummary(profileJson: String, carrier: String): JsonObject {
         val raw = runCatching { s(lib.ptn_probe(profileJson, carrier)) }
             .getOrElse { errorObject(it.message ?: "probe failed").toString() }

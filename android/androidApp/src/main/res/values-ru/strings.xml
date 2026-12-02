@@ -172,10 +172,8 @@
     <string name="auto_connect_hint">После запуска телефона. Разрешение VPN должно быть выдано заранее (один раз подключитесь из приложения); без него при запуске ничего не произойдёт.</string>
     <string name="auto_reconnect">Переподключаться автоматически</string>
     <string name="auto_reconnect_hint">Когда Wi-Fi или мобильный интернет меняется или возвращается, туннель сразу подключается заново и продолжает попытки со всё более длинными паузами (от 4 с до 60 с). В режиме VPN трафик всё это время блокируется и никогда не уходит мимо туннеля.</string>
-    <string name="iran_direct">Иранские сайты напрямую</string>
-    <string name="iran_direct_hint">Для серверов VLESS, VMess, Trojan и Shadowsocks: иранские сайты и адреса (.ir) идут напрямую, минуя прокси. Это быстрее и не расходует ваш трафик.</string>
     <string name="kill_switch">Блокировать интернет без подключения</string>
-    <string name="kill_switch_hint">Android может блокировать весь трафик, когда VPN не работает, в том числе до запуска PTunnel. Откройте настройки VPN, нажмите на шестерёнку рядом с PTunnel и включите «Постоянная VPN» и «Блокировать подключения без VPN».</string>
+    <string name="kill_switch_hint">«Всегда включённая VPN» Android вместе с «Блокировать подключения без VPN» заставляет Android блокировать весь трафик, пока туннель PTunnel не работает: после смены сети, обрыва сервера или закрытия приложения. Так приложения ничего не отправляют мимо туннеля. PTunnel не может сделать это сам: кнопка открывает настройки VPN Android, где нужно нажать шестерёнку рядом с PTunnel и включить оба параметра.</string>
     <string name="kill_switch_open">Открыть</string>
     <string name="notif_switch">Переключить</string>
     <string name="apps_show_system">Показывать системные приложения</string>
@@ -194,7 +192,7 @@
     <string name="ob_body_2">Попросите у того, кто управляет вашим сервером, код сопряжения (он начинается с hstun-pair:). Отсканируйте его, вставьте или откройте из файла.</string>
     <string name="ob_title_3">Разрешите подключение</string>
     <string name="ob_body_3">Android один раз попросит разрешить PTunnel настроить VPN и показывать уведомление. Пока ничего не включается.</string>
-    <string name="speed_test_all">Тест скорости всех</string>
+    <string name="speed_test_all">Тест скорости</string>
     <string name="speed_test_one">Тест скорости</string>
     <string name="sort_speed">Скорость</string>
     <string name="sort_ping">Пинг</string>
@@ -223,7 +221,6 @@
     <string name="sub_err_duplicate">Эта подписка уже добавлена.</string>
     <string name="sub_err_unknown">Не удалось обновить.</string>
     <string name="servers_manual">Мои серверы</string>
-    <string name="xray_unsupported_snack">Этот тип сервера пока не поддерживается в этой версии.</string>
     <string name="share_copy_line">Копировать как строку hstun://</string>
     <string name="share_line_hint">Строка hstun:// — тот же ключ в виде, который может содержать подписка. Храните её в секрете, как и код.</string>
     <string name="pool_mode">Режим пула</string>
@@ -248,9 +245,6 @@
     <string name="settings_general">Общие</string>
     <string name="mode_info">VPN направляет все приложения через туннель. Прокси открывает на этом устройстве SOCKS5-прокси для приложений, которые его поддерживают.</string>
     <string name="split_hint">Выберите, какие приложения используют туннель в режиме VPN. Действует для всех серверов.</string>
-    <string name="ping_url">Адрес для проверки пинга</string>
-    <string name="ping_url_hint">Страница, которую проверка пинга загружает через каждый сервер (VLESS, VMess, Trojan, Shadowsocks). По умолчанию: https://www.gstatic.com/generate_204. Выберите небольшую страницу, которая всегда отвечает.</string>
-    <string name="ping_url_bad">Это не веб-адрес</string>
     <string name="proxy_port_bad">От 1024 до 65535</string>
     <string name="version_is">Версия %1$s</string>
     <string name="source_code">Исходный код</string>
@@ -277,5 +271,23 @@
     <string name="add_found_servers">Серверов: %1$d</string>
     <string name="add_unknown">Пока ничего не распознано.</string>
     <string name="add_already">Уже добавлено.</string>
-    <string name="xray_unsupported_short">Не поддерживается</string>
+    <string name="speed_test_again">Проверить снова</string>
+    <string name="sub_err_foreign">В этой подписке есть ссылки, которые PTunnel не может использовать. Запросите ссылку PTunnel (hstun).</string>
+    <string name="paths_title">%1$s · путей: %2$d</string>
+    <string name="paths_show">Показать пути</string>
+    <string name="paths_hide">Скрыть пути</string>
+    <string name="path_pinned">Закреплён</string>
+    <string name="path_auto">Выбирать путь автоматически</string>
+    <string name="path_switched">Переключено на путь %1$s</string>
+    <string name="latency_test_paths">Пинг путей</string>
+    <string name="speed_test_paths">Тест скорости путей</string>
+    <string name="speed_servers">Серверов в тесте скорости</string>
+    <string name="speed_servers_hint">Тест скорости проверяет столько путей: с самым низким пингом из ответивших (от 1 до 20). Пути, проверенные за последние 48 часов, пропускаются; «Проверить снова» измеряет и их.</string>
+    <string name="speed_servers_bad">Введите число от 1 до 20</string>
+    <string name="speed_data">Данных на тест скорости</string>
+    <string name="speed_data_hint">Сколько данных один путь расходует в тесте скорости (загрузка и отдача вместе). Меньше — экономия трафика, больше — точнее для быстрых каналов.</string>
+    <string name="speed_data_mb">%1$d MB</string>
+    <string name="speed_nothing">Нечего проверять.</string>
+    <string name="speed_down">Загрузка</string>
+    <string name="speed_up">Отдача</string>
 </resources>

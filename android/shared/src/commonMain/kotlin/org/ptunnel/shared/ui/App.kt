@@ -200,12 +200,12 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
                 Screen.About -> AboutScreen(m, go = go)
                 Screen.Licenses -> LicensesScreen(m)
                 is Screen.ShareProfile -> ShareProfileScreen(m, target.id)
-                Screen.Settings -> SettingsScreen(m, go = go, killSwitch = slots.killSwitch)
+                Screen.Settings -> SettingsScreen(m, go = go)
                 is Screen.SettingsPage -> when (target.section) {
                     SettingsSection.GENERAL -> GeneralSettings(m, slots.dynamicColorSupported, slots.screenshotOption, slots.settingsExtras)
                     SettingsSection.CONNECTION -> ConnectionSettings(
                         m, autoConnectHint = slots.autoConnectHint?.invoke() ?: str("auto_connect_hint"), modeInfo = slots.modeInfo?.invoke(),
-                        extras = { slots.connectionExtras(go) },
+                        killSwitch = slots.killSwitch, extras = { slots.connectionExtras(go) },
                     )
                     SettingsSection.ADVANCED -> AdvancedSettings(m)
                 }

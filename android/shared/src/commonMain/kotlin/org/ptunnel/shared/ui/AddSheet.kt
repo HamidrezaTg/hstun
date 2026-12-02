@@ -58,8 +58,8 @@ fun AddSheet(initial: String, sources: @Composable (add: (String) -> Unit) -> Un
 private class PendingSub(val url: String, val result: SubResult)
 
 /**
- * One input for everything: a subscription link, an hstun pair code or hstun:// line, vless://, vmess://, trojan:// or ss:// links,
- * several of them (one per line), a base64 blob, or a 3x-ui entry. What the text holds is shown as it is typed; "Add" adds the
+ * One input for everything: a subscription link, an hstun pair code or hstun:// line, several of them (one per line), or a base64
+ * blob. A subscription with links PTunnel cannot use (vless://, ...) is refused with a message. What the text holds is shown as it is typed; "Add" adds the
  * servers at once and, for a subscription, first downloads it and asks with its title and server count.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -119,7 +119,7 @@ fun AddSheetContent(initial: String, sources: @Composable (add: (String) -> Unit
         if (p != null) {
             Text(str("sub_add"), style = MaterialTheme.typography.titleMedium)
             Text(p.result.title.ifBlank { urlHost(p.url) }, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(str("sub_servers", p.result.entries.size), style = MaterialTheme.typography.bodyLarge)
+            Text(str("sub_servers", p.result.entries.map { it.group.ifEmpty { it.key } }.distinct().size), style = MaterialTheme.typography.bodyLarge)
             p.result.userinfo?.let { u ->
                 if (u.total > 0) Text(ltr(str("sub_usage", formatBytes(u.upload + u.download), formatBytes(u.total))), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (u.expire > 0) Text(str("sub_expires", ltr(formatDate(u.expire))), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

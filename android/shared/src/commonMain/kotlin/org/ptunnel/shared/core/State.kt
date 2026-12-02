@@ -2,6 +2,7 @@ package org.ptunnel.shared.core
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.ptunnel.shared.data.PathFailover
 import org.ptunnel.shared.data.Traffic
 import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.bool
@@ -78,6 +79,12 @@ object AppState {
  */
 object Switcher {
     var restart: ((Profile) -> Unit)? = null
+
+    /**
+     * Restarts the tunnel on a profile without the screen (the services set it): used by the automatic switch to another path of
+     * a server, which also has to work while the app is in the background. Preferred over [restart] there.
+     */
+    var fallback: ((Profile) -> Unit)? = null
 }
 
 /**
@@ -120,6 +127,7 @@ object CoreState {
             }
             else -> {}
         }
+        PathFailover.onStatus(_status.value)
     }
 
     /** Marks a switch to the profile called [name] (null clears it). */
@@ -150,5 +158,6 @@ object CoreState {
         )
         _status.value.pool?.let { PoolState.learnExits(it) }
         if (o.containsKey("bytes_down")) Traffic.onStats(o.long("bytes_down"), o.long("bytes_up"))
+        PathFailover.onStatus(_status.value)
     }
 }

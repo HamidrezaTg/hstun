@@ -67,8 +67,8 @@ fun ageParts(deltaMs: Long): Pair<String, Int> {
 
 /** The speed results of the profiles: the saved ones (in the settings) with this process's running and failed tests on top. */
 object Speeds {
-    /** A measurement older than this is measured again before "connect to the fastest" trusts it. */
-    const val FRESH_MS = 30 * 60_000L
+    /** A speed result younger than this is reused: the speed test skips that path ("Test again" measures it anyway). */
+    const val FRESH_MS = 48 * 3_600_000L
 
     private val _live = MutableStateFlow<Map<String, SpeedResult>>(emptyMap())
 
