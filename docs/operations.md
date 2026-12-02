@@ -18,6 +18,7 @@
 | `hstun-ctl rotate-secret` | new secret without downtime, see below |
 | `hstun-ctl show-join [--no-secret]` | the pair code for an entry (contains the secret); `--no-secret` prints the join string without it |
 | `hstun-ctl show-secret` | the exit's secret |
+| `hstun-ctl path list\|add\|remove\|reset` / `user lines NAME` | the public paths of an exit and one `hstun://` line per path and carrier for a user, see below and [share-paths.md](share-paths.md) |
 | `hstun-ctl backup [FILE]` | one private `.tar.gz` with every instance: settings, secrets, certificates, units |
 | `hstun-ctl restore FILE [--test]` | check a backup (`--test`), or restore it |
 | `hstun-ctl adopt [--dry-run] [--unit U]` / `forget` | bring a hand-installed setup under `hstun-ctl`, or stop managing it |
@@ -152,6 +153,26 @@ Keep `users-revoked` in place: since 0.9.1 an exit whose `users_revoked_file` is
 are not affected. The journal says `users_revoked_file is missing or unreadable` once when it happens and `readable again` when it
 is back. A list that does not parse keeps the last good one (logged). To recreate an empty list:
 `printf '# revoked user ids\n' >/etc/hstun/users-revoked && chown hstunsvc:hstunsvc /etc/hstun/users-revoked && chmod 0600 /etc/hstun/users-revoked`.
+
+### Every way to reach the exit in one subscription
+
+An exit can be reached by more than one road: its own domain (ws, http), a Cloudflare hostname (chunk), a second port. `hstun-ctl` keeps
+the list of those public paths in `install.conf` (`SHARE_PATHS`; empty means "the default derived from this install") and prints, for one
+user, one `hstun://` line per path and carrier. The PTunnel app groups the lines of one user and exit into one server with several paths and
+picks the best, so one subscription is enough.
+
+```
+hstun-ctl path list
+hstun-ctl path add cf cf.example.org:443 --carriers chunk --connect 104.16.0.1:443,104.21.43.22:443 --label CF
+hstun-ctl user lines ali-phone --label Helsinki            # one line per path and carrier, private
+hstun-ctl user lines ali-phone --json --path cf            # machine form for hsub user set-hstun --file -
+hstun-ctl user add ali-tablet --lines                      # create a user and print all its lines at once
+```
+
+`user lines` reads the user from `users.tsv` and derives the same key `user add` printed (`hstun userkey -id`): nothing new is created and
+the output is the same every time. The lines hold the user's key; the command warns on stderr and prints only the lines on stdout. `path add`
+backs up `install.conf` and needs no restart. Details, examples and the hand-off to hsub: [share-paths.md](share-paths.md). `hstun pair-info LINE`
+decodes a line without printing any secret.
 
 Before you hand codes to people you do not know: the exit's IP then carries their traffic (abuse reports, blocklists, the law where the exit
 runs), and the speed limit per user is the only fairness control. Keep the per-user `--mbit` and `--expires` short at first.
