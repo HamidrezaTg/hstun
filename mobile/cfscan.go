@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net"
-	"net/netip"
 	"strings"
 	"time"
 
@@ -70,26 +69,6 @@ func (e *modeError) Error() string { return "CFScan: mode must be check, scan or
 
 // cfCheck says whether a path goes through Cloudflare.
 func cfCheck(ctx context.Context, server string, edges []string, resolver *net.Resolver) map[string]any {
-	if len(edges) > 0 {
-		return map[string]any{"cloudflare": true, "reason": "edges"}
-	}
-	host, _, err := net.SplitHostPort(server)
-	if err != nil {
-		host = server
-	}
-	if a, err := netip.ParseAddr(host); err == nil {
-		return map[string]any{"cloudflare": cfedge.Contains(a), "reason": ""}
-	}
-	if resolver == nil {
-		resolver = net.DefaultResolver
-	}
-	ips, err := resolver.LookupNetIP(ctx, "ip4", host)
-	if err == nil {
-		for _, ip := range ips {
-			if cfedge.Contains(ip) {
-				return map[string]any{"cloudflare": true, "reason": "dns"}
-			}
-		}
-	}
-	return map[string]any{"cloudflare": false, "reason": ""}
+	cf, reason := cfedge.Check(ctx, server, edges, resolver)
+	return map[string]any{"cloudflare": cf, "reason": reason}
 }

@@ -231,3 +231,30 @@ func Run(ctx context.Context, scan Scanner, own, stored []string, o Options) (Re
 	}
 	return res, ctx.Err()
 }
+
+// Check says whether a path goes through Cloudflare: true (reason "edges") when it lists connect edges, or (reason "dns") when the
+// server's host name resolves to an address in Cloudflare's published ranges; an IP literal is looked up in the ranges directly.
+func Check(ctx context.Context, server string, edges []string, resolver *net.Resolver) (cloudflare bool, reason string) {
+	if len(edges) > 0 {
+		return true, "edges"
+	}
+	host, _, err := net.SplitHostPort(server)
+	if err != nil {
+		host = server
+	}
+	if a, err := netip.ParseAddr(host); err == nil {
+		return Contains(a), ""
+	}
+	if resolver == nil {
+		resolver = net.DefaultResolver
+	}
+	ips, err := resolver.LookupNetIP(ctx, "ip4", host)
+	if err == nil {
+		for _, ip := range ips {
+			if Contains(ip) {
+				return true, "dns"
+			}
+		}
+	}
+	return false, ""
+}
