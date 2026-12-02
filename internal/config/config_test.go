@@ -481,3 +481,17 @@ func TestSocksCredentialsGoTogether(t *testing.T) {
 		}
 	}
 }
+
+func TestServerCFProbeKeys(t *testing.T) {
+	srv := "[server]\nrole=\"exit\"\nlisten=\"127.0.0.1:0\"\ntls_cert=\"c\"\ntls_key=\"k\"\ncarriers=[\"http\"]\nsecret_files=[\"s\"]\n"
+	f, err := LoadServer(write(t, srv+"cfprobe=true\ncfprobe_key_file=\"/x/probe.key\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.Server.CFProbe || f.Server.CFProbeKeyFile != "/x/probe.key" {
+		t.Errorf("cfprobe keys not read: %+v", f.Server)
+	}
+	if f, _ = LoadServer(write(t, srv)); f.Server.CFProbe {
+		t.Error("cfprobe must default to off")
+	}
+}
