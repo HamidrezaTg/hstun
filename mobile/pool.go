@@ -22,8 +22,8 @@ import (
 // connected, the others idle (not started, so they cost nothing), sends each new TCP stream or UDP association to the healthy hot
 // member with the fewest active streams, and leaves an existing stream where it is. A member that fails its probes or a burst of
 // dials is marked down and the best idle member takes its place at once; a clearly better idle member (30 % better score twice in
-// a row) replaces the worst hot one, which drains. The pool can be restricted to one exit IP: only members that leave from that
-// address are used, and when none is up the pool says so instead of leaving from another address.
+// a row) replaces the worst hot one, which drains. The pool can be restricted to one exit country: only members whose known exit
+// country is that one are used, and when none is up the pool says so instead of leaving from another country.
 //
 //	"pool": {"hot": 2,                       // 1..4, default 2
 //	         "exit_ip": "",                  // "" = any exit; else only members whose exit address is this one
@@ -36,9 +36,9 @@ import (
 
 // poolSpec is the "pool" object of a profile.
 type poolSpec struct {
-	Hot     int              `json:"hot"`
-	ExitIP  string           `json:"exit_ip"`
-	Members []poolMemberSpec `json:"members"`
+	Hot         int              `json:"hot"`
+	ExitCountry string           `json:"exit_country"`
+	Members     []poolMemberSpec `json:"members"`
 }
 
 type poolMemberSpec struct {
@@ -156,11 +156,11 @@ type pmember struct {
 
 // Pool is an upstream made of several upstreams.
 type Pool struct {
-	hot    int
-	exitIP string // restriction, "" = any
-	hooks  poolHooks
-	tm     poolTimings
-	log    *slog.Logger
+	hot         int
+	exitCountry string // restriction (upper-case ISO code), "" = any
+	hooks       poolHooks
+	tm          poolTimings
+	log         *slog.Logger
 
 	mu      sync.Mutex
 	members []*pmember
@@ -204,10 +204,11 @@ func newPool(spec *poolSpec, _ *profile, log *slog.Logger, h poolHooks, tm poolT
 	if hot < 1 || hot > poolMaxHot {
 		return nil, fmt.Errorf("pool: hot must be 1..%d, got %d", poolMaxHot, hot)
 	}
-	if spec.ExitIP != "" && net.ParseIP(spec.ExitIP) == nil {
-		return nil, fmt.Errorf("pool: exit_ip %q is not an address", spec.ExitIP)
+	cc := strings.ToUpper(strings.TrimSpace(spec.ExitCountry))
+	if cc != "" && (len(cc) != 2 || cc[0] < 'A' || cc[0] > 'Z' || cc[1] < 'A' || cc[1] > 'Z') {
+		return nil, fmt.Errorf("pool: exit_country %q is not a country code", spec.ExitCountry)
 	}
-	pl := &Pool{hot: hot, exitIP: spec.ExitIP, hooks: h, tm: tm, log: log, visible: true}
+	pl := &Pool{hot: hot, exitCountry: cc, hooks: h, tm: tm, log: log, visible: true}
 	seen := map[string]bool{}
 	for i, ms := range spec.Members {
 		if ms.ID == "" {
@@ -225,8 +226,12 @@ func newPool(spec *poolSpec, _ *profile, log *slog.Logger, h poolHooks, tm poolT
 		if mp.isXray() {
 			m.kind = "xray"
 		}
-		if ip := net.ParseIP(strings.TrimSpace(ms.ExitIP)); ip != nil {
-			m.exit = exitInfo{IP: ip.String(), Country: ms.ExitCountry, Code: ms.ExitCode}
+		ip := net.ParseIP(strings.TrimSpace(ms.ExitIP))
+		if code := strings.ToUpper(strings.TrimSpace(ms.ExitCode)); ip != nil || code != "" {
+			m.exit = exitInfo{Country: ms.ExitCountry, Code: code}
+			if ip != nil {
+				m.exit.IP = ip.String()
+			}
 			if ms.ExitAt > 0 {
 				m.exit.At = time.Unix(ms.ExitAt, 0)
 			}
@@ -268,12 +273,12 @@ func (m *pmember) score() float64 {
 	return lat*(1+3*failRate) + pen
 }
 
-// eligible: may this member be used under the pool's exit restriction?
+// eligible: may this member be used under the pool's exit restriction? A member whose exit country is not known is not.
 func (pl *Pool) eligible(m *pmember) bool {
-	if pl.exitIP == "" {
+	if pl.exitCountry == "" {
 		return true
 	}
-	return m.exit.IP == pl.exitIP
+	return strings.EqualFold(m.exit.Code, pl.exitCountry)
 }
 
 // ---- choosing ----
@@ -311,8 +316,8 @@ func (pl *Pool) pick(skip map[*pmember]bool, udp bool) *pmember {
 }
 
 func (pl *Pool) noMemberErr() error {
-	if pl.exitIP != "" {
-		return fmt.Errorf("pool: no server with exit %s is up", pl.exitIP)
+	if pl.exitCountry != "" {
+		return fmt.Errorf("pool: no server with exit in %s is up", pl.exitCountry)
 	}
 	return errPoolDown
 }
@@ -688,7 +693,7 @@ func (pl *Pool) wantExit(m *pmember) bool {
 }
 
 func (pl *Pool) wantExitLocked(m *pmember) bool {
-	stale := m.exit.IP == "" || m.exit.At.IsZero() || time.Since(m.exit.At) > pl.tm.exitTTL
+	stale := m.exit.Code == "" || m.exit.At.IsZero() || time.Since(m.exit.At) > pl.tm.exitTTL
 	return stale && time.Since(m.exitTried) > time.Hour
 }
 
@@ -967,7 +972,7 @@ func (pl *Pool) FillStats(out map[string]any) {
 	var opened, failed, down, up int64
 	hot, starting := 0, 0
 	var members []map[string]any
-	exits := map[string]bool{}
+	exits, codes := map[string]bool{}, map[string]bool{}
 	for _, m := range pl.members {
 		bd, bu := m.baseDown, m.baseUp
 		if m.up != nil {
@@ -985,6 +990,9 @@ func (pl *Pool) FillStats(out map[string]any) {
 			hot++
 			if m.exit.IP != "" {
 				exits[m.exit.IP] = true
+			}
+			if m.exit.Code != "" {
+				codes[m.exit.Code] = true
 			}
 		case mStarting:
 			starting++
@@ -1016,9 +1024,18 @@ func (pl *Pool) FillStats(out map[string]any) {
 		ips = append(ips, ip)
 	}
 	sort.Strings(ips)
+	var ccs []string
+	for c := range codes {
+		ccs = append(ccs, c)
+	}
+	sort.Strings(ccs)
 	exitNow := ""
 	if len(ips) == 1 {
 		exitNow = ips[0]
+	}
+	countryNow := ""
+	if len(ccs) == 1 {
+		countryNow = ccs[0]
 	}
 	var active int64
 	for _, m := range pl.members {
@@ -1037,7 +1054,8 @@ func (pl *Pool) FillStats(out map[string]any) {
 	}
 	out["udp_level"] = lvl
 	out["pool"] = map[string]any{
-		"state": state, "hot_target": pl.hot, "hot": hot, "exit_ip": pl.exitIP, "exit_now": exitNow, "exit_ips": ips,
+		"state": state, "hot_target": pl.hot, "hot": hot, "exit_country": pl.exitCountry, "exit_now": exitNow, "exit_ips": ips,
+		"country_now": countryNow, "exit_codes": ccs,
 		"active": active, "members": members,
 	}
 }

@@ -17,15 +17,15 @@ import (
 
 // poolProfile is a pool profile in proxy mode over members given as JSON profiles. The members' exit lookups are cached
 // (exit_at is now), so the tests need no ipwho.is; the probes go to the local ping page.
-func poolProfile(t *testing.T, proxy, ping string, hot int, exitIP string, members ...map[string]any) string {
+func poolProfile(t *testing.T, proxy, ping string, hot int, country string, members ...map[string]any) string {
 	var ms []map[string]any
 	for _, m := range members {
 		id := m["id"].(string)
 		prof := m["profile"].(map[string]any)
 		prof["ping_url"] = ping
-		ms = append(ms, map[string]any{"id": id, "name": id, "profile": prof, "exit_ip": m["exit_ip"], "exit_at": time.Now().Unix(), "latency_ms": m["ms"]})
+		ms = append(ms, map[string]any{"id": id, "name": id, "profile": prof, "exit_ip": m["exit_ip"], "exit_code": m["exit_code"], "exit_at": time.Now().Unix(), "latency_ms": m["ms"]})
 	}
-	return profileJSON(t, map[string]any{"proxy_listen": proxy, "pool": map[string]any{"hot": hot, "exit_ip": exitIP, "members": ms}})
+	return profileJSON(t, map[string]any{"proxy_listen": proxy, "pool": map[string]any{"hot": hot, "exit_country": country, "members": ms}})
 }
 
 func poolStats(t *testing.T) map[string]any {
@@ -89,9 +89,9 @@ func TestPoolOverTwoHstunExitsAndXrayFailsOver(t *testing.T) {
 	codeB, _ := exitUDPStop(t, false, "")
 	proxy := freePort(t)
 	prof := poolProfile(t, proxy, ping.URL, 2, "",
-		map[string]any{"id": "a", "ms": 10, "exit_ip": "46.0.0.1", "profile": map[string]any{"code": codeA}},
-		map[string]any{"id": "b", "ms": 20, "exit_ip": "46.0.0.1", "profile": map[string]any{"code": codeB}},
-		map[string]any{"id": "x", "ms": 30, "exit_ip": "46.0.0.1", "profile": map[string]any{"xray": xruntest.VLESS(t), "proxy_private": true}})
+		map[string]any{"id": "a", "ms": 10, "exit_ip": "46.0.0.1", "exit_code": "DE", "profile": map[string]any{"code": codeA}},
+		map[string]any{"id": "b", "ms": 20, "exit_ip": "46.0.0.1", "exit_code": "DE", "profile": map[string]any{"code": codeB}},
+		map[string]any{"id": "x", "ms": 30, "exit_ip": "46.0.0.1", "exit_code": "DE", "profile": map[string]any{"xray": xruntest.VLESS(t), "proxy_private": true}})
 	if err := Start(prof, -1, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -185,9 +185,9 @@ func TestPoolExitGroupDownRefuses(t *testing.T) {
 	code, kill := exitUDPStop(t, false, "")
 	other := xruntest.VLESS(t)
 	proxy := freePort(t)
-	prof := poolProfile(t, proxy, ping.URL, 1, "46.0.0.1",
-		map[string]any{"id": "g", "ms": 10, "exit_ip": "46.0.0.1", "profile": map[string]any{"code": code}},
-		map[string]any{"id": "o", "ms": 5, "exit_ip": "95.0.0.9", "profile": map[string]any{"xray": other, "proxy_private": true}})
+	prof := poolProfile(t, proxy, ping.URL, 1, "de",
+		map[string]any{"id": "g", "ms": 10, "exit_ip": "46.0.0.1", "exit_code": "DE", "profile": map[string]any{"code": code}},
+		map[string]any{"id": "o", "ms": 5, "exit_ip": "95.0.0.9", "exit_code": "FI", "profile": map[string]any{"xray": other, "proxy_private": true}})
 	if err := Start(prof, -1, nil); err != nil {
 		t.Fatal(err)
 	}
