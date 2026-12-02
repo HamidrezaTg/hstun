@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -99,8 +100,8 @@ func (t *Tester) down(ctx context.Context, v Variant, n int64) Trial {
 		return drainTracked(resp.Body, n, &got, &lastAt)
 	})
 	tr.Body = got.Load()
-	if !lastAt.t.IsZero() {
-		tr.StallMs = lastAt.t.Sub(start).Milliseconds()
+	if lastAt.has() {
+		tr.StallMs = lastAt.get().Sub(start).Milliseconds()
 	}
 	s.finish(&tr, start)
 	switch {
@@ -119,7 +120,12 @@ func (t *Tester) down(ctx context.Context, v Variant, n int64) Trial {
 	return tr
 }
 
-type atomicTime struct{ t time.Time }
+// atomicTime is a timestamp several goroutines may set and read.
+type atomicTime struct{ ns atomic.Int64 }
+
+func (a *atomicTime) set()           { a.ns.Store(time.Now().UnixNano()) }
+func (a *atomicTime) has() bool      { return a.ns.Load() != 0 }
+func (a *atomicTime) get() time.Time { return time.Unix(0, a.ns.Load()) }
 
 func drainTracked(body io.Reader, want int64, got *int64Counter, at *atomicTime) error {
 	buf := make([]byte, 32<<10)
@@ -127,7 +133,7 @@ func drainTracked(body io.Reader, want int64, got *int64Counter, at *atomicTime)
 		n, err := body.Read(buf)
 		if n > 0 {
 			got.Add(int64(n))
-			at.t = time.Now()
+			at.set()
 		}
 		if err != nil {
 			if err == io.EOF && got.Load() >= want {
@@ -299,7 +305,7 @@ func (t *Tester) wsTrial(ctx context.Context, v Variant, dir string, n int64) Tr
 					return nil
 				}
 				got.Add(int64(len(b)))
-				lastAt.t = time.Now()
+				lastAt.set()
 			}
 		}
 		buf := t.payload(4096)
@@ -326,8 +332,8 @@ func (t *Tester) wsTrial(ctx context.Context, v Variant, dir string, n int64) Tr
 	s.finish(&tr, start)
 	if dir == "down" {
 		tr.Body = got.Load()
-		if !lastAt.t.IsZero() {
-			tr.StallMs = lastAt.t.Sub(start).Milliseconds()
+		if lastAt.has() {
+			tr.StallMs = lastAt.get().Sub(start).Milliseconds()
 		}
 	} else {
 		tr.Body = recv

@@ -53,6 +53,8 @@ type Config struct {
 	DSecs        int
 	Idles        []time.Duration
 	Life         time.Duration
+	Cooldown     time.Duration // pause between experiment D levels (default 10 s)
+	TLSTimeout   time.Duration // dial plus TLS handshake limit per connection (default 8 s)
 	Seed         int64
 	Label        string
 	Version      string
@@ -131,6 +133,12 @@ func (c *Config) Normalize() error {
 	}
 	if c.Life <= 0 {
 		c.Life = 120 * time.Second
+	}
+	if c.Cooldown <= 0 {
+		c.Cooldown = 10 * time.Second
+	}
+	if c.TLSTimeout <= 0 {
+		c.TLSTimeout = tlsTimeout
 	}
 	if c.Seed == 0 {
 		c.Seed = time.Now().UnixNano()
@@ -262,9 +270,9 @@ func (t *Tester) dial(ctx context.Context, v Variant) (*sess, error) {
 	d := net.Dialer{Timeout: connectTimeout}
 	var c net.Conn
 	if v.ALPN != "http/1.1" && carrier.FetchHello(fp) {
-		c, err = o.DialTLSFetch(ctx, "tcp", addr, d, tlsTimeout, wrap)
+		c, err = o.DialTLSFetch(ctx, "tcp", addr, d, t.cfg.TLSTimeout, wrap)
 	} else {
-		c, err = o.DialTLSWrap(ctx, "tcp", addr, d, tlsTimeout, wrap)
+		c, err = o.DialTLSWrap(ctx, "tcp", addr, d, t.cfg.TLSTimeout, wrap)
 	}
 	if err != nil {
 		return s, err
