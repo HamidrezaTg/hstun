@@ -135,6 +135,16 @@ func ptn_cf_scan(profile, mode, extra *C.char) *C.char {
 //export ptn_network_id
 func ptn_network_id() *C.char { return out(desktop.NetworkID()) }
 
+// ptn_report_send: POSTs a diagnostics report to url (through the tunnel when it is up), see mobile.ReportSend.
+//
+//export ptn_report_send
+func ptn_report_send(url, body *C.char) *C.char { return out(desktop.ReportSend(in(url), in(body))) }
+
+// ptn_asn_lookup: GET url (a subscription's /asn) directly, see mobile.ASNLookup.
+//
+//export ptn_asn_lookup
+func ptn_asn_lookup(url *C.char) *C.char { return out(desktop.ASNLookup(in(url))) }
+
 //export ptn_log_poll
 func ptn_log_poll() *C.char { return out(desktop.LogPoll()) }
 

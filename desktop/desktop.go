@@ -186,3 +186,9 @@ func mustJSON(v any) string {
 func CFScan(profileJSON, mode, extra string) string {
 	return mobile.CFScan(profileJSON, mode, extra, nil)
 }
+
+// ReportSend is mobile.ReportSend: POSTs a diagnostics report (through the tunnel when it is up); {"status": 200} or {"error"}.
+func ReportSend(url, body string) string { return mobile.ReportSend(url, body) }
+
+// ASNLookup is mobile.ASNLookup without a protector: {"asn", "org", "cc"} from the subscription's /asn, or {"error"}.
+func ASNLookup(url string) string { return mobile.ASNLookup(url, nil) }

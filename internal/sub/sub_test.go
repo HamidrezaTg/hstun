@@ -434,3 +434,22 @@ func TestFetch(t *testing.T) {
 		t.Fatalf("slow: %v after %v", err, time.Since(start))
 	}
 }
+
+func TestReportHeader(t *testing.T) {
+	line := hstunLine(t, "a.example.org:443", "", "x")
+	for v, want := range map[string]bool{"1": true, " 1 ": true, "0": false, "": false, "yes": false} {
+		h := http.Header{}
+		if v != "" {
+			h.Set("PTunnel-Report", v)
+		}
+		r, err := Parse([]byte(line), h)
+		if err != nil || r.Report != want {
+			t.Errorf("%q: %v %v", v, err, r.Report)
+		}
+	}
+	// a "#PTunnel-Report: 1" comment in the body counts too, like the other metadata
+	r, _ := Parse([]byte("#PTunnel-Report: 1\n"+line), nil)
+	if !r.Report {
+		t.Error("body comment ignored")
+	}
+}

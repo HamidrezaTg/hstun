@@ -82,6 +82,9 @@ type Result struct {
 	Userinfo   *Userinfo
 	SupportURL string
 	WebPageURL string
+	// Report is true when the response carried the header "PTunnel-Report: 1": the subscription's server takes diagnostics reports
+	// at <subscription URL>/report and answers /asn (see the app's diagnostics).
+	Report bool
 }
 
 // ErrNoEntries is returned when a body holds no usable server. An app should
@@ -334,6 +337,7 @@ func applyHeaders(res *Result, h http.Header) {
 	res.Userinfo = parseUserinfo(h.Get("Subscription-Userinfo"))
 	res.SupportURL = webURL(h.Get("Support-Url"))
 	res.WebPageURL = webURL(h.Get("Profile-Web-Page-Url"))
+	res.Report = strings.TrimSpace(h.Get("PTunnel-Report")) == "1"
 }
 
 func webURL(s string) string {
