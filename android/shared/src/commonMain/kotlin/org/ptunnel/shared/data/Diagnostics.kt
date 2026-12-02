@@ -292,6 +292,9 @@ private val javaNameRe = Regex("""^(?:[a-z_][a-z0-9_]*\.)+[A-Z][A-Za-z0-9_$]*(?:
 
 private fun hostAllowed(h: String, allowed: Set<String>): Boolean = h.trim('[', ']').lowercase() in allowed
 
+/** In a stack frame "Foo.kt:118" is a source file and line, not a host and port. */
+private fun frameOrAllowed(h: String, allowed: Set<String>): Boolean = srcFileRe.matches(h) || hostAllowed(h, allowed)
+
 /**
  * Cleans one line of log text: null (drop it) when it names a destination (an address with a port or a URL that is not one of
  * [allowed], our server and edge names); otherwise every IPv4 and IPv6 address and host name that is not allowed becomes "x", and so do
@@ -310,9 +313,9 @@ fun scrubLog(line: String, allowed: Set<String>): String? {
 fun scrubStack(stack: String, allowed: Set<String>): String {
     val low = allowed.map { it.lowercase() }.toSet()
     return stack.lineSequence().joinToString("\n") { l ->
-        if (uriRe.containsMatchIn(l) || hostPortRe.findAll(l).any { !hostAllowed(it.groupValues[1], low) }) {
+        if (uriRe.containsMatchIn(l) || hostPortRe.findAll(l).any { !frameOrAllowed(it.groupValues[1], low) }) {
             // keep the shape of a frame ("at org.ptunnel.Foo.bar(Foo.kt:1)"), lose the rest
-            scrubText(uriRe.replace(l, "x").let { hostPortRe.replace(it) { m -> if (hostAllowed(m.groupValues[1], low)) m.value else "x" } }, low, stack = true)
+            scrubText(uriRe.replace(l, "x").let { hostPortRe.replace(it) { m -> if (frameOrAllowed(m.groupValues[1], low)) m.value else "x" } }, low, stack = true)
         } else scrubText(l, low, stack = true)
     }.take(Diag.MAX_STACK)
 }
