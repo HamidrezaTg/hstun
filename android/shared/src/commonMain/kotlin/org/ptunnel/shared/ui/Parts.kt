@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -235,5 +236,5 @@ fun PingText(r: LatencyResult?) {
 /** A switch row for a setting only one platform has (the platform's code has no icon set of its own). */
 @Composable
 fun ExtraSwitch(title: String, checked: Boolean, info: String? = null, onChange: (Boolean) -> Unit) {
-    SwitchSetting(androidx.compose.material.icons.Icons.Filled.Settings, title, checked, info = info, onChange = onChange)
+    SwitchSetting(Icons.Filled.Settings, title, checked, info = info, onChange = onChange)
 }
