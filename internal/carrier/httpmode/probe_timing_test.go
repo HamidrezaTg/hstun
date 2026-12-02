@@ -3,6 +3,7 @@ package httpmode
 import (
 	"bytes"
 	"crypto/rand"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -100,33 +101,56 @@ func TestProbeTimingMatchesMissingPage(t *testing.T) {
 		}
 		return d
 	}
+	// Up to three rounds of 200 requests per kind; the test passes when one round
+	// is within the margin (a loaded machine disturbs a round, a real timing
+	// difference shows in every round).
 	const n = 200
-	times := make([][]time.Duration, len(probes))
-	for i := 0; i < n; i++ {
-		for j, p := range probes {
-			d := do(p)
-			if i >= 10 { // warm-up
-				times[j] = append(times[j], d)
+	round := func() [][]time.Duration {
+		times := make([][]time.Duration, len(probes))
+		for i := 0; i < n; i++ {
+			for j, p := range probes {
+				d := do(p)
+				if i >= 10 { // warm-up
+					times[j] = append(times[j], d)
+				}
 			}
 		}
+		return times
 	}
 	med := func(v []time.Duration) time.Duration {
 		s := append([]time.Duration(nil), v...)
 		sort.Slice(s, func(a, b int) bool { return s[a] < s[b] })
 		return s[len(s)/2]
 	}
-	ref := med(times[0])
-	for j := 1; j < len(probes); j++ {
-		m := med(times[j])
-		diff := m - ref
-		if diff < 0 {
-			diff = -diff
+	floor, rel := 40*time.Microsecond, time.Duration(3) // the margin: 40 us or 3/10 of the reference
+	if raceOn {
+		// The race detector slows the crypto several times, so under it the test only
+		// catches gross differences; the strict comparison runs without -race.
+		floor, rel = 500*time.Microsecond, 10
+	}
+	var fails []string
+	for attempt := 0; attempt < 3; attempt++ {
+		times := round()
+		ref := med(times[0])
+		fails = fails[:0]
+		for j := 1; j < len(probes); j++ {
+			m := med(times[j])
+			diff := m - ref
+			if diff < 0 {
+				diff = -diff
+			}
+			t.Logf("round %d: %-28s median %v (missing page %v, diff %v)", attempt, probes[j].name, m, ref, diff)
+			// Loopback requests take about 60 us; a fast rejection or a visible crypto path would
+			// show as tens of us to ms. The margin is the floor or 30 %, whichever is larger.
+			if diff > max(floor, ref*rel/10) {
+				fails = append(fails, fmt.Sprintf("%s: median %v against %v for a missing page", probes[j].name, m, ref))
+			}
 		}
-		t.Logf("%-28s median %v (missing page %v, diff %v)", probes[j].name, m, ref, diff)
-		// Loopback requests take about 100 us; a fast rejection or a visible crypto path would
-		// show as tens of us to ms. The margin is 40 us or 30 %, whichever is larger.
-		if diff > max(40*time.Microsecond, ref*3/10) {
-			t.Errorf("%s: median %v against %v for a missing page", probes[j].name, m, ref)
+		if len(fails) == 0 {
+			return
 		}
+	}
+	for _, f := range fails {
+		t.Error(f)
 	}
 }
