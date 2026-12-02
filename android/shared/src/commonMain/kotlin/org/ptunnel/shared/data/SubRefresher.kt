@@ -53,6 +53,16 @@ object SubRefresher {
         return err
     }
 
+    /** Downloads a subscription only to look at it (its title, server count and usage): nothing is saved. A failure carries the message to show. */
+    suspend fun preview(pf: Platform, url: String): Result<SubResult> {
+        val u = url.trim()
+        if (!isSubUrl(u)) return Result.failure(IllegalArgumentException(S.get("sub_err_url")))
+        if (Subs.subs.value.any { it.url == u }) return Result.failure(IllegalStateException(S.get("sub_err_duplicate")))
+        val r = withContext(pf.io) { runCatching { parseSubResult(pf.core.fetchSub(u)) } }
+        r.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+        return r.recoverCatching { throw IllegalStateException(it.message?.ifBlank { null } ?: S.get("sub_err_unknown")) }
+    }
+
     /** Deletes a subscription and its profiles (the one in use stays as a profile added by hand). */
     fun delete(id: String) {
         Store.replaceAll(profilesWithoutSub(Store.profiles.value, id, connectedProfileId()))

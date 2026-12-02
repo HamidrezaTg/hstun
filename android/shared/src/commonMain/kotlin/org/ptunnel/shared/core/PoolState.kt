@@ -32,15 +32,16 @@ data class PoolMemberStatus(
 
 /**
  * The pool part of the core's Stats ("pool": ...). [state]: up (a member takes traffic), connecting (none yet, one is starting) or
- * down. [exitIp] is the address the pool is restricted to ("" = any exit); [exitNow] is the one address every hot member leaves from
- * ("" when they differ or none is known).
+ * down. [exitCountry] is the country code the pool is restricted to ("" = any exit); [exitNow] is the one address every hot member
+ * leaves from ("" when they differ or none is known) and [countryNow] the one country code ("" likewise).
  */
 data class PoolStatus(
     val state: String,
     val hotTarget: Int,
     val hot: Int,
-    val exitIp: String,
+    val exitCountry: String,
     val exitNow: String,
+    val countryNow: String,
     val active: Long,
     val members: List<PoolMemberStatus>,
 )
@@ -57,8 +58,8 @@ fun parsePoolStatus(o: JsonObject?): PoolStatus? {
         )
     }
     return PoolStatus(
-        state = o.str("state"), hotTarget = o.int("hot_target"), hot = o.int("hot"), exitIp = o.str("exit_ip"),
-        exitNow = o.str("exit_now"), active = o.long("active"), members = members,
+        state = o.str("state"), hotTarget = o.int("hot_target"), hot = o.int("hot"), exitCountry = o.str("exit_country"),
+        exitNow = o.str("exit_now"), countryNow = o.str("country_now"), active = o.long("active"), members = members,
     )
 }
 

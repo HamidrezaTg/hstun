@@ -18,8 +18,8 @@ import kotlinx.serialization.json.put
 import org.ptunnel.shared.core.Platform
 
 // Pool mode (see mobile/pool.go in the hstun repository): with it on, connecting keeps several servers connected at once, spreads
-// new connections over them and fails over at once; the pool to use is chosen on the Servers screen (by exit address, by
-// subscription, the favourites, or all).
+// new connections over them and fails over at once; the pool to use is chosen on the Servers screen or in Quick settings (by exit
+// country, by subscription, the favourites, or all).
 
 /** Where a server comes out: the exit's address and country, and when it was looked up (wall clock ms). */
 data class ExitRecord(val ip: String, val country: String = "", val code: String = "", val atMs: Long = 0) {
@@ -43,8 +43,8 @@ sealed interface PoolTarget {
     /** Every server this version can run, from any exit. */
     data object AnyExit : PoolTarget
 
-    /** The servers that leave from [ip]; the pool refuses to carry traffic when none is up rather than leave from another address. */
-    data class Exit(val ip: String) : PoolTarget
+    /** The servers that leave from [code] (an upper-case ISO country code); the pool refuses to carry traffic when none is up rather than leave from another country. */
+    data class Country(val code: String) : PoolTarget
 
     /** The servers of one subscription. */
     data class Sub(val id: String) : PoolTarget
@@ -54,40 +54,40 @@ sealed interface PoolTarget {
 
     fun encode(): String = when (this) {
         AnyExit -> "any"
-        is Exit -> "exit:$ip"
+        is Country -> "country:$code"
         is Sub -> "sub:$id"
         Favourites -> "favs"
     }
 }
 
-/** The target saved in the settings; "" and unknown text mean [PoolTarget.AnyExit]. */
+/** The target saved in the settings; "" and unknown text (an old "exit:<ip>" too: pools are by country now) mean [PoolTarget.AnyExit]. */
 fun parsePoolTarget(s: String): PoolTarget = when {
-    s.startsWith("exit:") && s.length > 5 -> PoolTarget.Exit(s.substring(5))
+    s.startsWith("country:") && s.length == 10 && s.substring(8).all { it in 'A'..'Z' || it in 'a'..'z' } -> PoolTarget.Country(s.substring(8).uppercase())
     s.startsWith("sub:") && s.length > 4 -> PoolTarget.Sub(s.substring(4))
     s == "favs" -> PoolTarget.Favourites
     else -> PoolTarget.AnyExit
 }
 
-/** The servers that leave from one address. */
-data class ExitGroup(val ip: String, val country: String, val code: String, val profiles: List<Profile>) {
+/** The servers that leave from one country. */
+data class CountryGroup(val code: String, val country: String, val profiles: List<Profile>) {
     val hstunCount: Int get() = profiles.count { it.kind == Profile.KIND_HSTUN }
     val xrayCount: Int get() = profiles.count { it.kind == Profile.KIND_XRAY }
 }
 
 /**
- * The servers grouped by the exit address that is known for them (the biggest group first, then by address); servers with no
+ * The servers grouped by the exit country that is known for them (the biggest group first, then by code); servers with no
  * known exit are in none (see [ExitFinder]).
  */
-fun exitGroups(profiles: List<Profile>, exits: Map<String, ExitRecord>): List<ExitGroup> =
-    profiles.filter { exits[it.id] != null }.groupBy { exits.getValue(it.id).ip }.map { (ip, list) ->
-        val rec = list.map { exits.getValue(it.id) }.maxByOrNull { it.atMs }!!
-        ExitGroup(ip, rec.country, rec.code, list)
-    }.sortedWith(compareBy({ -it.profiles.size }, { it.ip }))
+fun countryGroups(profiles: List<Profile>, exits: Map<String, ExitRecord>): List<CountryGroup> =
+    profiles.filter { exits[it.id]?.code?.isNotEmpty() == true }.groupBy { exits.getValue(it.id).code.uppercase() }.map { (code, list) ->
+        val rec = list.map { exits.getValue(it.id) }.filter { it.country.isNotEmpty() }.maxByOrNull { it.atMs }
+        CountryGroup(code, rec?.country ?: code, list)
+    }.sortedWith(compareBy({ -it.profiles.size }, { it.code }))
 
 /** The servers [target] stands for, among [usable] (the ones this version can run). */
 fun poolMembers(target: PoolTarget, usable: List<Profile>, exits: Map<String, ExitRecord>, favourites: Set<String>): List<Profile> = when (target) {
     PoolTarget.AnyExit -> usable
-    is PoolTarget.Exit -> usable.filter { exits[it.id]?.ip == target.ip }
+    is PoolTarget.Country -> usable.filter { exits[it.id]?.code.equals(target.code, ignoreCase = true) }
     is PoolTarget.Sub -> usable.filter { it.subId == target.id }
     PoolTarget.Favourites -> usable.filter { it.id in favourites }
 }
@@ -124,7 +124,7 @@ object PoolProfiles {
             if (p.quic != Profile.QUIC_BLOCK) put("quic", p.quic)
             put("pool", buildJsonObject {
                 put("hot", settings.poolHot.coerceIn(1, 4))
-                if (target is PoolTarget.Exit) put("exit_ip", target.ip)
+                if (target is PoolTarget.Country) put("exit_country", target.code)
                 put("members", JsonArray(members.map { m -> memberJson(m, iranDirect, settings, latency) }))
             })
         }.toString()
@@ -161,7 +161,7 @@ fun Profile.connectJson(creds: ProxyCredentials? = null, iranDirect: Boolean = S
     PoolProfiles.coreJson(this, creds, iranDirect) ?: coreJson(creds, iranDirect)
 
 /**
- * "Find exit IPs": looks up where each server comes out (see CoreApi.exitInfoFor), at most [LIMIT] at a time, and stores the
+ * "Find exit countries": looks up where each server comes out (see CoreApi.exitInfoFor), at most [LIMIT] at a time, and stores the
  * results in the settings. A server that does not answer keeps what it had.
  */
 object ExitFinder {

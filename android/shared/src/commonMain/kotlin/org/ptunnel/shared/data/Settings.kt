@@ -50,6 +50,21 @@ data class AppSettings(
     val poolTarget: String = "",
     /** Where each profile's exit is (id to address and country), found by "Find exit IPs" or reported by a running pool. */
     val exits: Map<String, ExitRecord> = emptyMap(),
+    /**
+     * App-wide connection options. They used to be per profile; [Store.syncGlobals] copies them into every profile (so the
+     * services, which read the profile, need no change) and, the first time, takes them from the selected profile ([modeChosen]).
+     */
+    val mode: Mode = Mode.VPN,
+    val modeChosen: Boolean = false,
+    /** Proxy mode's SOCKS5 port; 0 = a random one at every connect. */
+    val proxyPort: Int = 0,
+    /** Proxy mode: ask for a username and password (new at every connect). */
+    val proxyAuth: Boolean = true,
+    /** VPN mode (Android): which apps use the tunnel. */
+    val split: Split = Split.ALL,
+    val apps: Set<String> = emptySet(),
+    /** The page the ping test fetches through an Xray server; "" = the default ([DEFAULT_PING_URL]). */
+    val pingUrl: String = "",
 ) {
     fun toJson(): String = buildJsonObject {
         put("theme", theme.name)
@@ -72,14 +87,22 @@ data class AppSettings(
         if (poolHot != 2) put("poolHot", poolHot)
         if (poolTarget.isNotEmpty()) put("poolTarget", poolTarget)
         if (exits.isNotEmpty()) put("exits", JsonObject(exits.mapValues { (_, r) -> r.toJson() }))
+        if (modeChosen) {
+            put("mode", mode.name); put("proxyPort", proxyPort); put("proxyAuth", proxyAuth); put("split", split.name)
+            put("apps", JsonArray(apps.sorted().map { JsonPrimitive(it) }))
+        }
+        if (pingUrl.isNotEmpty()) put("pingUrl", pingUrl)
     }.toString()
 
     companion object {
+        const val DEFAULT_PING_URL = "https://www.gstatic.com/generate_204"
+
         fun parse(text: String?): AppSettings {
             val o: JsonObject = text?.let { parseObject(it) } ?: return AppSettings()
             val d = AppSettings()
             fun flag(key: String, def: Boolean) = if (o.containsKey(key)) o.bool(key) else def
             val fav = o.array("favorites")
+            val appList = o.array("apps")
             return AppSettings(
                 theme = runCatching { ThemeMode.valueOf(o.str("theme")) }.getOrDefault(d.theme),
                 dynamicColor = flag("dynamicColor", d.dynamicColor),
@@ -104,9 +127,27 @@ data class AppSettings(
                 exits = o.obj("exits")?.let { m ->
                     m.entries.mapNotNull { (id, v) -> (v as? JsonObject)?.let { ExitRecord.fromJson(it) }?.let { id to it } }.toMap()
                 } ?: d.exits,
+                mode = runCatching { Mode.valueOf(o.str("mode")) }.getOrDefault(d.mode),
+                modeChosen = o.containsKey("mode"),
+                proxyPort = o.int("proxyPort").takeIf { it in 1024..65535 } ?: 0,
+                proxyAuth = if (o.containsKey("proxyAuth")) o.bool("proxyAuth") else d.proxyAuth,
+                split = runCatching { Split.valueOf(o.str("split")) }.getOrDefault(d.split),
+                apps = buildSet { if (appList != null) for (i in 0 until appList.size) add(appList.strAt(i)) },
+                pingUrl = o.str("pingUrl").takeIf { isHttpUrl(it) } ?: "",
             )
         }
     }
+}
+
+/** True for an http or https URL without spaces. */
+fun isHttpUrl(text: String): Boolean {
+    val t = text.trim()
+    val rest = when {
+        t.startsWith("https://", ignoreCase = true) -> t.substring(8)
+        t.startsWith("http://", ignoreCase = true) -> t.substring(7)
+        else -> return false
+    }
+    return rest.isNotEmpty() && rest.none { it.isWhitespace() } && !rest.startsWith("/")
 }
 
 /** Where the settings blob lives (Android: SharedPreferences; desktop: a file in the app's folder). */

@@ -101,6 +101,8 @@ class Platform(
      * would show the "pasted from clipboard" notice each time); null = use [pasteText].
      */
     val pasteIfNew: (() -> String?)? = null,
+    /** Opens a web address in the browser (Android: an intent; desktop: the default browser); null where there is no way to. */
+    val openUrl: ((String) -> Unit)? = null,
     /** The in-app updater; null where an app must not update itself (the F-Droid build). */
     val updates: UpdateBackend? = null,
     /** The wall clock in milliseconds (the time of a speed measurement; the common code has no clock of its own). */

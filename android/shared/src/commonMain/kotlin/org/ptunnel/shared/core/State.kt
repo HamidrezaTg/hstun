@@ -52,6 +52,9 @@ object AppState {
     /** The UI is on screen (Android: MainActivity between onStart and onStop): only then is it worth polling the core every second. */
     val uiVisible = MutableStateFlow(false)
 
+    /** A screen or sheet that shows a pair code is open (the add sheet, edit, share): Android keeps it out of screenshots (FLAG_SECURE) unless allowed. */
+    val secretShown = MutableStateFlow(false)
+
     /** Set in the services' onCreate / onDestroy: the truth about "is a tunnel service there". */
     val vpnAlive = MutableStateFlow(false)
     val proxyAlive = MutableStateFlow(false)
