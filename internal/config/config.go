@@ -58,6 +58,10 @@ type ServerSection struct {
 	UserMasterFiles []string `toml:"user_master_files"`
 	// UsersRevokedFile lists revoked user ids, one per line; the exit re-reads it when it changes.
 	UsersRevokedFile string `toml:"users_revoked_file"`
+	// UsersFile is users.tsv (hstun-ctl): quotas, reset periods and expiry overrides per user; re-read when it changes.
+	UsersFile string `toml:"users_file"`
+	// UsageFile is where the exit keeps its byte counters (written every minute and at shutdown, mode 0600).
+	UsageFile string `toml:"usage_file"`
 
 	TrustProxy   string `toml:"trust_proxy"`
 	CFRangesFile string `toml:"cf_ranges_file"`
@@ -161,6 +165,16 @@ type ClientSection struct {
 	// ChunkWarm: connections dialed ahead while traffic moves (chunk_reuse on), so a
 	// request that needs a fresh connection does not wait for TCP and TLS; 0 = default (8), -1 = off.
 	ChunkWarm int `toml:"chunk_warm"`
+	// ChunkConnRequests ("8-32", default) and ChunkConnAge ("15s-20s", default):
+	// every pooled connection picks its request count and lifetime from these
+	// ranges at random. ChunkNewConnsPerSec caps new TCP/TLS connections per
+	// second client-wide (unset = 100 with bursts of 200; 0 = no cap).
+	ChunkConnRequests   string `toml:"chunk_conn_requests"`
+	ChunkConnAge        string `toml:"chunk_conn_age"`
+	ChunkNewConnsPerSec *int   `toml:"chunk_new_conns_per_sec"`
+	// ChunkReuseGap is the longest random idle gap before a kept connection's
+	// next request (0 = 30 ms, negative = none); not a config key, set by tests and benchmarks.
+	ChunkReuseGap time.Duration `toml:"-"`
 	// DialStagger spreads the first dials of a client's sessions: session 0
 	// connects at once, every other session waits a random time between a
 	// quarter of this value and the value itself. "0s" dials them all together.
@@ -593,6 +607,15 @@ func (f *ClientFile) validate() error {
 	if c.ChunkWarm < -1 || c.ChunkWarm > 32 {
 		return errors.New("client: chunk_warm must be 0 (default), -1 (off) or 1..32")
 	}
+	if _, err := ParseIntRange(c.ChunkConnRequests, 1, 1000); err != nil {
+		return fmt.Errorf("client: chunk_conn_requests: %w", err)
+	}
+	if _, err := ParseDurRange(c.ChunkConnAge, 2*time.Second, 5*time.Minute); err != nil {
+		return fmt.Errorf("client: chunk_conn_age: %w", err)
+	}
+	if n := c.ChunkNewConnsPerSec; n != nil && (*n < 0 || *n > 1000) {
+		return errors.New("client: chunk_new_conns_per_sec must be 0 (no cap) or 1..1000")
+	}
 	if c.ChunkParallel != 0 && (c.ChunkParallel < 1 || c.ChunkParallel > 32) {
 		return errors.New("client: chunk_parallel must be 0 (default) or 1..32")
 	}
@@ -809,4 +832,64 @@ func (l *AddrList) UnmarshalTOML(v any) error {
 		return fmt.Errorf("connect must be a string or an array of strings, got %T", v)
 	}
 	return nil
+}
+
+// ParseIntRange reads "N" or "MIN-MAX" (inclusive, MIN <= MAX, both within lo..hi);
+// empty means the zero range (the caller's default).
+func ParseIntRange(s string, lo, hi int) (carrier.IntRange, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return carrier.IntRange{}, nil
+	}
+	a, b, found := strings.Cut(s, "-")
+	if !found {
+		b = a
+	}
+	var r carrier.IntRange
+	if _, err := fmt.Sscanf(strings.TrimSpace(a)+" "+strings.TrimSpace(b), "%d %d", &r.Min, &r.Max); err != nil {
+		return r, fmt.Errorf("want N or MIN-MAX, got %q", s)
+	}
+	if r.Min < lo || r.Max > hi || r.Min > r.Max {
+		return r, fmt.Errorf("%q must be a range inside %d-%d with MIN <= MAX", s, lo, hi)
+	}
+	return r, nil
+}
+
+// ParseDurRange reads "D" or "MIN-MAX" with Go durations ("15s-20s"), MIN <= MAX,
+// both within lo..hi; empty means the zero range.
+func ParseDurRange(s string, lo, hi time.Duration) (carrier.DurRange, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return carrier.DurRange{}, nil
+	}
+	a, b, found := strings.Cut(s, "-")
+	if !found {
+		b = a
+	}
+	x, err1 := time.ParseDuration(strings.TrimSpace(a))
+	y, err2 := time.ParseDuration(strings.TrimSpace(b))
+	if err1 != nil || err2 != nil {
+		return carrier.DurRange{}, fmt.Errorf("want D or MIN-MAX as durations like 15s-20s, got %q", s)
+	}
+	if x < lo || y > hi || x > y {
+		return carrier.DurRange{}, fmt.Errorf("%q must be a range inside %v-%v with MIN <= MAX", s, lo, hi)
+	}
+	return carrier.DurRange{Min: x, Max: y}, nil
+}
+
+// DefaultNewConnsPerSec and DefaultNewConnsBurst: the client-wide cap on new
+// connections when chunk_new_conns_per_sec is unset.
+const (
+	DefaultNewConnsPerSec = 100
+	DefaultNewConnsBurst  = 200
+)
+
+// NewConnLimiter builds the client's new-connection limiter from the config
+// (burst is twice the rate, at least the default burst for the default rate).
+func (c *ClientSection) NewConnLimiter() *carrier.ConnLimiter {
+	rate := DefaultNewConnsPerSec
+	if c.ChunkNewConnsPerSec != nil {
+		rate = *c.ChunkNewConnsPerSec
+	}
+	return carrier.NewConnLimiter(float64(rate), 2*rate)
 }

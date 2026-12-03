@@ -41,7 +41,10 @@ func usage() {
   hstun edges  -config FILE [ADDR|CIDR|A.B.C.D-N ...]
                                 rank edge IPs for connect: TLS handshakes with the config's name, loss and time; changes nothing
   hstun userkey -master FILE    make one per-user key (-expires 30d|2027-01-31, -mbit N); prints it: keep the output private
+  hstun pair-info [-json] [CODE|LINE ...]
+                                show what a pair code or hstun:// line carries (server, carrier, paths, TLS, user id, expiry) without any secret
   hstun decoy  -out DIR          write a generated decoy website (-kind blog|docs|portfolio|smallbiz, -seed S, -domain D, -replace)
+  hstun usage -config server.toml [-user NAME] [-json|-tsv]   (per-user byte counters of an exit)
   hstun version
 `)
 	os.Exit(2)
@@ -68,8 +71,12 @@ func main() {
 		runEdges(os.Args[2:])
 	case "userkey":
 		userkey(os.Args[2:])
+	case "pair-info":
+		runPairInfo(os.Args[2:])
 	case "decoy":
 		runDecoy(os.Args[2:])
+	case "usage":
+		runUsage(os.Args[2:])
 	case "version":
 		fmt.Println("hstun", version)
 	default:
@@ -110,6 +117,7 @@ func userkey(args []string) {
 	master := fs.String("master", "", "the exit's user master key file")
 	expires := fs.String("expires", "", "how long the key works: a duration such as 30d or 720h, or a date YYYY-MM-DD (UTC); empty = no expiry")
 	mbit := fs.Uint("mbit", 0, "speed limit for this user in Mbit/s each way (0 = the exit's max_mbit_per_key)")
+	id := fs.String("id", "", "derive the key of an EXISTING user again (12 hex characters from users.tsv); -expires then takes the stored value (RFC 3339 or never)")
 	_ = fs.Parse(args)
 	if *master == "" {
 		fatal(fmt.Errorf("userkey needs -master"))
@@ -122,6 +130,14 @@ func userkey(args []string) {
 		fatal(fmt.Errorf("-mbit must be 0..65535"))
 	}
 	var until time.Time
+	if *id != "" {
+		t, err := existingToken(*id, *expires, uint16(*mbit))
+		if err != nil {
+			fatal(err)
+		}
+		printUserKey(m, t, *mbit)
+		return
+	}
 	if *expires != "" {
 		if until, err = parseExpiry(*expires, time.Now()); err != nil {
 			fatal(err)
@@ -131,11 +147,36 @@ func userkey(args []string) {
 	if err != nil {
 		fatal(err)
 	}
+	printUserKey(m, t, *mbit)
+}
+
+func printUserKey(m []byte, t auth.UserToken, mbit uint) {
 	exp := "never"
-	if !until.IsZero() {
-		exp = until.UTC().Format(time.RFC3339)
+	if t.Expires != 0 {
+		exp = time.Unix(int64(t.Expires), 0).UTC().Format(time.RFC3339)
 	}
-	fmt.Printf("id=%s\ntoken=%s\nsecret=%s\nexpires=%s\nmbit=%d\nhello_key=%s\n", t.IDHex(), t.Hex(), hex.EncodeToString(auth.UserKey(m, t)), exp, *mbit, hex.EncodeToString(auth.UserHelloKey(m)))
+	fmt.Printf("id=%s\ntoken=%s\nsecret=%s\nexpires=%s\nmbit=%d\nhello_key=%s\n", t.IDHex(), t.Hex(), hex.EncodeToString(auth.UserKey(m, t)), exp, mbit, hex.EncodeToString(auth.UserHelloKey(m)))
+}
+
+// existingToken rebuilds the token of a user that was added earlier from the values users.tsv keeps
+// (id, expiry as RFC 3339 or "never", mbit): the key is a pure function of master and token, so
+// printing the lines again never creates a new key.
+func existingToken(id, expires string, mbit uint16) (auth.UserToken, error) {
+	var t auth.UserToken
+	b, err := hex.DecodeString(id)
+	if err != nil || len(b) != len(t.ID) {
+		return t, fmt.Errorf("-id must be %d hex characters", 2*len(t.ID))
+	}
+	copy(t.ID[:], b)
+	t.Mbit = mbit
+	if expires != "" && expires != "never" {
+		e, err := time.Parse(time.RFC3339, expires)
+		if err != nil || e.Unix() <= 0 || e.Unix() > 1<<32-1 {
+			return t, fmt.Errorf("-expires %q: with -id use never or the RFC 3339 time users.tsv stores", expires)
+		}
+		t.Expires = uint32(e.Unix())
+	}
+	return t, nil
 }
 
 // parseExpiry reads "30d", any Go duration ("720h") or a UTC date (the key ends at the start of that day).

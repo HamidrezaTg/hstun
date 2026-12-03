@@ -67,9 +67,8 @@ ok "entry --subscription writes the agent config (two forwards, socks, state_dir
 
 # --- run the agent, use it ---
 "$T/bin/hstun" client -config "$C" >"$T/agent.log" 2>&1 & apid=$!; pids+=("$apid")
-admin=$(sed -n 's/^admin_listen = "\(.*\)"/\1/p' "$C")
-for _ in $(seq 1 60); do curl -s -m 2 "http://$admin/stats" 2>/dev/null | grep -q '"id":' && break; sleep 0.5; done
-curl -s -m 2 "http://$admin/stats" | grep -q '"id":' || { tail -20 "$T/agent.log"; fail "the agent got no session"; }
+for _ in $(seq 1 60); do grep -q "session up" "$T/agent.log" && break; sleep 0.5; done
+grep -q "session up" "$T/agent.log" || { tail -20 "$T/agent.log"; fail "the agent got no session"; }
 python3 - "$((base + 2))" <<'PY' || fail "echo through the agent's forwards"
 import os, socket, sys, threading
 for port in map(int, sys.argv[1:]):

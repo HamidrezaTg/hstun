@@ -89,7 +89,7 @@ The mux keepalive interval is varied by +-40 % (never above 55 s), and the http 
 
 These are per *key*, so with several entries that each have their own secret (several `secret_files`), one noisy entry cannot starve the others. With per-user keys they are per *user*, and a user's own speed limit (from `hstun-ctl user add --mbit`) replaces `max_mbit_per_key` for that user.
 
-Per-user keys (exit): `user_master_files` (one key file, two while you change the master) switches them on; every user's key is derived from it and a 16-byte token the user sends in place of its name (id, expiry, speed limit; the handshake authenticates it, so a user cannot extend its own key). `users_revoked_file` lists revoked user ids, one per line, `#` comments allowed; the exit re-reads it when it changes and closes the sessions of revoked or expired users within about five seconds. While the named file is missing or unreadable every user key is refused (fail closed; an empty file means nobody is revoked). `hstun-ctl user add|list|revoke` manages both. A client using a user key sets `user_token` (32 hex characters, from the pair code's `user=` line) next to its `secret_file`.
+Per-user keys (exit): `user_master_files` (one key file, two while you change the master) switches them on; every user's key is derived from it and a 16-byte token the user sends in place of its name (id, expiry, speed limit; the handshake authenticates it, so a user cannot extend its own key). `users_revoked_file` lists revoked user ids, one per line, `#` comments allowed; the exit re-reads it when it changes and closes the sessions of revoked or expired users within about five seconds. While the named file is missing or unreadable every user key is refused (fail closed; an empty file means nobody is revoked). `users_file` (users.tsv; quotas, reset periods and expiry overrides per user, re-read when it changes) and `usage_file` (where the byte counters are saved every minute and at shutdown, 0600) switch on per-user accounting and data quotas, see [operations](operations.md) "Data quota and usage"; the admin listener then answers `GET /usage`. `hstun-ctl user add|list|set|usage|reset-usage|revoke` manages them. A client using a user key sets `user_token` (32 hex characters, from the pair code's `user=` line) next to its `secret_file`.
 
 Client (`deploy/client.example.toml`): `role`, `server`, optional `connect` (dial an IP
 while keeping the hostname for SNI/Host; one `"ip:port"` or a list, see below), `carrier` (`ws`, `http`, `chunk` or `auto`, which fails over ws → http → chunk; `auto_order` sets the list), `conns` (2 is enough; more connections did not measure faster), `dial_stagger`
@@ -181,6 +181,27 @@ number of connections. Window size (`chunkTxLimit`) and `chunk_parallel = 16` or
 With `http2 = "auto"` the pool dials with Chrome's fetch hello; a connection on which the server chose h2 carries its requests
 over HTTP/2 (still one at a time, so the budget check is the same), the others over HTTP/1.1. There is one budget and one set of
 evidence for both.
+
+### Randomised connection pattern (chunk carrier)
+
+A browser opens connections of uneven size and cadence; a pool whose connections are all the same would be easy to spot. In
+chunk mode every pooled connection therefore picks its own limits at random (xmux-like), and a few client-wide rules shape the
+dialing:
+
+| key | default | meaning |
+|---|---|---|
+| `chunk_conn_requests` | `"8-32"` | requests one connection carries before it is retired (`"N"` or `"MIN-MAX"`, 1..1000). The byte budget still applies, so a connection often ends earlier |
+| `chunk_conn_age` | `"15s-20s"` | lifetime of a connection (`"D"` or `"MIN-MAX"`, durations 2s..5m) |
+| `chunk_new_conns_per_sec` | `100` | token bucket on new TCP/TLS connections, client-wide (all sessions), burst twice the rate; requests wait for a token (before their timers start, so a queue is not taken for a dead path) and warm-pool dials count too. `0` = no cap |
+
+A kept connection also waits a random 0-30 ms before carrying its next request. The http carrier keeps a few long-lived
+connections (rotated by `session_age`), so these keys apply to the chunk pool only (`chunk_reuse = "on"`).
+
+Cost, measured on loopback with 60 ms round trip and a 24/64 KB cut (2 MB each way, 5 runs, `TestChunkConnPatternCost`): median
+1.55 MB/s with the fixed pattern against 1.59 MB/s randomised (within noise). The cap is a speed limit when it is below what the
+path demands: a cut path needs about one connection per 20 KB, so this benchmark wants about 195 new connections per second, and
+`TestChunkNewConnsCapSweep` gives 0.11 MB/s at 12/s, 0.27 at 24/s, 0.68 at 48/s, 1.54 at 100/s, 1.56 uncapped (6/s gave 0.05 MB/s).
+So the default of 100 only stops storms (a reconnect loop); set a lower value to trade speed for a calmer connection rate.
 
 ### UDP (0.7.0)
 

@@ -13,11 +13,14 @@
 | `hstun-ctl edit` | change settings (interactive or with flags such as `--port`); undone automatically if the tunnel does not come back healthy |
 | `hstun-ctl update [--all] [--force]` | download the latest release, check it accepts every instance's config, replace the binary (previous one kept as `hstun.prev`), restart, roll back by itself if the tunnel does not come back; does nothing when already current |
 | `hstun-ctl watch [--enable\|--disable\|--status]` | down alerts in the journal: every 5 minutes `test` for every instance, one warning when one stays down, one line when it recovers (see below) |
+| `hstun-ctl notify set\|test\|off\|status` | optional Telegram messages from `watch`, see "Telegram alerts" below |
+| `hstun-ctl user set\|usage\|reset-usage` | per-user data quota and byte counters, see "Data quota and usage" below |
 | `hstun-ctl rollback` | go back to the previous binary (run again to return) |
 | `hstun-ctl pin VERSION` / `pin --clear` | make `update` install exactly one release, so every host stays on the same one |
 | `hstun-ctl rotate-secret` | new secret without downtime, see below |
 | `hstun-ctl show-join [--no-secret]` | the pair code for an entry (contains the secret); `--no-secret` prints the join string without it |
 | `hstun-ctl show-secret` | the exit's secret |
+| `hstun-ctl path list\|add\|remove\|reset` / `user lines NAME` | the public paths of an exit and one `hstun://` line per path and carrier for a user, see below and [share-paths.md](share-paths.md) |
 | `hstun-ctl backup [FILE]` | one private `.tar.gz` with every instance: settings, secrets, certificates, units |
 | `hstun-ctl restore FILE [--test]` | check a backup (`--test`), or restore it |
 | `hstun-ctl adopt [--dry-run] [--unit U]` / `forget` | bring a hand-installed setup under `hstun-ctl`, or stop managing it |
@@ -153,6 +156,26 @@ are not affected. The journal says `users_revoked_file is missing or unreadable`
 is back. A list that does not parse keeps the last good one (logged). To recreate an empty list:
 `printf '# revoked user ids\n' >/etc/hstun/users-revoked && chown hstunsvc:hstunsvc /etc/hstun/users-revoked && chmod 0600 /etc/hstun/users-revoked`.
 
+### Every way to reach the exit in one subscription
+
+An exit can be reached by more than one road: its own domain (ws, http), a Cloudflare hostname (chunk), a second port. `hstun-ctl` keeps
+the list of those public paths in `install.conf` (`SHARE_PATHS`; empty means "the default derived from this install") and prints, for one
+user, one `hstun://` line per path and carrier. The PTunnel app groups the lines of one user and exit into one server with several paths and
+picks the best, so one subscription is enough.
+
+```
+hstun-ctl path list
+hstun-ctl path add cf cf.example.org:443 --carriers chunk --connect 104.16.0.1:443,104.21.43.22:443 --label CF
+hstun-ctl user lines ali-phone --label Helsinki            # one line per path and carrier, private
+hstun-ctl user lines ali-phone --json --path cf            # machine form for hsub user set-hstun --file -
+hstun-ctl user add ali-tablet --lines                      # create a user and print all its lines at once
+```
+
+`user lines` reads the user from `users.tsv` and derives the same key `user add` printed (`hstun userkey -id`): nothing new is created and
+the output is the same every time. The lines hold the user's key; the command warns on stderr and prints only the lines on stdout. `path add`
+backs up `install.conf` and needs no restart. Details, examples and the hand-off to hsub: [share-paths.md](share-paths.md). `hstun pair-info LINE`
+decodes a line without printing any secret.
+
 Before you hand codes to people you do not know: the exit's IP then carries their traffic (abuse reports, blocklists, the law where the exit
 runs), and the speed limit per user is the only fairness control. Keep the per-user `--mbit` and `--expires` short at first.
 
@@ -179,7 +202,93 @@ The timer (`hstun-watch.timer` + `hstun-watch.service`, every 5 minutes with up 
 install on a host (not with `--no-watch`) and removed with the last uninstall. `update`, `adopt` and the install of a second instance never
 add it, so hosts installed before it existed stay as they are until you run `watch --enable`. `hstun-ctl status` shows a `watch` line
 (red `DOWN since ...` while an instance is down, or `off`), and the menu header shows a red line for a down instance and `watch: off` when
-the timer is not installed. Nothing leaves the host: forward the journal yourself if you want the alerts elsewhere.
+the timer is not installed. Nothing leaves the host unless you turn on Telegram alerts (below); otherwise forward the journal yourself.
+
+### Data quota and usage
+
+The exit counts the bytes of every user (and static key) that go through its carrier connections: what it reads from the session
+(**up**, the user's upload) and writes to it (**down**), tunnel framing and padding included, TLS and TCP headers not, so the numbers are
+a little above the payload and close to what a provider bills. Totals are also kept per carrier (`ws`, `http`) and per listener address;
+the exit cannot tell share paths apart (they differ only on the client side, a Cloudflare path and a direct one reach the same
+listener). The counters live in memory, are written every minute and at shutdown to `usage_file`
+(`/var/lib/hstun[-NAME]/usage.json`, 0600, written atomically, kept in the unit's `StateDirectory`) and read again at start; a crash loses
+at most a minute. A state file that does not parse is moved to `usage.json.bad` and counting starts again (logged).
+
+A user can have a **quota** and a **reset period**, stored in `users.tsv` next to the user and read by the exit itself (`users_file`):
+
+```
+hstun-ctl user add ali --expires 90d --quota 50GB --reset monthly            # sizes: 50GB 1.5TB 200MiB 12345 (bytes); GB = 10^9, GiB = 2^30
+hstun-ctl user add bob --quota 20GiB --reset weekly --anchor 2026-12-07      # weeks start on the anchor's weekday; monthly on its day of the month
+hstun-ctl user set ali --quota 100GB --reset monthly --anchor 2026-12-15     # change any of them later; --quota none removes the quota
+hstun-ctl user set ali --expires 30d                                         # replace the expiry (see below); never = no expiry
+hstun-ctl user list                                                          # used / quota, reset period, last seen
+hstun-ctl user usage                                                         # table for every user
+hstun-ctl user usage ali --json                                              # one user, for hsub (see below)
+hstun-ctl user reset-usage ali                                               # period counters to zero now
+```
+
+Periods are in UTC: `daily` from 00:00, `weekly` every 7 days from the anchor date, `monthly` on the anchor's day of the month (the 1st
+without an anchor; a short month uses its last day). `user add`/`set` take the anchor from `--anchor`, else today. Without `--reset` the
+quota counts until `reset-usage` (and counting for a user starts when counting is on, or at its first connection). When a period ends
+the counters of the period restart from zero; the lifetime totals are kept (`lifetime_up/down` in the JSON).
+
+Over quota means the same as an expired key: **new sessions are refused** (the usual decoy behaviour, no hint) and **existing sessions are
+closed within about five seconds** by the sweep that also closes revoked users. The user can connect again after the period resets or
+after `user reset-usage` (the reset is a mark in `users.tsv`, so it works with the exit stopped too). The exit reads `users.tsv` again
+when it changes (at most every two seconds) and no restart is needed, except the first time: `user add --quota`, `user set` and
+`user usage --enable` add `users_file`/`usage_file` to `server.toml` (a targeted edit with backup, `hstun check` by the instance's own
+binary, restart, health check and automatic undo) and a systemd drop-in with `StateDirectory=` for exits installed before this
+feature; new installs have both. Needs an hstun release that knows the keys; `hstun-ctl update` first on an older host. A `users.tsv`
+that the exit cannot read (it must be readable by the service user; the commands set that) means **no quotas are enforced**, which is
+logged at start.
+
+`user set --expires` changes the expiry that **counts**: the expiry inside a user's key cannot be changed without a new key, so
+`users.tsv` gets an override (column 9) that the exit uses instead of the key's own; `user list` shows the effective date, and `user
+lines` still derives the same key.
+
+`users.tsv` columns (tab separated, `-` = unset; the first five are unchanged and old files keep working): id, name, created, expires
+(of the key), mbit, quota bytes, reset period, anchor date, expiry override (Unix seconds, 0 = never), usage reset mark (Unix seconds).
+
+The admin listener (loopback, `admin_listen`) has `GET /usage` next to `/stats`:
+
+```
+$ curl -s http://127.0.0.1:$ADMIN_PORT/usage        # (pretty-printed here)
+{"now":1796250000,"users":[{"id":"0123456789ab","name":"ali","up":1204332,"down":8442332177,"total":8443536509,
+  "quota":50000000000,"reset":"monthly","period_start":1795305600,"period_end":1798156800,"expires":0,
+  "last_seen":1796249990,"sessions":2,"over_quota":false,"lifetime_up":..,"lifetime_down":..,
+  "by_carrier":{"ws":{"up":..,"down":..}},"by_listener":{"0.0.0.0:443":{"up":..,"down":..}}}]}
+```
+
+`up`, `down`, `total` are the current period (what counts against the quota). `hstun usage -config server.toml [-user N] [-json|-tsv]`
+asks the running server and falls back to the state file; `hstun-ctl user usage NAME --json` wraps it and adds `exit` (the instance
+name, or `--label`) and `updated`. It holds no key. To put the numbers into a subscription (`Subscription-Userinfo`), pipe it to hsub:
+
+```
+ssh helsinki 'hstun-ctl --name helsinki user usage ali --json' | hsub-ctl user set-usage ali --file -
+```
+
+A systemd timer for that push is in hsub's README (hsub never connects to an exit itself).
+
+### Telegram alerts
+
+`hstun-ctl watch` can also tell you on Telegram. The bot token and chat id live in `/etc/hstun/notify.conf` (0600, two lines
+`TELEGRAM_TOKEN=` and `TELEGRAM_CHAT_ID=`, host-wide). The token is read from a file or stdin, never from an argument, is never printed,
+and reaches `curl` through `--config -` so it is not in `ps`:
+
+```
+hstun-ctl notify set --telegram-token-file /root/tg.token --chat-id 123456789    # or --telegram-token-file - < file
+hstun-ctl notify test       # sends "hstun <host>: test message"
+hstun-ctl notify status     # on/off and the chat; never the token
+hstun-ctl notify off        # removes the token file and the dedupe state
+```
+
+Messages, each **once per event** (`/etc/hstun/notify.state`, "epoch<TAB>key", kept 60 days; a failed send is retried by the next run):
+an instance down (after the same N failures as the journal line, `--fails`), recovered, a user at **80 %** and at **100 %** of its quota
+(per period: the next period alerts again, and so does a `reset-usage`), and a user's key **expiring within 3 days** (effective expiry).
+`hstun-ctl watch --alerts-only` checks quota and expiry without running the tests. `HSTUN_TELEGRAM_API` replaces
+`https://api.telegram.org` (the tests use a fake endpoint). `backup` copies `/etc/hstun`, so a backup then holds the token: it is 0600,
+keep it private. Needs `curl`; the Telegram API must be reachable from the host (it is blocked in some countries: then use a proxy
+through `HTTPS_PROXY` in the unit's environment, which `curl` honours).
 
 ## Rotating the secret
 
