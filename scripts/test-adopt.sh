@@ -173,6 +173,11 @@ if "$T/bin/hstun-ctl" update --all >"$T/upd-bad.log" 2>&1; then fail "update acc
 cmp -s "$T/bin/hstun-chunk" "$T/chunk.before" && cmp -s "$T/bin/hstun" "$T/bin.hstun.before" || fail "failed preflight still replaced a binary"
 ok "update stops before replacing anything when a config is rejected"
 cp "$T/client.good" "$T/etc/hstun-cf/client.toml"
+"$T/bin/hstun-ctl" update --all --dry-run >"$T/upd-dry.log" 2>&1 || { cat "$T/upd-dry.log"; fail "update --dry-run"; }
+cmp -s "$T/bin/hstun-chunk" "$T/chunk.before" && cmp -s "$T/bin/hstun" "$T/bin.hstun.before" || fail "update --dry-run replaced a binary"
+has "$T/upd-dry.log" "nothing was installed or restarted"
+has "$T/upd-dry.log" "would restart instance cf"
+ok "update --dry-run reports the plan and changes nothing"
 "$T/bin/hstun-ctl" update --all >"$T/upd.log" 2>&1 || { cat "$T/upd.log"; fail "update"; }
 cmp -s "$T/bin/hstun" "$T/old/hstun" && cmp -s "$T/bin/hstun-chunk" "$T/old/hstun" || fail "binaries not replaced"
 cmp -s "$T/bin/hstun.prev" "$T/bin.hstun.before" && cmp -s "$T/bin/hstun-chunk.prev" "$T/chunk.before" || fail ".prev copies wrong"
