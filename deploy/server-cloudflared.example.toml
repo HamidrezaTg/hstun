@@ -24,6 +24,8 @@ idle_timeout    = "10m"
 # drain_timeout = "10s"                    # how long a stopping process lets streams in flight finish (0s = at once)
 # padding = "light"                       # off | light | strong: random filler on small records (needs a 0.5.0+ peer)
 # disable_probe = false                  # true refuses the measuring streams of `hstun probe`
+# cfprobe = false                       # true: measuring endpoints for `hstun cfprobe` under http_path/cfprobe/ (docs/cfprobe.md)
+# cfprobe_key_file = "/etc/hstun-cf/probe.key"   # optional: a separate key for it (`hstun keygen -out FILE`)
 admin_listen    = "127.0.0.1:9112"
 
 [[forward]]
