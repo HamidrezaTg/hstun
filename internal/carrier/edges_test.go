@@ -2,6 +2,8 @@ package carrier
 
 import (
 	"errors"
+	"io"
+	"net"
 	"testing"
 	"time"
 )
@@ -76,5 +78,47 @@ func TestNewEdgesEmpty(t *testing.T) {
 	e.Report("x", 0, nil) // nil-safe
 	if l, _ := e.Stats(); l != nil {
 		t.Fatal("nil stats")
+	}
+}
+
+func TestEdgesCountLiveBytesAndActiveSeconds(t *testing.T) {
+	e := NewEdges([]string{"a:443", "b:443"})
+	clk := time.Unix(5000, 0)
+	e.now = func() time.Time { return clk }
+	e.Moved("a:443", 1000, 200)
+	e.Moved("a:443", 500, 0) // the same second: one active second
+	clk = clk.Add(10 * time.Second)
+	e.Moved("a:443", 0, 300)
+	e.Moved("zzz:443", 9, 9) // not in the list: ignored
+	e.Moved("b:443", 0, 0)   // nothing moved: not recorded
+	list, _ := e.Stats()
+	a, b := list[0], list[1]
+	if a.BytesRx != 1500 || a.BytesTx != 500 || a.ActiveS != 2 || a.LastAt != clk.Unix() {
+		t.Fatalf("a: %+v", a)
+	}
+	if b.BytesRx+b.BytesTx != 0 || b.ActiveS != 0 || b.LastAt != 0 {
+		t.Fatalf("b: %+v", b)
+	}
+	var nilEdges *Edges
+	nilEdges.Moved("a:443", 1, 1) // no list: harmless
+}
+
+func TestCountConnAttributesBytesToTheDialledEdge(t *testing.T) {
+	e := NewEdges([]string{"a:443"})
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+	cc := &countConn{Conn: c1, e: e, addr: "a:443"}
+	go func() { _, _ = c2.Write([]byte("hello")); buf := make([]byte, 3); _, _ = c2.Read(buf) }()
+	buf := make([]byte, 5)
+	if _, err := io.ReadFull(cc, buf); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cc.Write([]byte("abc")); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := e.Stats()
+	if list[0].BytesRx != 5 || list[0].BytesTx != 3 {
+		t.Fatalf("%+v", list[0])
 	}
 }

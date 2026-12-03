@@ -26,7 +26,8 @@ looked up through protected "bootstrap" resolvers, so the tunnel never loops int
 | `ExitIP() (string, error)` | the public IP of the exit, by one HTTPS request to `api.ipify.org` through the running tunnel (10 s); only when the user asks |
 | `ExitInfo() (string, error)` | `ExitIP` plus the exit's country: JSON `ip`, `country`, `code` (one HTTPS request to `ipwho.is` through the tunnel, falls back to `api.ipify.org` with no country); only when the user asks or turned "show the exit after connecting" on |
 | `Latency(profileJSON, protector) string` | how fast the profile's exit answers, no tunnel needed: 3 TLS handshakes (with the carriers' SNI and fingerprint) to the profile's edge list or server name, JSON `ms` (median), `addr`, `ok`, `tries`, `loss`, or `error`; at most 15 s |
-| `SpeedTest(profileJSON, protector) string` | bandwidth to the profile's exit, no tunnel needed (a running one only shares the link): opens its own session, downloads and uploads over the exit's probe streams, each direction stopping at 4 MB or 6 s, timing only the steady part (after the first 32 KB, so no handshake in the figure); JSON `ok`, `down_mbit`, `up_mbit`, `ms` (session setup), `carrier`, or `error`; at most 20 s. With carrier `auto` it tries ws, http, chunk in turn. Needs an exit with probes on (0.5.0 or later) |
+| `SpeedTest(profileJSON, protector) string` | bandwidth to the profile's exit, no tunnel needed (a running one only shares the link): opens its own session, downloads and uploads over the exit's probe streams, each direction stopping at 4 MB or 6 s (the profile's `speed_bytes`, when set, caps both directions together: half each), timing only the steady part (after the first 32 KB, so no handshake in the figure); JSON `ok`, `down_mbit`, `up_mbit`, `ms` (session setup), `carrier`, or `error`; at most 20 s. With carrier `auto` it tries ws, http, chunk in turn. Needs an exit with probes on (0.5.0 or later) |
+| `CFScan(profileJSON, mode, extra, protector) string` | Cloudflare edge addresses of one path, no tunnel needed. `check`: JSON `cloudflare` (the profile or code has connect edges, or the server name resolves into Cloudflare's published ranges, `internal/cfedge/ips-v4.txt` from cloudflare.com/ips-v4). `scan`: ranks the path's own edges + `extra` (comma list of stored good ones) + 100 random addresses from those ranges; `rank`: the same without the random ones. TLS handshakes with the path's SNI and fingerprint (`client.ScanEdgesDial`, 16 at once, least loss then lowest median), within about 1 MB and 30 s (`SpeedCancel` ends it); JSON `best` (up to 5 `ip:443`, best first), `results`, `attempts`, `bytes`, `drawn`, or `error` |
 | `SpeedCancel()` | ends the running speed tests (they return `error`); harmless when none runs |
 | `ExitInfoFor(profileJSON, protector) string` | where one profile's server comes out, no tunnel needed: starts the profile's connection of its own, asks `ipwho.is` through it (falls back to `api.ipify.org`), retries up to 20 s while an hstun session comes up; JSON `ip`, `country`, `code` or `error`. Safe in parallel (the app runs 4 at a time) |
 | `PoolSetVisible(visible bool)` | tells a running pool whether the app is on screen (idle servers are re-ranked every 10 minutes then, every 30 otherwise) |
@@ -87,13 +88,13 @@ proxy, DNS and the app's own lookups use it exactly like a single profile.
                        "latency_ms": 41, "down_mbit": 38.5}]}}
 ```
 
-- `hot` (1..4, default 2) members are connected at once; the others are not started. Each member is an hstun or Xray profile run
+- `hot` (1..4, default 2) members are connected at once; the others are not started. Each member is an hstun profile run
   as an upstream of its own (no listener, no fixed port). The pool-level `dns`, `mtu`, `udp`, `quic` and `proxy_*` fields apply to the
   whole pool; the proxy mode is a SOCKS5 CONNECT front (UDP ASSOCIATE is refused there; the VPN mode carries UDP).
 - **Scheduling.** A new TCP stream or UDP association goes to the hot, healthy member with the fewest active streams (ties: lower
   latency, then id); an existing stream stays on its member. A dial that fails is tried on the next member at once.
 - **Health.** A member gets no traffic until its first probe passes (one HTTP GET to the ping page through it, `ping_url` of the
-  member profile or `gstatic.com/generate_204`: an Xray core reports "running" even when its server is dead, so only a request tells).
+  member profile or `gstatic.com/generate_204`: a member can be "running" while its server is dead, so only a request tells).
   Hot members are probed every 30 s; two failed probes in a row mark it down (one failed probe is re-checked after 5 s). Three dial
   errors in a row make the next probe urgent, and one more failure marks it down. The best idle member is started in the background
   at once; a down member is retried after 30 s, 60 s, ... up to 10 min.
@@ -115,5 +116,5 @@ proxy, DNS and the app's own lookups use it exactly like a single profile.
   `exit_ip`, `exit_country`, `exit_code`, `exit_at`, and `reason` for a down one.
 
 Tests: `pool_test.go` (fake members: scheduling, first probe, failover, burst, promotion and hysteresis, drain, exit restriction,
-all down, recovery), `pool_e2e_test.go` (two real hstun exits and a local Xray server, one exit killed mid-session; an exit group
+all down, recovery), `pool_e2e_test.go` (three real hstun exits, one exit killed mid-session; an exit group
 that goes down; exit lookups).

@@ -64,15 +64,10 @@ fun ShareProfileScreen(modifier: Modifier, id: String) {
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             OutlinedButton(onClick = { pf.copyText("pair code", p.code); copied = true }) { Text(str("share_copy")) }
-            // a share line is an hstun thing; an Xray profile's code already is a share link
-            if (p.kind == Profile.KIND_HSTUN) {
-                OutlinedButton(onClick = { pf.copyText("hstun line", shareLine(p.code, p.name)); copied = true }) { Text(str("share_copy_line")) }
-            }
+            OutlinedButton(onClick = { pf.copyText("hstun line", shareLine(p.code, p.name)); copied = true }) { Text(str("share_copy_line")) }
             pf.shareText?.let { share -> OutlinedButton(onClick = { share(p.code) }) { Text(str("share_text")) } }
         }
-        if (p.kind == Profile.KIND_HSTUN) {
-            Text(str("share_line_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Text(str("share_line_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (copied) Text(str("share_copied"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

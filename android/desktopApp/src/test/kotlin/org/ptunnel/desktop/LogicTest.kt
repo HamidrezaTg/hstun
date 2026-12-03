@@ -12,7 +12,6 @@ import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.Split
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.data.parseAddInput
-import org.ptunnel.shared.data.isHttpUrl
 import org.ptunnel.shared.data.LatencyResult
 import org.ptunnel.shared.data.Latencies
 import org.ptunnel.shared.data.Languages
@@ -228,31 +227,24 @@ class LogicTest {
         // an hstun code, and a share line
         assertEquals(listOf(code), parseAddInput(code).hstun)
         assertEquals(listOf("hstun://" + "A".repeat(40) + "#Name"), parseAddInput("hstun://" + "A".repeat(40) + "#Name").hstun)
-        // several lines of several kinds at once
+        // several lines at once; links of other kinds (vless://, vmess://, trojan://, ss://, JSON entries) are not recognised at all
         val many = parseAddInput(
             "vless://u@a.example:443?type=ws#A\nvmess://eyJhZGQiOiJ4In0=\n\ntrojan://pw@b.example:443#B\nss://YWVzOnB3@c.example:1#C\nhttps://p.example/sub/1\n$code\n",
         )
-        assertEquals(4, many.xray.size)
         assertEquals(listOf("https://p.example/sub/1"), many.subs)
         assertEquals(listOf(code), many.hstun)
-        assertEquals(5, many.servers)
-        // a 3x-ui JSON entry is one server
-        assertEquals(1, parseAddInput("{\"outbounds\":[{\"protocol\":\"vless\"}]}").xray.size)
-        // a base64 blob that holds links is read too (standard and URL-safe alphabets)
-        val blob = java.util.Base64.getEncoder().encodeToString("vless://u@a.example:443?type=ws#A\ntrojan://pw@b.example:443#B".toByteArray())
-        assertEquals(2, parseAddInput(blob).xray.size)
-        assertEquals(2, parseAddInput(blob.replace('+', '-').replace('/', '_')).xray.size)
+        assertEquals(1, many.servers)
+        assertTrue(parseAddInput("vless://u@a.example:443?type=ws#A\ntrojan://pw@b.example:443#B").isEmpty)
+        assertTrue(parseAddInput("{\"outbounds\":[{\"protocol\":\"vless\"}]}").isEmpty)
+        // a base64 blob that holds hstun lines is read too (standard and URL-safe alphabets)
+        val blob = java.util.Base64.getEncoder().encodeToString(("hstun://" + "A".repeat(40) + "#A\nhstun://" + "B".repeat(40) + "#B").toByteArray())
+        assertEquals(2, parseAddInput(blob).hstun.size)
+        assertEquals(2, parseAddInput(blob.replace('+', '-').replace('/', '_')).hstun.size)
         // nothing to add
         assertTrue(parseAddInput("hello world").isEmpty)
         assertTrue(parseAddInput("").isEmpty)
         assertTrue(parseAddInput(null).isEmpty)
         assertTrue(parseAddInput("AbCdEfGhIjKlMnOpQrSt").isEmpty) // base64-looking, but not links
-    }
-
-    @Test
-    fun httpUrlCheck() {
-        assertTrue(isHttpUrl("https://www.gstatic.com/generate_204"))
-        assertTrue(!isHttpUrl("ftp://x") && !isHttpUrl("https://") && !isHttpUrl("https://a b"))
     }
 
     @Test
@@ -284,13 +276,19 @@ class LogicTest {
 
     @Test
     fun globalOptionsSurviveTheSettingsFile() {
-        val s = AppSettings(modeChosen = true, mode = Mode.PROXY, proxyPort = 2000, proxyAuth = false, split = Split.ALL_EXCEPT_SELECTED, apps = setOf("a", "b"), pingUrl = "https://example.org/ping")
+        val s = AppSettings(modeChosen = true, mode = Mode.PROXY, proxyPort = 2000, proxyAuth = false, split = Split.ALL_EXCEPT_SELECTED, apps = setOf("a", "b"),
+            speedServers = 12, speedDataMb = 20, pinnedPaths = mapOf("g:x:y" to "p1"))
         assertEquals(s, AppSettings.parse(s.toJson()))
         // an old settings file has none of them: nothing chosen yet, the defaults
         val old = AppSettings.parse("""{"theme":"DARK"}""")
-        assertTrue(!old.modeChosen && old.mode == Mode.VPN && old.proxyAuth && old.pingUrl.isEmpty())
-        // a ping URL that is not a web address is dropped, a port outside 1024..65535 means random
-        assertEquals("", AppSettings.parse("""{"pingUrl":"javascript:1"}""").pingUrl)
+        assertTrue(!old.modeChosen && old.mode == Mode.VPN && old.proxyAuth && old.pinnedPaths.isEmpty())
+        // the speed test settings default to 5 servers and 5 MB, and out-of-range values are brought back
+        assertEquals(5, old.speedServers)
+        assertEquals(5, old.speedDataMb)
+        assertEquals(20, AppSettings.parse("""{"speedServers":99}""").speedServers)
+        assertEquals(1, AppSettings.parse("""{"speedServers":0}""").speedServers)
+        assertEquals(5, AppSettings.parse("""{"speedDataMb":7}""").speedDataMb)
+        // a port outside 1024..65535 means random
         assertEquals(0, AppSettings.parse("""{"mode":"VPN","proxyPort":80}""").proxyPort)
     }
 }

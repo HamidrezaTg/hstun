@@ -18,7 +18,7 @@ import (
 )
 
 // Pool mode: the profile carries "pool": {...} and the tunnel's upstream is a Pool instead of one server. A pool is built from a
-// list of member profiles (each an hstun or Xray profile, run as an upstream of its own). It keeps the best "hot" members
+// list of member profiles (each an hstun profile, run as an upstream of its own). It keeps the best "hot" members
 // connected, the others idle (not started, so they cost nothing), sends each new TCP stream or UDP association to the healthy hot
 // member with the fewest active streams, and leaves an existing stream where it is. A member that fails its probes or a burst of
 // dials is marked down and the best idle member takes its place at once; a clearly better idle member (30 % better score twice in
@@ -27,7 +27,7 @@ import (
 //
 //	"pool": {"hot": 2,                       // 1..4, default 2
 //	         "exit_ip": "",                  // "" = any exit; else only members whose exit address is this one
-//	         "members": [{"id": "...", "name": "...", "profile": {<an hstun or xray profile>},
+//	         "members": [{"id": "...", "name": "...", "profile": {<an hstun profile>},
 //	                      "exit_ip": "", "exit_country": "", "exit_code": "", "exit_at": 0,   // what the app knows (cache)
 //	                      "latency_ms": 0, "down_mbit": 0}]}                                  // earlier ping and speed results
 //
@@ -117,7 +117,7 @@ type poolHooks struct {
 
 type pmember struct {
 	spec poolMemberSpec
-	kind string // hstun or xray
+	kind string // always hstun (kept in the stats)
 
 	// guarded by Pool.mu
 	state       string
@@ -222,9 +222,6 @@ func newPool(spec *poolSpec, _ *profile, log *slog.Logger, h poolHooks, tm poolT
 		var mp profile
 		if err := json.Unmarshal(ms.Profile, &mp); err != nil {
 			return nil, fmt.Errorf("pool: member %q: %w", ms.ID, err)
-		}
-		if mp.isXray() {
-			m.kind = "xray"
 		}
 		ip := net.ParseIP(strings.TrimSpace(ms.ExitIP))
 		if code := strings.ToUpper(strings.TrimSpace(ms.ExitCode)); ip != nil || code != "" {

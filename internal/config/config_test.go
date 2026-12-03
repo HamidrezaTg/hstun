@@ -495,3 +495,35 @@ func TestServerCFProbeKeys(t *testing.T) {
 		t.Error("cfprobe must default to off")
 	}
 }
+
+func TestChunkConnPatternKeys(t *testing.T) {
+	base := "[client]\nserver=\"h.example:443\"\nsecret_file=\"s\"\ncarrier=\"chunk\"\n"
+	for _, extra := range []string{
+		"", "chunk_conn_requests=\"8-32\"\nchunk_conn_age=\"15s-20s\"\nchunk_new_conns_per_sec=0\n",
+		"chunk_conn_requests=\"12\"\nchunk_conn_age=\"30s\"\nchunk_new_conns_per_sec=100\n",
+	} {
+		c, err := LoadClient(write(t, base+extra))
+		if err != nil {
+			t.Errorf("%q rejected: %v", extra, err)
+			continue
+		}
+		if extra == "" && c.Client.NewConnLimiter() == nil {
+			t.Error("the default must cap new connections")
+		}
+		if strings.Contains(extra, "per_sec=0") && c.Client.NewConnLimiter() != nil {
+			t.Error("0 must mean no cap")
+		}
+	}
+	for name, extra := range map[string]string{
+		"requests reversed": "chunk_conn_requests=\"32-8\"\n", "requests zero": "chunk_conn_requests=\"0-5\"\n",
+		"requests huge": "chunk_conn_requests=\"8-5000\"\n", "requests text": "chunk_conn_requests=\"a-b\"\n",
+		"requests open": "chunk_conn_requests=\"8-\"\n", "age reversed": "chunk_conn_age=\"20s-15s\"\n",
+		"age tiny": "chunk_conn_age=\"1s-2s\"\n", "age no unit": "chunk_conn_age=\"15-20\"\n",
+		"age huge": "chunk_conn_age=\"15s-1h\"\n", "rate negative": "chunk_new_conns_per_sec=-1\n",
+		"rate huge": "chunk_new_conns_per_sec=5000\n",
+	} {
+		if _, err := LoadClient(write(t, base+extra)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

@@ -159,15 +159,6 @@ func ExitInfoFor(profileJSON string) string { return mobile.ExitInfoFor(profileJ
 // PoolSetVisible is mobile.PoolSetVisible: tells a running pool whether the app is on screen.
 func PoolSetVisible(visible bool) { mobile.PoolSetVisible(visible) }
 
-// ParseLink is mobile.ParseLink: what a VLESS, VMess, Trojan or Shadowsocks share link says, or {"error": "..."}.
-func ParseLink(link string) string {
-	s, err := mobile.ParseLink(link)
-	if err != nil {
-		return errJSON(err)
-	}
-	return s
-}
-
 // FetchSub is mobile.FetchSub (through the tunnel when it is up, else direct): the subscription as
 // JSON, or {"error": "..."}.
 func FetchSub(url string) string {
@@ -190,3 +181,14 @@ func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+// CFScan is mobile.CFScan without a protector (mode check, scan or rank; extra = the stored edges, comma list): JSON, or {"error"}.
+func CFScan(profileJSON, mode, extra string) string {
+	return mobile.CFScan(profileJSON, mode, extra, nil)
+}
+
+// ReportSend is mobile.ReportSend: POSTs a diagnostics report (through the tunnel when it is up); {"status": 200} or {"error"}.
+func ReportSend(url, body string) string { return mobile.ReportSend(url, body) }
+
+// ASNLookup is mobile.ASNLookup without a protector: {"asn", "org", "cc"} from the subscription's /asn, or {"error"}.
+func ASNLookup(url string) string { return mobile.ASNLookup(url, nil) }

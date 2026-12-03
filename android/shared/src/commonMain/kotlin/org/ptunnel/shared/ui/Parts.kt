@@ -58,18 +58,8 @@ fun pingColor(ms: Int): Color {
     }
 }
 
-/** "VLESS · WS · TLS" for a proxy server, "hstun · ws" for an hstun exit: plain text, no badges. */
-fun serverSubtitle(p: Profile): String {
-    val x = p.xray
-    if (x != null) {
-        return buildList {
-            add(x.protocol)
-            if (x.transport.isNotEmpty()) add(x.transport.uppercase())
-            if (x.security.isNotEmpty() && x.security != "none") add(x.security.uppercase())
-        }.joinToString(" · ")
-    }
-    return if (p.carrier.isEmpty()) "hstun" else "hstun · ${p.carrier}"
-}
+/** "hstun · ws" for an exit: plain text, no badges. */
+fun serverSubtitle(p: Profile): String = "hstun · " + p.effectiveCarrier
 
 /** A rounded square with a country's flag, or a neutral place mark when the country is not known. */
 @Composable

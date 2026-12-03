@@ -109,6 +109,8 @@ func New(cfg *config.ClientFile, logger *slog.Logger) (*Client, error) {
 	idle, _ := time.ParseDuration(cfg.Client.IdleTimeout)
 	stagger, _ := time.ParseDuration(cfg.Client.DialStagger)
 	drain, _ := time.ParseDuration(cfg.Client.DrainTimeout)
+	reqRange, _ := config.ParseIntRange(cfg.Client.ChunkConnRequests, 1, 1000)
+	ageRange, _ := config.ParseDurRange(cfg.Client.ChunkConnAge, 2*time.Second, 5*time.Minute)
 	c := &Client{
 		cfg: cfg, log: logger, key: key, ping: ping, idle: idle, stagger: stagger, drain: drain,
 		opts: carrier.Options{
@@ -118,6 +120,7 @@ func New(cfg *config.ClientFile, logger *slog.Logger) (*Client, error) {
 			ChunkUp:   cfg.Client.ChunkUpBytes,
 			ChunkDown: cfg.Client.ChunkDownBytes, ChunkPar: cfg.Client.ChunkParallel,
 			ChunkNoReuse: cfg.Client.ChunkReuse == "off", ChunkWarm: cfg.Client.ChunkWarm,
+			ChunkConnRequests: reqRange, ChunkConnAge: ageRange, NewConns: cfg.Client.NewConnLimiter(), ChunkReuseGap: cfg.Client.ChunkReuseGap,
 		},
 	}
 	c.tuning = carrier.NewChunkTuning(min(orInt(cfg.Client.ChunkUpBytes, httpmode.DefaultChunkUp), 64<<10), min(orInt(cfg.Client.ChunkDownBytes, httpmode.DefaultChunkDown), 128<<10))

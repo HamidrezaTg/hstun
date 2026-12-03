@@ -254,6 +254,86 @@ grep -Eq 'phone1 .* revoked$' <("$T/bin/hstun-ctl" user list 2>&1) || fail "user
 "$T/bin/hstun-ctl" user add phone1 --yes >/dev/null 2>&1 || fail "a revoked name could not be used again"
 kill "$upid" 2>/dev/null || true
 ok "user revoke closes the user's sessions within seconds and keeps them out"
+
+# --- share paths: path add/list/remove and user lines (every way to reach the exit, one line each) ---
+H="$T/bin/hstun"; CTL="$T/bin/hstun-ctl"; DOT=$(printf '\xc2\xb7')
+pinfo() { "$H" pair-info "$1"; } # decodes a line without printing any secret
+pf() { pinfo "$1" | sed -n "s/^$2=//p"; } # FIELD of a line
+"$CTL" path list >"$T/pl0.log" 2>&1 || { cat "$T/pl0.log"; fail "path list"; }
+grep -Eq "^direct +[0-9.]+:$base " "$T/pl0.log" && grep -q "ws,http" "$T/pl0.log" && grep -q "defaults derived" "$T/pl0.log" || { cat "$T/pl0.log"; fail "path list does not show the derived default (direct, ws,http)"; }
+nusers=$(grep -c . "$T/etc/hstun/users.tsv")
+"$CTL" user lines phone2 >"$T/ul0.log" 2>"$T/ul0.err" || { cat "$T/ul0.err"; fail "user lines"; }
+[ "$(grep -c '^hstun://' "$T/ul0.log")" = 2 ] || { cat "$T/ul0.log"; fail "default user lines: expected one line per server carrier (ws, http)"; }
+grep -q "private" "$T/ul0.err" || fail "user lines does not mark its output private"
+[ "$(grep -c . "$T/etc/hstun/users.tsv")" = "$nusers" ] || fail "user lines created a user"
+wsline=$(sed -n 1p "$T/ul0.log"); htline=$(sed -n 2p "$T/ul0.log")
+[ "$(pf "$wsline" carrier)" = ws ] && [ "$(pf "$htline" carrier)" = http ] || fail "default lines are not ws then http"
+[ "$(pf "$wsline" tls)" = spki ] && [ "$(pf "$wsline" server)" = "$(pf "$ucode2" server)" ] && [ "$(pf "$wsline" http_path)" = "$(pf "$ucode2" http_path)" ] || fail "default line differs from the user add code in server, tls or paths"
+# the same key as `user add` printed: same user id, same key id (nothing new was created), hello key present
+[ "$(pf "$wsline" user_id)" = "$(pf "$ucode2" user_id)" ] && [ "$(pf "$wsline" key_id)" = "$(pf "$ucode2" key_id)" ] && [ "$(pf "$wsline" user_id)" != "" ] || fail "user lines made a new key instead of reusing the user's"
+[ "$(pf "$wsline" hello_key)" = true ] && [ "$(pf "$wsline" name)" = "$(hostname -s) $DOT ws direct" ] || { pinfo "$wsline"; fail "line name or hello key"; }
+"$CTL" user lines phone2 >"$T/ul0b.log" 2>/dev/null; cmp -s "$T/ul0.log" "$T/ul0b.log" || fail "user lines is not repeatable (it printed other keys the second time)"
+# no secret in the lines beyond the key itself: the exit's own secret never appears
+if grep -q . "$T/etc/hstun/secret" && "$H" pair-info "$wsline" | grep -q "$(cat "$T/etc/hstun/secret")"; then fail "pair-info printed a secret"; fi
+echo "${wsline#hstun://}" | sed 's/#.*//' | base64 -d | grep -qx "secret=$(cat "$T/etc/hstun/secret")" && fail "a line carries the exit's own secret"
+ok "user lines: one line per carrier, the user's existing key (same id and key as user add), repeatable, marked private"
+
+"$CTL" path add cf cf.example.org:443 --carriers chunk --connect "104.16.0.1:443,104.21.43.22:443" --label CF >"$T/pa.log" 2>&1 || { cat "$T/pa.log"; fail "path add"; }
+ls "$T"/etc/hstun/install.conf.bak-* >/dev/null 2>&1 || fail "path add made no backup of install.conf"
+"$CTL" path list >"$T/pl1.log" 2>&1
+grep -q '^direct ' "$T/pl1.log" && grep -q '^cf ' "$T/pl1.log" && grep -q "104.16.0.1:443,104.21.43.22:443" "$T/pl1.log" || { cat "$T/pl1.log"; fail "path list after add (the default must be kept next to the new path)"; }
+grep -q "defaults derived" "$T/pl1.log" && fail "path list still calls saved paths defaults"
+"$CTL" user lines phone2 >"$T/ul1.log" 2>/dev/null
+[ "$(grep -c '^hstun://' "$T/ul1.log")" = 3 ] || { cat "$T/ul1.log"; fail "expected 3 lines after path add (ws, http, chunk CF)"; }
+cfline=$(grep -F "chunk" <(while read -r l; do echo "$(pf "$l" carrier) $l"; done <"$T/ul1.log") | sed 's/^chunk //')
+[ "$(pf "$cfline" server)" = cf.example.org:443 ] && [ "$(pf "$cfline" tls)" = system ] && [ "$(pf "$cfline" connect)" = "104.16.0.1:443,104.21.43.22:443" ] && [ -z "$(pf "$cfline" spki)" ] || { pinfo "$cfline"; fail "the Cloudflare chunk line"; }
+[ "$(pf "$cfline" name)" = "$(hostname -s) $DOT chunk CF" ] || { pinfo "$cfline"; fail "chunk CF line name"; }
+[ "$(pf "$cfline" user_id)" = "$(pf "$ucode2" user_id)" ] && [ "$(pf "$cfline" key_id)" = "$(pf "$ucode2" key_id)" ] || fail "the CF line has another key"
+"$CTL" user lines phone2 --path cf --label Jery >"$T/ul2.log" 2>/dev/null
+[ "$(grep -c '^hstun://' "$T/ul2.log")" = 1 ] && [ "$(pf "$(cat "$T/ul2.log")" name)" = "Jery $DOT chunk CF" ] || { cat "$T/ul2.log"; fail "--path and --label"; }
+"$CTL" user lines phone2 --carrier ws >"$T/ul3.log" 2>/dev/null
+[ "$(grep -c '^hstun://' "$T/ul3.log")" = 1 ] && [ "$(pf "$(cat "$T/ul3.log")" carrier)" = ws ] || fail "--carrier ws"
+"$CTL" user lines phone2 --json >"$T/ul4.json" 2>/dev/null
+python3 - "$T/ul4.json" <<'PY' || fail "user lines --json is not the expected JSON"
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["private"] is True and d["user"] == "phone2" and len(d["lines"]) == 3, d
+for l in d["lines"]:
+    assert l["line"].startswith("hstun://") and l["carrier"] in ("ws", "http", "chunk") and l["name"] and l["server"], l
+assert {l["path"] for l in d["lines"]} == {"direct", "cf"}
+PY
+if "$CTL" user lines nobody >/dev/null 2>&1; then fail "user lines for an unknown user succeeded"; fi
+if "$CTL" user lines phone2 --path nope >/dev/null 2>&1; then fail "user lines with an unknown path printed something"; fi
+# user add --lines prints the new user's lines at once (all paths) instead of the single code
+"$CTL" user add carol --lines --yes >"$T/ual.log" 2>"$T/ual.err" || { cat "$T/ual.err"; fail "user add --lines"; }
+[ "$(grep -c '^hstun://' "$T/ual.log")" = 3 ] && ! grep -q 'hstun-pair:' "$T/ual.log" || { cat "$T/ual.log"; fail "user add --lines output"; }
+[ "$(pf "$(sed -n 1p "$T/ual.log")" user_id)" = "$(pf "$(sed -n 3p "$T/ual.log")" user_id)" ] || fail "user add --lines: lines of one user carry different ids"
+grep -Eq '^[0-9a-f]{12} +carol ' <("$CTL" user list 2>&1) || fail "user add --lines did not list the user"
+"$CTL" user lines carol >"$T/ual2.log" 2>/dev/null; cmp -s "$T/ual.log" "$T/ual2.log" || fail "user lines for a fresh user differs from user add --lines"
+if "$CTL" user add dave --lines --connect 104.16.0.1:443 --yes >/dev/null 2>&1; then fail "user add --lines accepted --connect"; fi
+# a revoked user gets no lines
+"$CTL" user revoke carol >/dev/null 2>&1 && if "$CTL" user lines carol >/dev/null 2>&1; then fail "user lines for a revoked user"; fi
+# validation
+for bad in "x1 nocolon" "x1 host:99999" "BAD host:443" "x1 host:443 --carriers quic" "x1 host:443 --connect 1.2.3.4" "x1 host:443 --tls spki-ish" "x1 host:443 --label bad;label" "x1 host:443 --carriers ws,nope"; do
+  # shellcheck disable=SC2086
+  if "$CTL" path add $bad >/dev/null 2>&1; then fail "path add accepted: $bad"; fi
+done
+if "$CTL" path add cf other.example.org:443 >/dev/null 2>&1; then fail "path add accepted a duplicate id"; fi
+"$CTL" path add alt 198.51.100.7:8443 --carriers ws --tls spki --label alt >/dev/null 2>&1 || fail "path add with --tls spki on a direct exit"
+"$CTL" user lines phone2 --path alt >"$T/ul5.log" 2>/dev/null
+[ "$(pf "$(cat "$T/ul5.log")" server)" = 198.51.100.7:8443 ] && [ "$(pf "$(cat "$T/ul5.log")" tls)" = spki ] && [ -n "$(pf "$(cat "$T/ul5.log")" spki)" ] || fail "spki path line"
+"$CTL" path remove alt >/dev/null 2>&1 && "$CTL" path remove cf >/dev/null 2>&1 || fail "path remove"
+if "$CTL" path remove direct >/dev/null 2>&1; then fail "path remove removed the last path"; fi
+if "$CTL" path remove cf >/dev/null 2>&1; then fail "path remove of a missing id succeeded"; fi
+[ "$("$CTL" user lines phone2 2>/dev/null | grep -c '^hstun://')" = 2 ] || fail "lines after removing the paths"
+"$CTL" path add cf cf.example.org:443 >/dev/null 2>&1 && "$CTL" path reset >/dev/null 2>&1 && ! grep -q '^cf ' <("$CTL" path list 2>&1) || fail "path reset"
+# a server without the ws carrier refuses a ws path
+cp "$T/etc/hstun/server.toml" "$T/server.toml.keep"
+sed -i 's/^carriers     = \["ws", "http"\]/carriers     = ["http"]/' "$T/etc/hstun/server.toml"
+if "$CTL" path add wsonly x.example.org:443 --carriers ws >/dev/null 2>&1; then fail "path add accepted ws on an exit that does not serve it"; fi
+[ "$("$CTL" user lines phone2 2>/dev/null | grep -c '^hstun://')" = 1 ] || fail "the default path should offer only http on an http-only exit"
+cp "$T/server.toml.keep" "$T/etc/hstun/server.toml"
+ok "path add/list/remove/reset: validation, backup of install.conf, defaults kept, edges and spki, lines decoded with hstun pair-info, user add --lines"
 # a lost revocation list: doctor says so (the exit refuses user keys meanwhile, internal/auth TestRevocationListFailsClosed)
 mv "$T/etc/hstun/users-revoked" "$T/users-revoked.away"
 "$T/bin/hstun-ctl" doctor >"$T/doc-rev.log" 2>&1 || true

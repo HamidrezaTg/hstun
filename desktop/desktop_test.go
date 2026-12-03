@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"hstun/desktop/localexit"
-	"hstun/internal/xrun/xruntest"
+	"hstun/internal/pair"
 )
 
 func freeAddr(t *testing.T) string {
@@ -131,12 +131,17 @@ func TestProxyModeWithHTTPProxy(t *testing.T) {
 }
 
 func TestFetchSubJSON(t *testing.T) {
+	code := "hstun://" + strings.TrimPrefix((&pair.Code{Server: "ex.example.org:443", Carrier: "ws", TLS: "system", Secret: strings.Repeat("ab", 32)}).String(), "hstun-pair:") + "#X"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/ok" {
+		if r.URL.Path != "/ok" && r.URL.Path != "/foreign" {
 			http.NotFound(w, r)
 			return
 		}
-		io.WriteString(w, "vless://u@h.example.com:443#X\n")
+		if r.URL.Path == "/foreign" {
+			io.WriteString(w, code+"\nvless://u@h.example.com:443#X\n")
+			return
+		}
+		io.WriteString(w, code+"\n")
 	}))
 	defer srv.Close()
 	var ok struct {
@@ -146,6 +151,9 @@ func TestFetchSubJSON(t *testing.T) {
 		t.Fatalf("ok: %v %+v", err, ok)
 	}
 	var bad map[string]any
+	if err := json.Unmarshal([]byte(FetchSub(srv.URL+"/foreign")), &bad); err != nil || bad["error"] == nil || bad["foreign"] != float64(1) {
+		t.Fatalf("foreign: %v %v", err, bad)
+	}
 	if err := json.Unmarshal([]byte(FetchSub(srv.URL+"/missing")), &bad); err != nil || bad["error"] == nil {
 		t.Fatalf("404: %v %v", err, bad)
 	}
@@ -330,48 +338,18 @@ func TestSpeedTestAgainstALocalExit(t *testing.T) {
 	SpeedCancel() // nothing running: harmless
 }
 
-// An xray profile (a VLESS link to a local Xray server) serves the same SOCKS5 and HTTP proxies.
-func TestXrayProfileProxyModeWithHTTPProxy(t *testing.T) {
-	socks, httpAddr, org := freeAddr(t), freeAddr(t), origin(t)
-	prof, _ := json.Marshal(map[string]any{"xray": xruntest.VLESS(t), "proxy_private": true, "proxy_listen": socks, "http_listen": httpAddr})
-	if e := Start(string(prof)); e != "" {
-		t.Fatal(e)
-	}
-	defer Stop()
-	if !Running() {
-		t.Fatal("not running")
-	}
-	pu, _ := url.Parse("http://" + httpAddr)
-	hc := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}, Timeout: 10 * time.Second}
-	r, err := hc.Get("http://" + org + "/")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := io.ReadAll(r.Body)
-	r.Body.Close()
-	if string(b) != "origin-ok" {
-		t.Fatalf("http proxy over xray: %q", b)
-	}
-	var s map[string]any
-	if err := json.Unmarshal([]byte(Stats()), &s); err != nil || s["carrier"] != "xray:vless/tcp" {
-		t.Fatalf("stats %s", Stats())
-	}
-	var l map[string]any
-	if err := json.Unmarshal([]byte(ParseLink("vless://x@h.example.org:1?type=tcp")), &l); err != nil || l["protocol"] != "vless" {
-		t.Fatalf("ParseLink: %v %v", l, err)
-	}
-	if err := json.Unmarshal([]byte(ParseLink("nope")), &l); err != nil || l["error"] == nil {
-		t.Fatalf("ParseLink of junk: %v", l)
-	}
-}
-
-// A pool of two Xray profiles serves the HTTP proxy, and the pool shows in the stats.
+// A pool of two hstun profiles serves the HTTP proxy, and the pool shows in the stats.
 func TestPoolProfileProxyModeWithHTTPProxy(t *testing.T) {
 	socks, httpAddr, org := freeAddr(t), freeAddr(t), origin(t)
 	ping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
 	t.Cleanup(ping.Close)
 	member := func(id string) map[string]any {
-		return map[string]any{"id": id, "name": id, "profile": map[string]any{"xray": xruntest.VLESS(t), "proxy_private": true, "ping_url": ping.URL}}
+		code, stop, err := localexit.Start(t.TempDir(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(stop)
+		return map[string]any{"id": id, "name": id, "profile": map[string]any{"code": code, "ping_url": ping.URL}}
 	}
 	prof, _ := json.Marshal(map[string]any{"proxy_listen": socks, "http_listen": httpAddr,
 		"pool": map[string]any{"hot": 2, "members": []any{member("a"), member("b")}}})

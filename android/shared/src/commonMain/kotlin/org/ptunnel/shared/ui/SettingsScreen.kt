@@ -7,10 +7,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Router
-import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.DataUsage
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.AltRoute
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -28,6 +30,15 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -36,12 +47,15 @@ import androidx.compose.ui.Modifier
 import org.ptunnel.shared.core.S
 import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.AppSettings
+import org.ptunnel.shared.data.DiagSender
+import org.ptunnel.shared.data.diagnosticsOn
+import org.ptunnel.shared.data.Features
 import org.ptunnel.shared.data.Languages
 import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.data.ThemeMode
-import org.ptunnel.shared.data.isHttpUrl
+import org.ptunnel.shared.data.poolOn
 
 /** The pages under Settings. */
 enum class SettingsSection { GENERAL, CONNECTION, ADVANCED }
@@ -63,23 +77,17 @@ private fun languageOptions(): List<Pair<String, String>> =
 
 /**
  * The top level of Settings: a list of categories, each with an icon, a short title, at most one short line and a chevron; each
- * opens its own page. [killSwitch] (Android) opens the system's VPN settings.
+ * opens its own page.
  */
 @Composable
-fun SettingsScreen(modifier: Modifier, go: (Screen) -> Unit, killSwitch: (() -> Unit)? = null) {
+fun SettingsScreen(modifier: Modifier, go: (Screen) -> Unit) {
     val s by Settings.state.collectAsState()
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         CategoryRow(Icons.Filled.Tune, str("settings_general"), languageOptions().firstOrNull { it.first == s.language }?.second) { go(Screen.SettingsPage(SettingsSection.GENERAL)) }
         CategoryRow(
             Icons.Filled.VpnKey, str("connection"),
-            listOfNotNull(str(if (s.mode == Mode.VPN) "mode_vpn_short" else "mode_proxy_short"), if (s.poolMode) str("pool_mode") else null).joinToString(" · "),
+            listOfNotNull(str(if (s.mode == Mode.VPN) "mode_vpn_short" else "mode_proxy_short"), if (s.poolOn) str("pool_mode") else null).joinToString(" · "),
         ) { go(Screen.SettingsPage(SettingsSection.CONNECTION)) }
-        if (killSwitch != null) {
-            SettingRow(
-                Icons.Filled.Shield, str("kill_switch"), str("kill_switch_line"), info = str("kill_switch_hint"), onClick = killSwitch,
-                trailing = { TextButton(onClick = killSwitch) { Text(str("kill_switch_open"), maxLines = 1, softWrap = false) } },
-            )
-        }
         CategoryRow(Icons.Filled.Build, str("advanced")) { go(Screen.SettingsPage(SettingsSection.ADVANCED)) }
         CategoryRow(Icons.Filled.Description, str("logs")) { go(Screen.Logs) }
         CategoryRow(Icons.Filled.Info, str("about")) { go(Screen.About) }
@@ -104,13 +112,41 @@ fun GeneralSettings(modifier: Modifier, dynamicColorSupported: Boolean, screensh
         if (screenshotOption) {
             SwitchSetting(Icons.Filled.Screenshot, str("allow_screenshots"), s.allowScreenshots, info = str("allow_screenshots_hint")) { v -> Settings.update { it.copy(allowScreenshots = v) } }
         }
+        SwitchSetting(Icons.Filled.BugReport, str("diag_send"), s.diagnosticsOn, info = str("diag_send_hint")) { v -> Settings.update { it.copy(diagnostics = v) } }
+        LastReportRow()
         extras()
     }
 }
 
-/** Connection: mode, pool, Iran sites, connect on start, reconnect, and (Android) the apps that use the tunnel. */
+private val pretty = Json { prettyPrint = true }
+
+/** "Last report": the JSON that was sent last, exactly as it left the device (pretty-printed), or "none yet". */
 @Composable
-fun ConnectionSettings(modifier: Modifier, autoConnectHint: String, modeInfo: String?, extras: @Composable () -> Unit) {
+private fun LastReportRow() {
+    val last by DiagSender.lastReport.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    SettingRow(Icons.Filled.Description, str("diag_last"), if (last == null) str("diag_last_none") else str("diag_last_view"), onClick = if (last != null) ({ open = true }) else null)
+    val text = last
+    if (open && text != null) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(str("diag_last")) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Text(runCatching { pretty.encodeToString(JsonElement.serializer(), Json.parseToJsonElement(text)) }.getOrDefault(text), fontFamily = FontFamily.Monospace, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { open = false }) { Text(str("ok")) } },
+        )
+    }
+}
+
+/**
+ * Connection: mode, (pool), connect on start, reconnect, "Block internet when disconnected" and (Android) the apps that use the
+ * tunnel. [killSwitch] (Android) opens the system's VPN settings; null = no such row.
+ */
+@Composable
+fun ConnectionSettings(modifier: Modifier, autoConnectHint: String, modeInfo: String?, killSwitch: (() -> Unit)? = null, extras: @Composable () -> Unit) {
     val s by Settings.state.collectAsState()
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ChoiceSetting(
@@ -118,29 +154,44 @@ fun ConnectionSettings(modifier: Modifier, autoConnectHint: String, modeInfo: St
             listOf(Mode.VPN.name to str("mode_vpn_short"), Mode.PROXY.name to str("mode_proxy_short")),
             info = str("mode_info") + if (modeInfo != null) "\n\n" + modeInfo else "",
         ) { v -> Store.changeGlobals { it.copy(mode = Mode.valueOf(v)) } }
-        SwitchSetting(Icons.Filled.Hub, str("pool_mode"), s.poolMode, info = str("pool_mode_hint")) { v -> applyPool { it.copy(poolMode = v) } }
-        if (s.poolMode) {
-            ChoiceSetting(
-                Icons.Filled.Layers, str("pool_size"), s.poolHot.toString(), (1..4).map { it.toString() to it.toString() }, info = str("pool_size_hint"),
-            ) { v -> applyPool { it.copy(poolHot = v.toInt()) } }
+        if (Features.POOL) {
+            SwitchSetting(Icons.Filled.Hub, str("pool_mode"), s.poolMode, info = str("pool_mode_hint")) { v -> applyPool { it.copy(poolMode = v) } }
+            if (s.poolMode) {
+                ChoiceSetting(
+                    Icons.Filled.Layers, str("pool_size"), s.poolHot.toString(), (1..4).map { it.toString() to it.toString() }, info = str("pool_size_hint"),
+                ) { v -> applyPool { it.copy(poolHot = v.toInt()) } }
+            }
         }
-        SwitchSetting(Icons.Filled.AltRoute, str("iran_direct"), s.iranDirect, info = str("iran_direct_hint")) { v -> Store.changeGlobals { it.copy(iranDirect = v) } }
         SwitchSetting(Icons.Filled.PowerSettingsNew, str("auto_connect"), s.autoConnect, info = autoConnectHint) { v -> Settings.update { it.copy(autoConnect = v) } }
         SwitchSetting(Icons.Filled.Autorenew, str("auto_reconnect"), s.autoReconnect, info = str("auto_reconnect_hint")) { v -> Settings.update { it.copy(autoReconnect = v) } }
+        if (killSwitch != null) {
+            SettingRow(
+                Icons.Filled.Shield, str("kill_switch"), str("kill_switch_line"), info = str("kill_switch_hint"), onClick = killSwitch,
+                trailing = { TextButton(onClick = killSwitch) { Text(str("kill_switch_open"), maxLines = 1, softWrap = false) } },
+            )
+        }
         extras()
     }
 }
 
-/** Advanced: the page the ping test fetches, and the local proxy's port and password. */
+/** Advanced: the Cloudflare IP scan, how many servers and how much data a speed test uses, and the local proxy's port and password. */
 @Composable
 fun AdvancedSettings(modifier: Modifier) {
     val s by Settings.state.collectAsState()
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        ChoiceSetting(
+            Icons.Filled.Cloud, str("cf_scan"), s.cfScanHours.toString(),
+            AppSettings.CF_SCAN_CHOICES.map { it.toString() to str(if (it == 0) "cf_scan_off" else "cf_scan_hours", it) }, info = str("cf_scan_hint"),
+        ) { v -> Settings.update { it.copy(cfScanHours = v.toIntOrNull() ?: it.cfScanHours) } }
         TextSetting(
-            Icons.Filled.NetworkCheck, str("ping_url"), value = s.pingUrl.ifEmpty { AppSettings.DEFAULT_PING_URL }, shown = s.pingUrl.ifEmpty { AppSettings.DEFAULT_PING_URL },
-            info = str("ping_url_hint"), placeholder = AppSettings.DEFAULT_PING_URL,
-            validate = { if (it.isEmpty() || isHttpUrl(it)) null else S.get("ping_url_bad") },
-        ) { v -> Settings.update { it.copy(pingUrl = if (v == AppSettings.DEFAULT_PING_URL) "" else v) } }
+            Icons.Filled.Speed, str("speed_servers"), value = s.speedServers.toString(), shown = s.speedServers.toString(),
+            info = str("speed_servers_hint"), placeholder = AppSettings.DEFAULT_SPEED_SERVERS.toString(), numeric = true,
+            validate = { if (it.toIntOrNull() in 1..AppSettings.MAX_SPEED_SERVERS) null else S.get("speed_servers_bad") },
+        ) { v -> Settings.update { it.copy(speedServers = v.toIntOrNull()?.coerceIn(1, AppSettings.MAX_SPEED_SERVERS) ?: it.speedServers) } }
+        ChoiceSetting(
+            Icons.Filled.DataUsage, str("speed_data"), s.speedDataMb.toString(), AppSettings.SPEED_DATA_CHOICES.map { it.toString() to str("speed_data_mb", it) },
+            info = str("speed_data_hint"),
+        ) { v -> Settings.update { it.copy(speedDataMb = v.toIntOrNull() ?: it.speedDataMb) } }
         TextSetting(
             Icons.Filled.Router, str("proxy_port"), value = if (s.proxyPort == 0) "" else s.proxyPort.toString(),
             shown = if (s.proxyPort == 0) str("proxy_port_random") else s.proxyPort.toString(),

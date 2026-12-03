@@ -25,5 +25,5 @@ for f in FuzzReadMsg FuzzReadOpen FuzzParseHello FuzzParseHelloV3 FuzzServerBegi
   # on a busy machine (no crashing input is saved). A real finding fails again and leaves a file in testdata/fuzz.
   go test ./internal/proto -run '^$' -fuzz "^${f}\$" -fuzztime 5s || go test ./internal/proto -run '^$' -fuzz "^${f}\$" -fuzztime 5s
 done
-# share-link converter (VLESS, VMess, Trojan, Shadowsocks links and 3x-ui JSON entries)
-go test ./internal/xlink -run '^$' -fuzz '^FuzzToOutbound$' -fuzztime 5s || go test ./internal/xlink -run '^$' -fuzz '^FuzzToOutbound$' -fuzztime 5s
+# subscription parser (hstun lines, pair codes, and the foreign entries it refuses)
+go test ./internal/sub -run '^$' -fuzz '^FuzzParse$' -fuzztime 5s || go test ./internal/sub -run '^$' -fuzz '^FuzzParse$' -fuzztime 5s
