@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"time"
@@ -58,6 +59,14 @@ func (a *Agent) agentStats(r *run) map[string]any {
 	if !a.subAt.IsZero() {
 		sub["last_try"] = a.subAt.Unix()
 	}
+	if a.st.LastSub > 0 {
+		if a.subSrc == 0 {
+			sub["source"] = "main"
+		} else {
+			sub["source"] = fmt.Sprintf("mirror %d", a.subSrc) // never the URL
+		}
+	}
+	sub["mirrors"] = len(a.mirrors)
 	if a.subErr != "" {
 		sub["last_error"] = a.subErr
 	}
@@ -69,6 +78,15 @@ func (a *Agent) agentStats(r *run) map[string]any {
 		ps = append(ps, a.pathStatLocked(p, net, r))
 	}
 	out := map[string]any{"subscription": sub, "server": a.group.Name, "group": a.group.Key, "paths": ps, "network": net, "events": a.events}
+	if a.lastRace != nil {
+		out["race"] = a.lastRace
+	}
+	if a.racing {
+		out["racing"] = true
+	}
+	if best, ok := a.st.Best.Get(net, time.Now().UnixMilli()); ok {
+		out["remembered"] = best // the path id: a subscription key, no secret
+	}
 	if r != nil {
 		out["active"] = map[string]any{"id": r.path.ID, "name": r.path.Name, "carrier": r.path.Carrier, "since": r.start.Unix(), "why": r.why}
 	}
