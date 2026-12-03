@@ -54,6 +54,12 @@ Metadata comes from the HTTP headers, or from `#key: value` lines in the body wh
 `base64:...`), `Profile-Update-Interval` (hours), `Subscription-Userinfo` (`upload=; download=; total=; expire=`, expire in unix
 seconds), `Support-Url`, `Profile-Web-Page-Url`.
 
+A response with the header `PTunnel-Mirrors: <url1>, <url2>` (`Result.Mirrors`) lists backup addresses of the same subscription: absolute
+`https://` URLs with a host and no user info, comma separated (or several header lines), at most 5 of at most 2048 bytes, duplicates and
+anything else dropped (a `#PTunnel-Mirrors:` line in the body works like the other metadata). They are secrets like the main URL. The agent
+([agent.md](agent.md)) stores them with the cached subscription and tries them in order when the main URL does not answer; hsub sends the
+header.
+
 A response with the header `PTunnel-Report: 1` (`Result.Report`, `"report"` in `mobile.FetchSub`) tells the app the server takes diagnostics reports
 at `<subscription URL>/report` and answers `/asn`: see [diagnostics.md](diagnostics.md).
 
@@ -68,7 +74,7 @@ See "Subscriptions" in `android/README.md`: entries are matched by key and merge
 ## The agent (`hstun client` with `subscription = "..."`)
 
 The Linux and Windows agent reads the same subscriptions: `subscription = "https://..."` in an entry's `[client]` section, fetched with
-`User-Agent: hstun-agent/<version>` (through its own tunnel when it is up, else direct), parsed with `internal/sub` (foreign links refuse
+`User-Agent: hstun-agent/<version>` (through its own tunnel when it is up, else direct; the `PTunnel-Mirrors` addresses when the main URL fails), parsed with `internal/sub` (foreign links refuse
 the whole subscription and the agent keeps the servers it has), grouped by `pair.Code.GroupID()` like the apps do. It runs one server
 (the first, or `group = "..."`), picks the best path, fails over and reports like the app: see [agent.md](agent.md).
 

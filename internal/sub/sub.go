@@ -85,7 +85,18 @@ type Result struct {
 	// Report is true when the response carried the header "PTunnel-Report: 1": the subscription's server takes diagnostics reports
 	// at <subscription URL>/report and answers /asn (see the app's diagnostics).
 	Report bool
+	// Mirrors are backup addresses of the same subscription, from the header "PTunnel-Mirrors: <url>, <url>": absolute https URLs
+	// (at most MaxMirrors, each at most MaxMirrorLen bytes, no duplicates; anything else is dropped). A client that cannot reach the
+	// main URL tries them in order. They are secrets like the main URL: never log them.
+	Mirrors []string
 }
+
+const (
+	// MaxMirrors is how many mirror URLs are read from a response.
+	MaxMirrors = 5
+	// MaxMirrorLen is the longest mirror URL accepted.
+	MaxMirrorLen = 2048
+)
 
 // ErrNoEntries is returned when a body holds no usable server. An app should
 // keep what it has: an empty answer is more likely a broken panel than a wish
@@ -338,6 +349,29 @@ func applyHeaders(res *Result, h http.Header) {
 	res.SupportURL = webURL(h.Get("Support-Url"))
 	res.WebPageURL = webURL(h.Get("Profile-Web-Page-Url"))
 	res.Report = strings.TrimSpace(h.Get("PTunnel-Report")) == "1"
+	res.Mirrors = ParseMirrors(h.Values("PTunnel-Mirrors"))
+}
+
+// ParseMirrors reads the values of a PTunnel-Mirrors header (each a comma separated list): absolute https URLs with a host and no
+// user info, at most MaxMirrors of MaxMirrorLen bytes, in the order given, without duplicates.
+func ParseMirrors(values []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, v := range values {
+		for _, part := range strings.Split(v, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" || len(part) > MaxMirrorLen || seen[part] || len(out) >= MaxMirrors {
+				continue
+			}
+			u, err := url.Parse(part)
+			if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Hostname() == "" {
+				continue
+			}
+			seen[part] = true
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func webURL(s string) string {

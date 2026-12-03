@@ -16,6 +16,7 @@ type State struct {
 	V     int                    `json:"v"`
 	Speed map[string]paths.Speed `json:"speeds"` // by path id, reused for 48 h
 	Edges edgecheck.Records      `json:"edges"`  // by network id and path id
+	Best  paths.BestMap          `json:"best"`   // by network id: the path that worked well there (tried first at the next connect)
 	Diag  *diag.Ledger           `json:"diag"`
 	// ReportTry is when the report was last tried (unix ms, answered or not); Report says the subscription asked for reports.
 	ReportTry int64  `json:"report_try"`
@@ -25,7 +26,7 @@ type State struct {
 }
 
 func newState() *State {
-	return &State{V: 1, Speed: map[string]paths.Speed{}, Edges: edgecheck.Records{}, Diag: diag.NewLedger()}
+	return &State{V: 1, Speed: map[string]paths.Speed{}, Edges: edgecheck.Records{}, Best: paths.BestMap{}, Diag: diag.NewLedger()}
 }
 
 func (s *State) fix() {
@@ -34,6 +35,9 @@ func (s *State) fix() {
 	}
 	if s.Edges == nil {
 		s.Edges = edgecheck.Records{}
+	}
+	if s.Best == nil {
+		s.Best = paths.BestMap{}
 	}
 	if s.Diag == nil {
 		s.Diag = diag.NewLedger()

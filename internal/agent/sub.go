@@ -18,13 +18,16 @@ import (
 // dialFunc opens a TCP connection to "host:port" through the tunnel.
 type dialFunc func(ctx context.Context, addr string) (net.Conn, error)
 
-func httpClient(dial dialFunc) *http.Client {
+func httpClient(dial dialFunc, tune func(*http.Transport)) *http.Client {
 	var tr *http.Transport
 	if dial != nil {
 		tr = &http.Transport{DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) { return dial(ctx, addr) }, DisableKeepAlives: true}
 	} else {
 		tr = http.DefaultTransport.(*http.Transport).Clone()
 		tr.DisableKeepAlives = true
+	}
+	if tune != nil {
+		tune(tr)
 	}
 	return &http.Client{Transport: tr}
 }
@@ -37,31 +40,65 @@ type subMeta struct {
 	Interval time.Duration
 }
 
-// fetch downloads the subscription: through the agent's own tunnel when it is up, else direct (also when the tunnel's attempt failed).
-// A subscription with foreign links (vless://, ...) is refused as a whole, like the app does.
-func (a *Agent) fetch(ctx context.Context) (sub.Result, error) {
-	if a.fetchHook != nil {
-		return a.fetchHook(ctx)
-	}
-	var res sub.Result
-	var err error
+// fetchOne downloads one URL: through the agent's own tunnel when it is up, else direct (also when the tunnel's attempt failed).
+func (a *Agent) fetchOne(ctx context.Context, url string) (sub.Result, error) {
 	if dial := a.tunnelDial(); dial != nil {
-		c := httpClient(dial)
-		res, err = sub.Fetch(ctx, c, a.cfg.Client.Subscription)
+		c := httpClient(dial, a.httpTune)
+		res, err := sub.Fetch(ctx, c, url)
 		c.CloseIdleConnections()
-		if err == nil || errors.Is(err, sub.ErrForeign) || errors.Is(err, sub.ErrNoEntries) {
+		if err == nil || answered(err) {
 			return res, err
 		}
 		a.log.Debug("subscription through the tunnel failed, trying direct", "err", err)
 	}
-	c := httpClient(nil)
+	c := httpClient(nil, a.httpTune)
 	defer c.CloseIdleConnections()
-	return sub.Fetch(ctx, c, a.cfg.Client.Subscription)
+	return sub.Fetch(ctx, c, url)
+}
+
+// answered is true for an error that comes with the server's answer (the content is unusable), as opposed to not getting one
+// (DNS, connect, TLS, timeout, HTTP error status): a mirror would say the same, so only the second kind moves on to the mirrors.
+func answered(err error) bool {
+	return errors.Is(err, sub.ErrForeign) || errors.Is(err, sub.ErrNoEntries)
+}
+
+// fetch downloads the subscription from the main URL and, when that fails to answer, from the mirrors in order (same User-Agent, through
+// the tunnel when it is up, else direct); the first good answer is used. A subscription with foreign links (vless://, ...) is refused
+// as a whole, like the app does. src says which URL answered: 0 = the main one, n = the n-th mirror. No URL is ever logged: they are
+// secrets, and the errors of sub.Fetch carry none.
+func (a *Agent) fetch(ctx context.Context) (res sub.Result, src int, err error) {
+	if a.fetchHook != nil {
+		res, err = a.fetchHook(ctx)
+		return res, 0, err
+	}
+	res, err = a.fetchOne(ctx, a.cfg.Client.Subscription)
+	if err == nil || answered(err) {
+		return res, 0, err
+	}
+	a.mu.Lock()
+	mirrors := append([]string(nil), a.mirrors...)
+	a.mu.Unlock()
+	first := err
+	for i, m := range mirrors {
+		if ctx.Err() != nil {
+			break
+		}
+		r, merr := a.fetchOne(ctx, m)
+		if merr == nil || answered(merr) {
+			a.log.Warn("the subscription's main address failed; a mirror answered", "mirror", i+1, "of", len(mirrors), "main_err", first)
+			return r, i + 1, merr
+		}
+		a.log.Debug("mirror failed", "mirror", i+1, "err", merr)
+	}
+	if len(mirrors) > 0 {
+		first = fmt.Errorf("%w (and %d mirror(s) failed too)", first, len(mirrors))
+	}
+	return sub.Result{}, 0, first
 }
 
 // Refresh fetches the subscription now and applies it. A failure keeps the servers the agent has.
 func (a *Agent) Refresh(ctx context.Context) error {
-	res, err := a.fetch(ctx)
+	res, src, err := a.fetch(ctx)
 	a.mu.Lock()
 	a.subAt = time.Now()
 	if err != nil {
@@ -75,6 +112,7 @@ func (a *Agent) Refresh(ctx context.Context) error {
 		return err
 	}
 	a.subErr = ""
+	a.subSrc = src
 	a.mu.Unlock()
 	meta := subMeta{Title: res.Title, Report: res.Report, Skipped: res.Skipped, Interval: res.Interval}
 	changed, err := a.apply(res.Entries, meta)
@@ -89,6 +127,7 @@ func (a *Agent) Refresh(ctx context.Context) error {
 	a.saveLocked()
 	a.mu.Unlock()
 	a.saveCache(res.Entries)
+	a.keepMirrors(res.Mirrors, src)
 	if changed {
 		a.log.Info("subscription updated", "paths", len(a.Paths()), "title", meta.Title)
 	}
@@ -192,6 +231,44 @@ func (a *Agent) loadCache() bool {
 	if _, err := a.apply(res.Entries, subMeta{Title: title, Report: rep}); err != nil {
 		return false
 	}
+	a.loadMirrors()
 	a.log.Info("using the saved subscription", "paths", len(res.Entries))
 	return true
+}
+
+// The mirrors are kept next to the cache (0600, one URL per line): they are secrets like the main URL, so they stay out of paths.json.
+const mirrorsFile = "subscription.mirrors"
+
+// keepMirrors remembers the mirrors a good answer listed. The main URL's answer is the authority (no header = no mirrors); a mirror's
+// answer replaces the list only when it lists some.
+func (a *Agent) keepMirrors(list []string, src int) {
+	if src > 0 && len(list) == 0 {
+		return
+	}
+	a.mu.Lock()
+	same := strings.Join(a.mirrors, "\n") == strings.Join(list, "\n")
+	a.mirrors = append([]string(nil), list...)
+	a.mu.Unlock()
+	if same {
+		return
+	}
+	p := filepath.Join(a.dir, mirrorsFile)
+	if len(list) == 0 {
+		_ = os.Remove(p)
+		return
+	}
+	if err := writeFileAtomic(p, []byte(strings.Join(list, "\n")+"\n")); err != nil {
+		a.log.Warn("could not save the subscription mirrors", "err", err)
+	}
+}
+
+func (a *Agent) loadMirrors() {
+	b, err := os.ReadFile(filepath.Join(a.dir, mirrorsFile))
+	if err != nil {
+		return
+	}
+	list := sub.ParseMirrors([]string{strings.ReplaceAll(string(b), "\n", ",")})
+	a.mu.Lock()
+	a.mirrors = list
+	a.mu.Unlock()
 }

@@ -46,8 +46,21 @@ unit gets `StateDirectory=hstun[-NAME]`).
   the subscription (retrying while there is nothing saved), pings every path (3 TLS handshakes, median) and starts the best one.
 - **Best path** (identical to the app, `paths.Rank`): the lowest ping that passed; pings in the same 10 ms step are ordered by download
   speed, then ping, then the order of the lines. A failed ping ranks after every one that passed. A pin (`path`) wins.
+- **Race at connect** (`paths.Candidates`, `agent/race.go`, `client.RaceProbe`): when the agent connects a server (at start, after a
+  failover, when the path in use left the subscription) it does not try paths one after another. The best 3 candidates (the ranking above;
+  paths whose ping failed are left out while others passed; the path remembered for this network goes first) are started 250 ms apart,
+  the next one at once when every earlier one has failed. Each racer does the carrier handshake and one 64-byte echo through the session
+  (an exit that refuses probe streams counts as passed: the refusal came back). The first to pass wins, the others are cancelled and their
+  sessions closed before the winner is started as the normal client (a second handshake; the racers' sessions never join the listeners'
+  hub, so no user traffic reaches them). A pinned path or a one-path server is not raced; when nobody passes (25 s budget) the best candidate
+  is started as before and the failover goes on from there. `/stats` (`agent.race`) and `hstun sub show` give the race: winner, total time,
+  per racer the start offset, connect and echo times and the result (`won`, `lost`, `failed`, `not_started`); the active path's `why` says
+  `raced 3, X won`.
+- **Best path per network**: the path that won a race, or stayed connected for a minute, is stored in `paths.json` (`best`, by network id;
+  the last 8 networks, forgotten after 30 days) and goes first in the race on that network. A path that makes the failover leave it
+  is forgotten for that network. `/stats` shows it as `agent.remembered`.
 - **Failover** (`paths.Failover`): when the first connect fails, or after a session was up and none came back within 15 s, the agent
-  moves to the best untried path of the group; every path is tried once per outage, it stays quiet when all were tried, and starts over
+  moves to the best untried path of the group (racing it against the next best untried ones); every path is tried once per outage, it stays quiet when all were tried, and starts over
   after 5 minutes without a session. A pinned path or a one-path server is never left. `/stats` says which path is active and why it switched.
 - **Speed policy.** A few seconds after start and then every 6 hours: ping all paths, speed-test the `speed_top` lowest-ping ones that have no
   result younger than 48 h (one test at a time, each capped by `speed_bytes`, half per direction). Results are in `paths.json`.
@@ -62,6 +75,12 @@ unit gets `StateDirectory=hstun[-NAME]`).
   active edge keeps failing. The verified list is used at the next connect.
 - **Subscription refresh** every `subscription_interval` (through the tunnel when it is up, else direct); a subscription with foreign links
   (vless://, ...) or no servers is refused and the old servers stay. A path that disappears is left for the best one.
+- **Mirrors**: a response may carry `PTunnel-Mirrors: <url>, <url>` (absolute https URLs, at most 5; see [subscriptions.md](subscriptions.md)).
+  The agent keeps them in `subscription.mirrors` (0600, they are secrets) and, when the main URL does not answer (DNS, connect, TLS, timeout,
+  HTTP error), tries them in order with the same User-Agent, through the tunnel when it is up, else direct; the first good answer is used and
+  `/stats` (`subscription.source`: `main` or `mirror N`) says which one worked. An answer that arrives but is unusable (foreign links, no
+  servers) is final: the mirrors would say the same. The main URL's answer sets the list (no header = none); a mirror's answer replaces it
+  only when it lists some. The URLs are never logged or shown.
 - **Diagnostics report**, once a day, only when the response carried `PTunnel-Report: 1` and `report` is not false: [diagnostics.md](diagnostics.md).
 
 ## Looking at it
@@ -80,8 +99,8 @@ endpoints (`/sub/refresh`, `/edges/scan`) need the header `X-Hstun-Admin`, which
 
 ## State
 
-`paths.json` (0600): speeds by path, edges by network and path, the diagnostics counters, the last report time. It names paths by their
-subscription key (server, carrier, user id), never by secret. `subscription.cache` (0600) holds the share lines. Delete both to start fresh.
+`paths.json` (0600): speeds by path, edges by network and path, the best path by network, the diagnostics counters, the last report time. It names paths by their
+subscription key (server, carrier, user id), never by secret. `subscription.cache` (0600) holds the share lines and `subscription.mirrors` (0600) the backup URLs. Delete them to start fresh.
 
 Windows: [windows-agent.md](windows-agent.md). Tests: `internal/paths`, `internal/edgecheck`, `internal/diag` (tables that mirror the
 Kotlin tests), `internal/agent`, `internal/e2e/agent_test.go` (two exits, one dies), `scripts/test-agent-install.sh`.

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,23 +30,28 @@ type Agent struct {
 	dir     string
 	front   *client.Front
 
-	mu     sync.Mutex
-	st     *State
-	all    []paths.Path // every path of the subscription
-	group  paths.Group  // the server that runs
-	meta   subMeta
-	subErr string
-	subAt  time.Time
-	ping   map[string]paths.Ping
-	cur    *run
-	fo     *paths.Failover
-	events []Event
-	cf     map[string]bool // path id|server|edges -> goes through Cloudflare
-	failed map[string]time.Time
-	lastLv map[string]int64
-	fail   edgecheck.FailureWatch
-	failQ  map[string]bool
-	asked  bool // the pin was reported unknown
+	mu      sync.Mutex
+	st      *State
+	all     []paths.Path // every path of the subscription
+	group   paths.Group  // the server that runs
+	meta    subMeta
+	subErr  string
+	subAt   time.Time
+	subSrc  int      // which address answered the last fetch: 0 = the main URL, n = the n-th mirror
+	mirrors []string // backup subscription URLs (secrets: never logged, saved in subscription.mirrors)
+	ping    map[string]paths.Ping
+	cur     *run
+	fo      *paths.Failover
+	events  []Event
+	cf      map[string]bool // path id|server|edges -> goes through Cloudflare
+	failed  map[string]time.Time
+	lastLv  map[string]int64
+	fail    edgecheck.FailureWatch
+	failQ   map[string]bool
+	asked   bool // the pin was reported unknown
+
+	racing   bool      // a connect race is running (no client yet)
+	lastRace *RaceInfo // the last race, for /stats
 
 	speedGate sync.Mutex // one speed test at a time: they would take each other's bandwidth
 	track     *diag.Tracker
@@ -53,6 +60,9 @@ type Agent struct {
 
 	// test hooks
 	fetchHook    func(ctx context.Context) (sub.Result, error)
+	raceStagger  time.Duration                                       // 0 = paths.RaceStagger
+	racer        func(context.Context, paths.Path) client.RaceResult // tests: replaces racePath
+	httpTune     func(*http.Transport)                               // tests: trust the test server's certificate
 	monitorEvery time.Duration
 }
 
@@ -73,6 +83,9 @@ type run struct {
 	start  time.Time
 	everUp bool
 	why    string
+	// monitor only: when the current stretch of being connected began, and whether the path was remembered for the network
+	upSince time.Time
+	noted   bool
 }
 
 // New makes an agent from an entry config with subscription set.
@@ -164,20 +177,6 @@ func (a *Agent) pingCopy() map[string]paths.Ping {
 	return out
 }
 
-// best is the path a connect uses now: the pinned one, else the best ranked.
-func (a *Agent) best() (paths.Path, bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if len(a.group.Paths) == 0 {
-		return paths.Path{}, false
-	}
-	if pin := a.cfg.Client.Path; pin != "" && !paths.IsPinned(a.group, pin) && !a.asked {
-		a.asked = true
-		a.log.Warn("path = " + fmt.Sprintf("%q", pin) + " names no path of this server; using the best one (see: hstun sub paths)")
-	}
-	return paths.ToConnect(a.group, a.cfg.Client.Path, a.pingCopy(), a.speedsCopy()), true
-}
-
 // start runs path p with a client of its own on the shared front.
 func (a *Agent) start(ctx context.Context, p paths.Path, why string) error {
 	net := a.netFn()
@@ -221,21 +220,25 @@ func (a *Agent) stop(quick bool) {
 	}
 }
 
-func (a *Agent) switchTo(ctx context.Context, p paths.Path, why string) {
+// switchTo leaves the active path for one of cands (the first is the failover's choice; the others race it, see race.go).
+func (a *Agent) switchTo(ctx context.Context, cands []paths.Path, why string) {
 	a.mu.Lock()
-	from := ""
+	from, fromID := "", ""
 	if a.cur != nil {
-		from = a.cur.path.Name
+		from, fromID = a.cur.path.Name, a.cur.path.ID
 	}
-	a.events = append(a.events, Event{At: time.Now(), From: from, To: p.Name, Why: why})
+	a.events = append(a.events, Event{At: time.Now(), From: from, To: cands[0].Name, Why: why})
 	if len(a.events) > 20 {
 		a.events = a.events[len(a.events)-20:]
 	}
 	a.mu.Unlock()
-	a.log.Warn("switching path", "from", from, "to", p.Name, "why", why)
+	a.log.Warn("switching path", "from", from, "to", cands[0].Name, "why", why)
+	if fromID != "" && (strings.HasPrefix(why, "no session") || why == "connect failed") {
+		a.forget(fromID) // it did not work on this network
+	}
 	a.stop(true)
-	if err := a.start(ctx, p, why); err != nil {
-		a.log.Error("could not start the path", "path", p.Name, "err", err)
+	if err := a.connectTo(ctx, cands, why); err != nil {
+		a.log.Error("could not start the path", "path", cands[0].Name, "err", err)
 	}
 }
 
@@ -286,12 +289,15 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 	}
 	a.measurePings(ctx)
-	p, ok := a.best()
-	if !ok {
+	cands := a.candidates(nil, true)
+	if len(cands) == 0 {
 		return errors.New("agent: the subscription has no usable path")
 	}
-	if err := a.start(ctx, p, "best path at start"); err != nil {
+	if err := a.connectTo(ctx, cands, "best path at start"); err != nil {
 		return err
+	}
+	if ctx.Err() != nil {
+		return nil
 	}
 	var bg sync.WaitGroup
 	for _, f := range []func(context.Context){a.subLoop, a.measureLoop, a.edgeLoop, a.reportLoop} {
@@ -323,11 +329,13 @@ func (a *Agent) monitor(ctx context.Context) {
 		a.feed(phase, r, now)
 		if phase == paths.Connected {
 			downSince = time.Time{}
+			a.noteStable(r, now)
 			if now.Sub(lastLearn) >= 10*time.Second {
 				lastLearn = now
 				a.learnFromTraffic(r)
 			}
 		} else {
+			r.upSince = time.Time{}
 			if downSince.IsZero() {
 				downSince = now
 			}
@@ -341,13 +349,13 @@ func (a *Agent) monitor(ctx context.Context) {
 		ping, speeds := a.pingCopy(), a.speedsCopy()
 		a.mu.Unlock()
 		if !inGroup(g, r.path.ID) { // a refresh removed the path in use
-			if b, ok := a.best(); ok {
-				a.switchTo(ctx, b, "the path is not in the subscription any more")
+			if cands := a.candidates(nil, true); len(cands) > 0 {
+				a.switchTo(ctx, cands, "the path is not in the subscription any more")
 			}
 			continue
 		}
 		if next := a.fo.Decide(phase, r.path.ID, g, pin, ping, speeds, time.Since(a.started).Milliseconds()); next != nil {
-			a.switchTo(ctx, *next, a.fo.Last)
+			a.switchTo(ctx, a.failoverCands(*next, r.path.ID, g), a.fo.Last)
 		}
 	}
 }
@@ -414,3 +422,30 @@ func hasGlobalIPv6() bool {
 
 // StateDir is where paths.json and the subscription cache live.
 func (a *Agent) StateDir() string { return a.dir }
+
+// failoverCands are the paths a failover races: the one it chose first, then the best untried others.
+func (a *Agent) failoverCands(next paths.Path, curID string, g paths.Group) []paths.Path {
+	skip := a.fo.Tried()
+	skip[curID], skip[next.ID] = true, true
+	a.mu.Lock()
+	ping, speeds := a.pingCopy(), a.speedsCopy()
+	a.mu.Unlock()
+	out := []paths.Path{next}
+	return append(out, paths.Candidates(g, "", ping, speeds, "", skip, paths.RaceMax-1)...)
+}
+
+// noteStable remembers the path in use for the current network once it has kept a session for stableAfter (a start that was not
+// raced, or a path that took over after a failover, is learned this way). Called by the monitor while the path is connected.
+func (a *Agent) noteStable(r *run, now time.Time) {
+	if r.noted {
+		return
+	}
+	if r.upSince.IsZero() {
+		r.upSince = now
+		return
+	}
+	if now.Sub(r.upSince) >= stableAfter {
+		r.noted = true
+		a.remember(r.path.ID, 0)
+	}
+}

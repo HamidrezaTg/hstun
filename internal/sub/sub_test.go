@@ -453,3 +453,42 @@ func TestReportHeader(t *testing.T) {
 		t.Error("body comment ignored")
 	}
 }
+
+func TestMirrorsHeader(t *testing.T) {
+	line := hstunLine(t, "a.example.org:443", "", "x")
+	long := "https://m.example/" + strings.Repeat("a", MaxMirrorLen)
+	cases := []struct {
+		name string
+		vals []string
+		want []string
+	}{
+		{"none", nil, nil},
+		{"two", []string{"https://a.example/sub/1, https://b.example:8443/s/2"}, []string{"https://a.example/sub/1", "https://b.example:8443/s/2"}},
+		{"two header lines", []string{"https://a.example/1", "https://b.example/2"}, []string{"https://a.example/1", "https://b.example/2"}},
+		{"http, relative, other schemes and junk dropped", []string{"http://a.example/1, /relative, ftp://a.example/x, javascript:alert(1), , not a url, https://ok.example/1"}, []string{"https://ok.example/1"}},
+		{"no host", []string{"https:///x, https://:443/x"}, nil},
+		{"user info dropped", []string{"https://user:pw@a.example/x, https://b.example/y"}, []string{"https://b.example/y"}},
+		{"duplicates", []string{"https://a.example/1, https://a.example/1"}, []string{"https://a.example/1"}},
+		{"too long", []string{long + ", https://ok.example/1"}, []string{"https://ok.example/1"}},
+		{"capped", []string{"https://1.example/, https://2.example/, https://3.example/, https://4.example/, https://5.example/, https://6.example/, https://7.example/"},
+			[]string{"https://1.example/", "https://2.example/", "https://3.example/", "https://4.example/", "https://5.example/"}},
+	}
+	for _, c := range cases {
+		h := http.Header{}
+		for _, v := range c.vals {
+			h.Add("PTunnel-Mirrors", v)
+		}
+		r, err := Parse([]byte(line), h)
+		if err != nil {
+			t.Fatal(c.name, err)
+		}
+		if strings.Join(r.Mirrors, " ") != strings.Join(c.want, " ") {
+			t.Errorf("%s: got %q want %q", c.name, r.Mirrors, c.want)
+		}
+	}
+	// a "#PTunnel-Mirrors:" comment in the body counts when the header is missing
+	r, _ := Parse([]byte("#PTunnel-Mirrors: https://a.example/1\n"+line), nil)
+	if len(r.Mirrors) != 1 {
+		t.Errorf("body comment ignored: %q", r.Mirrors)
+	}
+}
