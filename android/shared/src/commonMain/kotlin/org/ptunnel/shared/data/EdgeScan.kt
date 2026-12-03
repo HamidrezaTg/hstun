@@ -29,6 +29,8 @@ object NetworkId {
 object EdgePass {
     /** A speed test through an edge passes when it completes, down and up, at more than this many Mbit/s. */
     const val MIN_MBIT = 1.0
+    /** Upload is often much slower than download in Iran: a lower bar, the same as the agent's (internal/edgecheck). */
+    const val MIN_UP_MBIT = 0.25
 
     /** Live traffic verifies an edge after it carried this many bytes... */
     const val LIVE_BYTES = 5L * 1024 * 1024
@@ -104,9 +106,9 @@ fun AppSettings.withoutEdgeRecordsOf(alive: Set<String>): AppSettings {
 
 // ---- the rules (pure) ----
 
-/** A speed test through one edge passed: no error, and down and up both above [EdgePass.MIN_MBIT]. */
+/** A speed test through one edge passed: no error, down above [EdgePass.MIN_MBIT] and up above [EdgePass.MIN_UP_MBIT]. */
 fun speedPasses(raw: JsonObject): Boolean =
-    raw.str("error").isEmpty() && raw.double("down_mbit", 0.0) > EdgePass.MIN_MBIT && raw.double("up_mbit", 0.0) > EdgePass.MIN_MBIT
+    raw.str("error").isEmpty() && raw.double("down_mbit", 0.0) > EdgePass.MIN_MBIT && raw.double("up_mbit", 0.0) > EdgePass.MIN_UP_MBIT
 
 /** An edge carried [bytes] (received and sent) in [activeS] seconds of activity: enough, at a normal rate, to count as verified. */
 fun liveVerified(bytes: Long, activeS: Long): Boolean =

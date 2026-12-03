@@ -91,10 +91,12 @@ class EdgesTest {
         })
         assertTrue(speedPasses(r(5.0, 2.0)))
         assertFalse(speedPasses(r(1.0, 5.0))) // not above 1
-        assertFalse(speedPasses(r(5.0, 0.4)))
+        assertTrue(speedPasses(r(5.0, 0.4))) // upload only needs 0.25
+        assertFalse(speedPasses(r(5.0, 0.2)))
         assertFalse(speedPasses(r(9.0, 9.0, "timeout")))
         assertFalse(speedPasses(JsonObject(emptyMap())))
         assertEquals(1.0, EdgePass.MIN_MBIT)
+        assertEquals(0.25, EdgePass.MIN_UP_MBIT)
     }
 
     @Test
