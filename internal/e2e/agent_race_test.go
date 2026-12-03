@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"hstun/internal/agent"
+	"hstun/internal/client"
+	"hstun/internal/config"
 )
 
 // The agent races the two paths at start. Afterwards exactly one exit holds the agent's sessions (conns = 2): the racers' probe
@@ -92,5 +94,32 @@ func TestAgentRaceLeavesNoExtraSessions(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "hstun://") {
 		t.Fatal("paths.json holds a share line")
+	}
+}
+
+// RaceProbe on each carrier: it passes, and the exit sees no session afterwards. An exit with probes off (the refusal comes back
+// through the session) passes too; a dead address and a cancelled context fail.
+func TestRaceProbe(t *testing.T) {
+	d := startDirectServer(t, []string{"ws", "http"}, false)
+	for _, carrier := range []string{"ws", "http", "chunk"} {
+		cfg := d.clientCfg(carrier, 1, d.tunnel, d.certPath)
+		r := client.RaceProbe(context.Background(), cfg, quiet(), client.RaceOptions{Carrier: carrier})
+		if !r.OK() || r.ConnectMs <= 0 || r.SoakMs <= 0 {
+			t.Fatalf("%s: %+v", carrier, r)
+		}
+		waitFor(t, 5*time.Second, func() bool { return d.srv.Sessions() == 0 })
+	}
+	off := startDirectServerMut(t, []string{"ws"}, false, 256, func(c *config.ServerFile) { c.Server.DisableProbe = true })
+	if r := client.RaceProbe(context.Background(), off.clientCfg("ws", 1, off.tunnel, off.certPath), quiet(), client.RaceOptions{Carrier: "ws"}); !r.OK() {
+		t.Fatalf("an exit with probes off must still pass: %+v", r)
+	}
+	waitFor(t, 5*time.Second, func() bool { return off.srv.Sessions() == 0 })
+	if r := client.RaceProbe(context.Background(), d.clientCfg("ws", 1, "127.0.0.1:1", d.certPath), quiet(), client.RaceOptions{Carrier: "ws"}); r.OK() {
+		t.Fatal("a dead address passed")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if r := client.RaceProbe(ctx, d.clientCfg("ws", 1, d.tunnel, d.certPath), quiet(), client.RaceOptions{Carrier: "ws"}); r.OK() {
+		t.Fatal("a cancelled race passed")
 	}
 }
