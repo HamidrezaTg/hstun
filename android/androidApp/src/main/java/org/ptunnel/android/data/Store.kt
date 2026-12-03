@@ -4,10 +4,16 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import org.ptunnel.shared.data.CrashHandler
+import org.ptunnel.shared.data.Diag
+import org.ptunnel.shared.data.DiagSender
+import org.ptunnel.shared.data.FileDiagBackend
+import org.ptunnel.shared.data.NetworkId
 import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.SettingsBackend
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.data.StoreBackend
+import org.ptunnel.shared.data.Wall
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -16,8 +22,33 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** Loads the profiles (once per process) from this app's encrypted preferences. */
 fun Store.load(ctx: Context) {
+    // the wall clock and the network's name, for the Cloudflare edge lists (kept per network)
+    Wall.nowMs = { System.currentTimeMillis() }
+    val names = NetworkName(ctx.applicationContext)
+    NetworkId.provider = names
+    installDiagnostics(ctx.applicationContext, names)
     Settings.load(PrefsSettings(ctx.applicationContext))
     load(KeystoreBackend(ctx.applicationContext))
+}
+
+/**
+ * What the diagnostics need from Android: versions, whether battery optimization restricts the app, the network's operator and IPv6 and
+ * private DNS state, "on unless an F-Droid client installed the app", and the crash handler (once per process; the stack is kept in a
+ * file for the next report).
+ */
+private fun installDiagnostics(app: Context, names: NetworkName) {
+    Diag.appVersion = org.ptunnel.android.BuildConfig.VERSION_NAME
+    Diag.os = "android " + android.os.Build.VERSION.RELEASE
+    Diag.sdk = android.os.Build.VERSION.SDK_INT
+    Diag.defaultOn = { org.ptunnel.android.update.AndroidUpdates.enabled(app) }
+    Diag.batteryRestricted = {
+        runCatching { !(app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(app.packageName) }.getOrDefault(false)
+    }
+    Diag.netInfo = { names.info() }
+    if (Diag.backend == null) {
+        Diag.backend = FileDiagBackend(java.io.File(app.filesDir, "diag")).also { CrashHandler.install(it) { System.currentTimeMillis() / 1000 } }
+        DiagSender.refreshLast()
+    }
 }
 
 /** The app's settings (theme, switches, data counters: nothing secret) in plain preferences. */

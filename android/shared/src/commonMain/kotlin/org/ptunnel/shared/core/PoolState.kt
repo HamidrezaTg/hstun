@@ -12,8 +12,6 @@ import org.ptunnel.shared.data.str
 data class PoolMemberStatus(
     val id: String,
     val name: String,
-    /** "hstun" or "xray". */
-    val kind: String,
     val state: String,
     /** Streams (TCP) and UDP flows open on it now. */
     val active: Long,
@@ -52,7 +50,7 @@ fun parsePoolStatus(o: JsonObject?): PoolStatus? {
     val members = if (arr == null) emptyList() else List(arr.size) { i ->
         val m = arr[i] as? JsonObject ?: JsonObject(emptyMap())
         PoolMemberStatus(
-            id = m.str("id"), name = m.str("name"), kind = m.str("kind"), state = m.str("state"), active = m.long("active"),
+            id = m.str("id"), name = m.str("name"), state = m.str("state"), active = m.long("active"),
             latencyMs = m.double("latency_ms", 0.0), exitIp = m.str("exit_ip"), exitCountry = m.str("exit_country"),
             exitCode = m.str("exit_code"), exitAt = m.long("exit_at"), bytesDown = m.long("bytes_down"), bytesUp = m.long("bytes_up"),
         )

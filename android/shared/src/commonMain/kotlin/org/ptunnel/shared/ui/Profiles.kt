@@ -44,11 +44,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.ptunnel.shared.core.CoreState
 import org.ptunnel.shared.core.LocalPlatform
-import org.ptunnel.shared.core.S
 import org.ptunnel.shared.core.ltr
+import org.ptunnel.shared.core.S
 import org.ptunnel.shared.core.str
+import org.ptunnel.shared.data.EdgeHow
+import org.ptunnel.shared.data.EdgeScanner
 import org.ptunnel.shared.data.Mode
+import org.ptunnel.shared.data.NetworkId
+import org.ptunnel.shared.data.Settings
+import org.ptunnel.shared.data.ageParts
+import org.ptunnel.shared.data.edgeRecord
 import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.data.array
@@ -56,7 +63,6 @@ import org.ptunnel.shared.data.bool
 import org.ptunnel.shared.data.double
 import org.ptunnel.shared.data.int
 import org.ptunnel.shared.data.isSubUrl
-import org.ptunnel.shared.data.isXrayLink
 import org.ptunnel.shared.data.toPairCode
 import org.ptunnel.shared.data.objAt
 import org.ptunnel.shared.data.str
@@ -75,6 +81,47 @@ fun Choice(label: String, value: String, options: List<Pair<String, String>>, on
         ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { (v, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { onChange(v); open = false }) }
         }
+    }
+}
+
+/** "5 min ago", "3 h ago", "2 d ago", "just now". */
+private fun ageText(deltaMs: Long): String {
+    val (unit, n) = ageParts(deltaMs)
+    return when (unit) {
+        "min" -> S.get("age_min", n)
+        "hour" -> S.get("age_hour", n)
+        "day" -> S.get("age_day", n)
+        else -> S.get("age_now")
+    }
+}
+
+/** The Cloudflare edges of a path on this network: the list (the one in use marked) and when and how it was last verified. Nothing for a path with no edges. */
+@Composable
+private fun EdgeInfo(p: Profile) {
+    val s by Settings.state.collectAsState()
+    val status by CoreState.status.collectAsState()
+    val rec = s.edgeRecord(NetworkId.current(), p.id)
+    val edges = rec?.edges.orEmpty().ifEmpty { EdgeScanner.ownEdges(p) }
+    if (edges.isEmpty()) return
+    val now = LocalPlatform.current.nowMs()
+    val inUse = if (status.profileId == p.id) status.edges.firstOrNull { it.inUse }?.addr else null
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(str("edges_title"), style = MaterialTheme.typography.titleSmall)
+        for (e in edges.take(5)) Text(ltr(e) + if (e == inUse) " · " + str("edges_in_use") else "", style = MaterialTheme.typography.bodySmall)
+        val how = when (rec?.how) {
+            EdgeHow.LIVE -> str("edges_how_live")
+            EdgeHow.SPEED -> str("edges_how_speed")
+            EdgeHow.SCAN -> str("edges_how_scan")
+            else -> ""
+        }
+        Text(
+            when {
+                rec != null && rec.verifiedMs > 0 -> str("edges_verified", ageText(now - rec.verifiedMs), how)
+                rec != null && rec.failedMs > 0 -> str("edges_failed")
+                else -> str("edges_unverified")
+            },
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -100,7 +147,7 @@ fun EditScreen(
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(value = p.name, onValueChange = { p = p.copy(name = it) }, label = { Text(str("profile_name")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Text(str("server_is", p.server), style = MaterialTheme.typography.bodySmall)
-        p.xray?.let { Text(ltr(it.protocol + " · " + it.transportLabel), style = MaterialTheme.typography.bodySmall) }
+        EdgeInfo(p)
         modeExtras(p) { p = it }
         // in proxy mode the core does not read "udp" (SOCKS5 UDP ASSOCIATE follows the server), so the choice is VPN only
         if (p.mode == Mode.VPN) {
@@ -115,59 +162,56 @@ fun EditScreen(
             Profile.QUIC_ALLOW to str("quic_allow"),
         )) { p = p.copy(quic = it) }
         Text(str("quic_hint"), style = MaterialTheme.typography.bodySmall)
-        // the carrier, edge addresses, fingerprint and padding belong to hstun exits; an Xray server has its own settings in its link
-        if (p.kind == Profile.KIND_HSTUN) {
-            Text(str("advanced"), style = MaterialTheme.typography.titleSmall)
-            Choice(
-                str("carrier"), p.carrier,
-                listOf("" to def, "auto" to str("carrier_auto"), "ws" to "ws (WebSocket)", "http" to "http", "chunk" to "chunk (Cloudflare)"),
-            ) { p = p.copy(carrier = it) }
-            Text(str("carrier_hint"), style = MaterialTheme.typography.bodySmall)
-            val callsHint = when (p.carrier) {
-                "chunk" -> "calls_hint_chunk"
-                "ws" -> "calls_hint_ws"
-                "http" -> "calls_hint_http"
-                else -> "calls_hint_auto"
-            }
-            Text(str(callsHint), style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(
-                value = p.connect, onValueChange = { p = p.copy(connect = it.replace(" ", "")) },
-                label = { Text(str("edge_ips")) }, placeholder = { Text("104.16.0.1:443,104.21.43.22:443") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true,
-            )
-            Text(str("edge_ips_hint"), style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(enabled = !scanning, onClick = {
-                scanning = true
-                scanText = S.get("scanning_edges")
-                scope.launch {
-                    val r = withContext(pf.io) { pf.core.scanEdges(p.coreJson()) }
-                    scanning = false
-                    val err = r.str("error")
-                    val results = r.array("results")
-                    val lines = buildString {
-                        if (results != null) for (i in 0 until minOf(results.size, 6)) {
-                            val x = results.objAt(i)
-                            val ok = x.int("ok")
-                            append(x.str("addr")).append("  ")
-                            append(if (ok > 0) "${x.double("median_ms").toInt()} ms, ${(x.double("loss") * 100).toInt()}%" else "-")
-                            append('\n')
-                        }
-                    }
-                    suggested = r.str("suggest")
-                    scanText = when {
-                        err.isNotEmpty() && results == null -> S.get("scan_failed", err)
-                        suggested.isEmpty() -> lines + S.get("scan_none")
-                        else -> lines + S.get("scan_result", suggested)
+        Text(str("advanced"), style = MaterialTheme.typography.titleSmall)
+        Choice(
+            str("carrier"), p.carrier,
+            listOf("" to def, "auto" to str("carrier_auto"), "ws" to "ws (WebSocket)", "http" to "http", "chunk" to "chunk (Cloudflare)"),
+        ) { p = p.copy(carrier = it) }
+        Text(str("carrier_hint"), style = MaterialTheme.typography.bodySmall)
+        val callsHint = when (p.carrier) {
+            "chunk" -> "calls_hint_chunk"
+            "ws" -> "calls_hint_ws"
+            "http" -> "calls_hint_http"
+            else -> "calls_hint_auto"
+        }
+        Text(str(callsHint), style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(
+            value = p.connect, onValueChange = { p = p.copy(connect = it.replace(" ", "")) },
+            label = { Text(str("edge_ips")) }, placeholder = { Text("104.16.0.1:443,104.21.43.22:443") },
+            modifier = Modifier.fillMaxWidth(), singleLine = true,
+        )
+        Text(str("edge_ips_hint"), style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(enabled = !scanning, onClick = {
+            scanning = true
+            scanText = S.get("scanning_edges")
+            scope.launch {
+                val r = withContext(pf.io) { pf.core.scanEdges(p.coreJson()) }
+                scanning = false
+                val err = r.str("error")
+                val results = r.array("results")
+                val lines = buildString {
+                    if (results != null) for (i in 0 until minOf(results.size, 6)) {
+                        val x = results.objAt(i)
+                        val ok = x.int("ok")
+                        append(x.str("addr")).append("  ")
+                        append(if (ok > 0) "${x.double("median_ms").toInt()} ms, ${(x.double("loss") * 100).toInt()}%" else "-")
+                        append('\n')
                     }
                 }
-            }) { Text(str("scan_edges")) }
-            scanText?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            if (!scanning && suggested.isNotEmpty() && suggested != p.connect) {
-                TextButton(onClick = { p = p.copy(connect = suggested) }) { Text(str("use_suggested")) }
+                suggested = r.str("suggest")
+                scanText = when {
+                    err.isNotEmpty() && results == null -> S.get("scan_failed", err)
+                    suggested.isEmpty() -> lines + S.get("scan_none")
+                    else -> lines + S.get("scan_result", suggested)
+                }
             }
-            Choice(str("fingerprint"), p.fingerprint, listOf("" to def, "chrome" to "Chrome", "chrome_nopq" to "Chrome (small hello)", "firefox" to "Firefox", "safari" to "Safari", "android" to "Android", "ios" to "iOS")) { p = p.copy(fingerprint = it) }
-            Choice(str("padding"), p.padding, listOf("" to def, "off" to "off", "light" to "light", "strong" to "strong")) { p = p.copy(padding = it) }
+        }) { Text(str("scan_edges")) }
+        scanText?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        if (!scanning && suggested.isNotEmpty() && suggested != p.connect) {
+            TextButton(onClick = { p = p.copy(connect = suggested) }) { Text(str("use_suggested")) }
         }
+        Choice(str("fingerprint"), p.fingerprint, listOf("" to def, "chrome" to "Chrome", "chrome_nopq" to "Chrome (small hello)", "firefox" to "Firefox", "safari" to "Safari", "android" to "Android", "ios" to "iOS")) { p = p.copy(fingerprint = it) }
+        Choice(str("padding"), p.padding, listOf("" to def, "off" to "off", "light" to "light", "strong" to "strong")) { p = p.copy(padding = it) }
         OutlinedTextField(value = p.dns, onValueChange = { p = p.copy(dns = it.trim()) }, label = { Text(str("dns_server")) }, placeholder = { Text("1.1.1.1:53") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Button(onClick = { Store.upsert(p); go(Screen.Profiles) }, modifier = Modifier.fillMaxWidth()) { Text(str("save")) }
         Text(str("restart_note"), style = MaterialTheme.typography.bodySmall)

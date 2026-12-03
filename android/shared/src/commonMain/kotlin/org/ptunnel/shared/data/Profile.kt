@@ -62,37 +62,31 @@ data class Profile(
     /** The name the subscription last gave it: when [name] still equals it, the user has not renamed the profile. */
     val subName: String = "",
     /**
-     * [KIND_HSTUN] is an hstun exit ([code] is its pair code); [KIND_XRAY] a VLESS, VMess, Trojan or Shadowsocks server
-     * ([code] is its share link, or one 3x-ui JSON entry), run by the embedded Xray core. A link of another kind (Hysteria,
-     * TUIC) or with options the core cannot run is kept but greyed out ([supported] is false).
+     * The exit and user this path belongs to (the core's ParsePair "group"): profiles with the same group and subscription are paths
+     * to one server and show as one row in the server list (see [ServerGroup]). Empty = a server of its own.
      */
-    val kind: String = KIND_HSTUN,
+    val group: String = "",
     /** Its subscription no longer lists it, but it is in use, so it stays until the next refresh after it was disconnected. */
     val stale: Boolean = false,
 ) {
-    /** What the badges show about an Xray profile (null for an hstun one); read from [code] once. */
-    val xray: XrayInfo? by lazy(LazyThreadSafetyMode.NONE) { if (kind == KIND_XRAY) parseXrayLink(code) else null }
-
-    /** False for a profile this version cannot run: the screens show it greyed and never connect to it. */
-    val supported: Boolean get() = kind == KIND_HSTUN || (kind == KIND_XRAY && xray?.supported == true)
+    /** The carrier this path uses: the profile's own choice, else the code's, else ws. */
+    val effectiveCarrier: String by lazy(LazyThreadSafetyMode.NONE) { carrier.ifEmpty { codeFields(code)["carrier"].orEmpty().ifEmpty { "ws" } } }
 
     /**
      * The profile JSON the Go core reads (mobile/mobile.go); [creds] are the SOCKS5's for this session: the proxy mode's
      * own, or in VPN mode the core's internal SOCKS5 (random port, these credentials) that the update check goes through.
+     * [speedBytes] (> 0, for the speed test) caps the data of the whole test, both directions together. The connect list is the
+     * Cloudflare edges stored for this path on the network the device is on ([storedEdges] = false: not those, for the edge scan itself),
+     * else the profile's own; [connectOverride] replaces it (a test through one edge, a scan of given ones).
      */
-    fun coreJson(creds: ProxyCredentials? = null, iranDirect: Boolean = Settings.current().iranDirect): String = buildJsonObject {
-        if (kind == KIND_XRAY) {
-            // an Xray profile: the link, and whether Iranian addresses go around the proxy
-            put("xray", code)
-            put("iran_direct", iranDirect)
-            Settings.current().pingUrl.takeIf { it.isNotEmpty() }?.let { put("ping_url", it) }
-        } else {
-            put("code", code)
-            if (carrier.isNotEmpty()) put("carrier", carrier)
-            if (fingerprint.isNotEmpty()) put("fingerprint", fingerprint)
-            if (padding.isNotEmpty()) put("padding", padding)
-            if (connect.isNotEmpty()) put("connect", connect)
-        }
+    fun coreJson(creds: ProxyCredentials? = null, speedBytes: Long = 0, connectOverride: String? = null, storedEdges: Boolean = true): String = buildJsonObject {
+        put("code", code)
+        if (carrier.isNotEmpty()) put("carrier", carrier)
+        if (fingerprint.isNotEmpty()) put("fingerprint", fingerprint)
+        if (padding.isNotEmpty()) put("padding", padding)
+        val edges = connectOverride ?: (if (storedEdges) Settings.current().storedEdges(NetworkId.current(), id).joinToString(",") else "").ifEmpty { connect }
+        if (edges.isNotEmpty()) put("connect", edges)
+        if (speedBytes > 0) put("speed_bytes", speedBytes)
         if (dns.isNotEmpty()) put("dns", dns)
         if (mode == Mode.PROXY) put("proxy_listen", "127.0.0.1:$proxyPort")
         else if (creds != null) put("proxy_listen", "127.0.0.1:0")
@@ -118,7 +112,7 @@ data class Profile(
         if (subId.isNotEmpty()) put("subId", subId)
         if (subKey.isNotEmpty()) put("subKey", subKey)
         if (subName.isNotEmpty()) put("subName", subName)
-        if (kind != KIND_HSTUN) put("kind", kind)
+        if (group.isNotEmpty()) put("group", group)
         if (stale) put("stale", true)
     }
 
@@ -127,8 +121,6 @@ data class Profile(
         const val UDP_OFF = "off"
         const val QUIC_BLOCK = "block"
         const val QUIC_ALLOW = "allow"
-        const val KIND_HSTUN = "hstun"
-        const val KIND_XRAY = "xray"
 
         fun fromJson(o: JsonObject): Profile {
             val apps = o.array("apps")
@@ -156,7 +148,7 @@ data class Profile(
                 subId = o.str("subId"),
                 subKey = o.str("subKey"),
                 subName = o.str("subName"),
-                kind = o.str("kind").ifEmpty { KIND_HSTUN },
+                group = o.str("group"),
                 stale = o.bool("stale"),
             )
         }

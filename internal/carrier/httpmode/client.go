@@ -160,6 +160,16 @@ func Dial(ctx context.Context, o carrier.Options, key []byte, name string) (net.
 			return dial(ctx, network, addr, d, tlsTimeout, wrap)
 		}, budget)
 		pool.h2, pool.addr = o.UseHTTP2(), serverAddr(o.Server)
+		pool.limit = o.NewConns
+		if o.ChunkConnRequests.Max > 0 {
+			pool.reqs = o.ChunkConnRequests
+		}
+		if o.ChunkConnAge.Max > 0 {
+			pool.ages = o.ChunkConnAge
+		}
+		if o.ChunkReuseGap != 0 {
+			pool.gapMax = max(o.ChunkReuseGap, 0)
+		}
 		pool.warmN = orDefault(o.ChunkWarm, DefaultChunkWarm)
 		if o.ChunkWarm < 0 {
 			pool.warmN = 0
@@ -476,14 +486,19 @@ func (c *clientConn) sendUpHedged(seq uint64, data []byte) int {
 	cur := c.curUp()
 	big, full := len(data) > cur/2, len(data) >= full(cur)
 	var tries atomic.Int32
+	var started atomic.Int64 // when the first attempt got its connection (hedging counts from here)
 	attempt := func() {
-		actx, acancel := context.WithTimeout(ctx, c.attempt)
-		defer acancel()
 		var pc *pconn
 		if c.pool != nil {
 			// Only the first try may go on a reused connection: a hedge or a retry
-			// after a failure takes a fresh one.
+			// after a failure takes a fresh one. (acquire may wait for a connection
+			// token of chunk_new_conns_per_sec, before the attempt's timer starts.)
 			pc, _ = c.pool.acquire(carrier.Up, len(data), tries.Add(1) > 1)
+		}
+		started.CompareAndSwap(0, time.Now().UnixNano())
+		actx, acancel := context.WithTimeout(ctx, c.attempt)
+		defer acancel()
+		if pc != nil {
 			actx = withConn(actx, pc)
 		}
 		req, err := c.newReq(actx, pathUp, data, seq, 0)
@@ -556,6 +571,12 @@ func (c *clientConn) sendUpHedged(seq uint64, data []byte) int {
 			go attempt()
 			hedge.Reset(chunkHedge)
 		case <-hedge.C:
+			if st := started.Load(); st == 0 || time.Since(time.Unix(0, st)) < chunkHedge {
+				// The first attempt still waits for a connection token, or has not had
+				// a second yet: a hedge now would only spend more tokens.
+				hedge.Reset(chunkHedge / 4)
+				continue
+			}
 			if outstanding < 3 {
 				outstanding++
 				go attempt()
@@ -696,14 +717,17 @@ func (c *clientConn) pollOnce(fresh bool) (status int, reuse int, err error) {
 	if c.chunk {
 		pollTimeout = chunkPollTimeout
 	}
+	var pc *pconn
+	var rem int
+	if c.pool != nil {
+		// Before the poll's timer starts: acquire may wait for a connection token.
+		pc, rem = c.pool.acquire(carrier.Down, minDownChunk, fresh)
+	}
 	ctx, cancel := context.WithTimeout(c.ctx, pollTimeout)
 	defer cancel()
 	ack := c.ackValue()
 	mx := c.curDown()
-	var pc *pconn
 	if c.pool != nil {
-		var rem int
-		pc, rem = c.pool.acquire(carrier.Down, minDownChunk, fresh)
 		if rem >= 0 && rem < mx {
 			mx = rem
 			reuse = reuseCapped

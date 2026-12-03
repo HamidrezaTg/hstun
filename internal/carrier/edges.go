@@ -31,6 +31,12 @@ type edge struct {
 	consec   int           // failures since the last success
 	ok, fail int64
 	lastOK   time.Time
+	// what the live tunnel moved through this address: bytes received and sent, the seconds in which anything moved
+	// (a rate is bytes over those, so idle time does not make a fast address look slow), and when it last moved something
+	rx, tx   int64
+	activeS  int64
+	bucket   int64
+	lastMove time.Time
 }
 
 // Failover rules. A lossy path fails a few percent of dials, so one bad dial
@@ -162,6 +168,46 @@ func (e *Edges) Probed(addr string, d time.Duration, err error) {
 	}
 }
 
+// Moved records bytes the tunnel received (rx) and sent (tx) through addr (the address as dialled, "ip:port").
+func (e *Edges) Moved(addr string, rx, tx int) {
+	if e == nil || rx+tx <= 0 {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	x := e.find(addr)
+	if x == nil {
+		return
+	}
+	now := e.now()
+	x.rx += int64(rx)
+	x.tx += int64(tx)
+	if b := now.Unix(); b != x.bucket {
+		x.bucket = b
+		x.activeS++
+	}
+	x.lastMove = now
+}
+
+// countConn reports the bytes that cross a TCP connection to Edges.Moved.
+type countConn struct {
+	net.Conn
+	e    *Edges
+	addr string
+}
+
+func (c *countConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	c.e.Moved(c.addr, n, 0)
+	return n, err
+}
+
+func (c *countConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	c.e.Moved(c.addr, 0, n)
+	return n, err
+}
+
 // EdgeStat is what /stats shows for one address.
 type EdgeStat struct {
 	Addr     string  `json:"addr"`
@@ -171,6 +217,11 @@ type EdgeStat struct {
 	FailRate float64 `json:"fail_rate"`
 	OK       int64   `json:"ok"`
 	Fail     int64   `json:"fail"`
+	// the live traffic through the address: bytes received and sent, seconds in which something moved, and the unix time of the last
+	BytesRx int64 `json:"bytes_rx"`
+	BytesTx int64 `json:"bytes_tx"`
+	ActiveS int64 `json:"active_s"`
+	LastAt  int64 `json:"last_at"`
 }
 
 // Stats lists every address; Switches counts the moves between them.
@@ -184,7 +235,11 @@ func (e *Edges) Stats() (list []EdgeStat, switches int64) {
 		list = append(list, EdgeStat{
 			Addr: x.addr, InUse: i == e.cur, Score: float64(time.Duration(e.score(x)).Microseconds()) / 1000,
 			Handshk: float64(x.ewma.Microseconds()) / 1000, FailRate: x.failRate, OK: x.ok, Fail: x.fail,
+			BytesRx: x.rx, BytesTx: x.tx, ActiveS: x.activeS,
 		})
+		if !x.lastMove.IsZero() {
+			list[len(list)-1].LastAt = x.lastMove.Unix()
+		}
 	}
 	return list, e.switches
 }
@@ -228,6 +283,9 @@ func (o Options) dialTLS(ctx context.Context, network, addr string, d net.Dialer
 		return nil, err
 	}
 	netx.Tune(c)
+	if o.Edges != nil {
+		c = &countConn{Conn: c, e: o.Edges, addr: target}
+	}
 	if wrap != nil {
 		c = wrap(c)
 	}

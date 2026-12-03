@@ -14,6 +14,7 @@ import org.ptunnel.shared.core.AppState
 import org.ptunnel.android.core.Core
 import org.ptunnel.shared.core.Phase
 import org.ptunnel.shared.core.ProxySession
+import org.ptunnel.shared.core.Switcher
 import org.ptunnel.shared.core.portOf
 import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.connectJson
@@ -36,6 +37,7 @@ class ProxyService : Service() {
     override fun onCreate() {
         super.onCreate()
         AppState.proxyAlive.value = true
+        Switcher.fallback = { p -> Control.start(applicationContext, p) }
         Control.refreshTile(this)
     }
 
@@ -102,6 +104,7 @@ class ProxyService : Service() {
         if (Core.status.value.phase != Phase.FAILED) Core.setPhase(Phase.STOPPED, null)
         scope.cancel()
         AppState.proxyAlive.value = false
+        Switcher.fallback = null
         Control.refreshTile(this)
         super.onDestroy()
     }

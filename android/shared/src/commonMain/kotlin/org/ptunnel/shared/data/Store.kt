@@ -28,6 +28,17 @@ interface StoreBackend {
     fun keepUnreadable() {}
 }
 
+/**
+ * The saved profile list and how many entries were dropped. PTunnel is an hstun-only client: profiles saved by 0.9.x for VLESS, VMess,
+ * Trojan and Shadowsocks servers (kind "xray") are not loaded.
+ */
+fun parseProfiles(blob: String): Pair<List<Profile>, Int> {
+    val arr = Json.parseToJsonElement(blob).jsonArray
+    val all = (0 until arr.size).map { arr.objAt(it) }
+    val kept = all.filter { it.str("kind") != "xray" }
+    return kept.map { Profile.fromJson(it) } to (all.size - kept.size)
+}
+
 /** The profiles and the selected one, for the whole process. */
 object Store {
     private val _profiles = MutableStateFlow<List<Profile>>(emptyList())
@@ -45,15 +56,22 @@ object Store {
         if (loaded) return
         backend = b
         _selected.value = b.readSelected()
+        var dropped = 0
         val r = runCatching {
             val blob = b.readProfiles() ?: return@runCatching emptyList()
-            val arr = Json.parseToJsonElement(blob).jsonArray
-            List(arr.size) { Profile.fromJson(arr.objAt(it)) }
+            val (list, n) = parseProfiles(blob)
+            dropped = n
+            list
         }
         Subs.load(b)
         unreadable = r.isFailure
         _profiles.value = r.getOrDefault(emptyList())
         loaded = true
+        if (dropped > 0) {
+            CoreState.addLog("dropped $dropped saved profile(s) of other kinds (VLESS, VMess, Trojan, Shadowsocks): PTunnel only runs hstun servers")
+            runCatching { save(_profiles.value) }
+            if (_selected.value != null && _profiles.value.none { it.id == _selected.value }) select(_profiles.value.firstOrNull()?.id)
+        }
         syncGlobals()
     }
 
@@ -98,16 +116,16 @@ object Store {
         Switcher.restart?.invoke(p)
     }
 
-    /** The profile to connect to: the selected one, else the first; one this version cannot run (Hysteria, TUIC, ...) never. */
+    /** The profile to connect to: the selected one, else the first. */
     fun selectedProfile(): Profile? {
-        val usable = _profiles.value.filter { it.supported }
-        return usable.firstOrNull { it.id == _selected.value } ?: usable.firstOrNull()
+        val list = _profiles.value
+        return list.firstOrNull { it.id == _selected.value } ?: list.firstOrNull()
     }
 
     /** Replaces the whole list (a subscription refresh); a selection that is gone moves to the first profile that can run. */
     fun replaceAll(list: List<Profile>) {
         save(list)
-        if (list.none { it.id == _selected.value }) select(list.firstOrNull { it.supported }?.id)
+        if (list.none { it.id == _selected.value }) select(list.firstOrNull()?.id)
     }
 
     @kotlin.jvm.Synchronized
@@ -150,7 +168,7 @@ object Store {
      */
     fun choose(id: String) {
         val p = _profiles.value.firstOrNull { it.id == id } ?: return
-        if (!p.supported) return
+        PathFailover.reset() // the user picked: what the automatic switch had tried is forgotten
         select(id)
         val st = CoreState.status.value
         val there = AppState.vpnAlive.value || AppState.proxyAlive.value
@@ -159,6 +177,37 @@ object Store {
         CoreState.setSwitching(p.name)
         CoreState.addLog("switching to ${p.name}")
         Switcher.restart?.invoke(p)
+    }
+
+    /**
+     * The user picks one path of a server with several: it is chosen like any profile (a running tunnel switches to it) and pinned, so
+     * the app never moves away from it by itself ([unpinPath] gives the choice back).
+     */
+    fun choosePath(p: Profile) {
+        Settings.update { it.copy(pinnedPaths = it.pinnedPaths + (p.groupKey to p.id)) }
+        choose(p.id)
+    }
+
+    /** The server with the path [p] is back to automatic path choice. */
+    fun unpinPath(p: Profile) {
+        Settings.update { it.copy(pinnedPaths = it.pinnedPaths - p.groupKey) }
+    }
+
+    /** The user connects to a server (its pinned path, else its best one): like [choose] on that path. */
+    fun chooseGroup(g: ServerGroup) {
+        val s = Settings.current()
+        choose(pathToConnect(g, s.pinnedPaths, Latencies.results.value, speedView(s.speeds, Speeds.live.value)).id)
+    }
+
+    /**
+     * The automatic switch to another path of the same server (see [PathFailover]): the tunnel restarts on [p] and the log gets
+     * [line] ("Switched to http path"). The selection follows, but nothing is pinned.
+     */
+    fun switchPath(p: Profile, line: String) {
+        select(p.id)
+        CoreState.setSwitching(p.name)
+        CoreState.addLog(line)
+        (Switcher.fallback ?: Switcher.restart)?.invoke(p)
     }
 
     fun select(id: String?) {

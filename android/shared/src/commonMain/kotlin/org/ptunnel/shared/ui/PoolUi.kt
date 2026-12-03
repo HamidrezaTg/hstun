@@ -59,6 +59,7 @@ import org.ptunnel.shared.data.Subs
 import org.ptunnel.shared.data.Subscription
 import org.ptunnel.shared.data.countryGroups
 import org.ptunnel.shared.data.formatBytes
+import org.ptunnel.shared.data.groupServers
 import org.ptunnel.shared.data.parsePoolTarget
 import org.ptunnel.shared.data.poolMembers
 import org.ptunnel.shared.data.subLabel
@@ -189,10 +190,10 @@ fun SubscriptionsSheetContent(onPick: (Subscription?) -> Unit) {
     val selectedId by Store.selected.collectAsState()
     val current = profiles.firstOrNull { it.id == selectedId }
     val ids = subs.map { it.id }.toSet()
-    val manual = profiles.count { it.subId.isEmpty() || it.subId !in ids }
+    val manual = groupServers(profiles.filter { it.subId.isEmpty() || it.subId !in ids }).size
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Space.l, end = Space.l, bottom = Space.xl), verticalArrangement = Arrangement.spacedBy(Space.s)) {
         Text(str("subscriptions"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = Space.xs))
-        for (s in subs) SubItem(subLabel(s), s, profiles.count { it.subId == s.id }, current?.subId == s.id) { onPick(s) }
+        for (s in subs) SubItem(subLabel(s), s, groupServers(profiles.filter { it.subId == s.id }).size, current?.subId == s.id) { onPick(s) }
         if (manual > 0) SubItem(str("servers_manual"), null, manual, current != null && (current.subId.isEmpty() || current.subId !in ids)) { onPick(null) }
     }
 }

@@ -83,6 +83,7 @@ import org.ptunnel.shared.core.flagEmoji
 import org.ptunnel.shared.core.isActive
 import org.ptunnel.shared.core.ltr
 import org.ptunnel.shared.core.str
+import org.ptunnel.shared.data.Features
 import org.ptunnel.shared.data.Latencies
 import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.PoolTarget
@@ -100,7 +101,12 @@ import org.ptunnel.shared.data.fastestBySpeed
 import org.ptunnel.shared.data.findPairCode
 import org.ptunnel.shared.data.formatBytes
 import org.ptunnel.shared.data.formatSpeed
+import org.ptunnel.shared.data.groupKey
+import org.ptunnel.shared.data.groupName
+import org.ptunnel.shared.data.groupServers
 import org.ptunnel.shared.data.parseLatency
+import org.ptunnel.shared.data.pathLabel
+import org.ptunnel.shared.data.poolOn
 import org.ptunnel.shared.data.parsePoolTarget
 import org.ptunnel.shared.data.speedView
 import org.ptunnel.shared.data.str
@@ -136,7 +142,7 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl,
     val update by Updates.state.collectAsState()
     val subs by Subs.subs.collectAsState()
     val latencies by Latencies.results.collectAsState()
-    val usable = profiles.filter { it.supported }
+    val usable = profiles
     val profile = usable.firstOrNull { it.id == selectedId } ?: usable.firstOrNull()
     val scope = rememberCoroutineScope()
     var sheet by remember { mutableStateOf<HomeSheet?>(null) }
@@ -233,11 +239,11 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl,
 private fun pickSubscription(sub: Subscription?) {
     val s = Settings.current()
     val ids = Subs.subs.value.map { it.id }.toSet()
-    val mine = Store.profiles.value.filter { it.supported && (if (sub == null) it.subId.isEmpty() || it.subId !in ids else it.subId == sub.id) }
+    val mine = Store.profiles.value.filter { (if (sub == null) it.subId.isEmpty() || it.subId !in ids else it.subId == sub.id) }
     if (mine.isEmpty()) return
     val lat = Latencies.results.value
     val best = fastestBySpeed(mine, speedView(s.speeds, Speeds.live.value), lat) ?: fastest(mine, lat) ?: mine.first()
-    if (s.poolMode && sub != null) Settings.update { it.copy(poolTarget = PoolTarget.Sub(sub.id).encode()) }
+    if (s.poolOn && sub != null) Settings.update { it.copy(poolTarget = PoolTarget.Sub(sub.id).encode()) }
     if (best.id == Store.selectedProfile()?.id) Store.reconnectIfRunning() else Store.choose(best.id)
 }
 
@@ -267,7 +273,7 @@ private fun HomeSubCard(profile: Profile, subs: List<Subscription>, onOpen: () -
                         subExpiry(sub)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
                     }
                 } else {
-                    val n = allProfiles.count { if (sub == null) it.subId.isEmpty() || subs.none { x -> x.id == it.subId } else it.subId == sub.id }
+                    val n = groupServers(allProfiles.filter { if (sub == null) it.subId.isEmpty() || subs.none { x -> x.id == it.subId } else it.subId == sub.id }).size
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(str("pool_servers_count", n), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         if (sub != null) subExpiry(sub)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
@@ -388,7 +394,7 @@ private fun Pulse(color: Color) {
     }
 }
 
-/** The server in use (or the pool): flag, name on one line, "VLESS · WS · TLS" as plain text, a chevron to the server list. */
+/** The server in use (or the pool): flag, name on one line, "hstun · ws" (or the path of a server with several) as plain text, a chevron to the server list. */
 @Composable
 private fun SelectedCard(p: Profile, running: Boolean, onClick: () -> Unit) {
     val settings by Settings.state.collectAsState()
@@ -397,11 +403,12 @@ private fun SelectedCard(p: Profile, running: Boolean, onClick: () -> Unit) {
     val profiles by Store.profiles.collectAsState()
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Row(Modifier.fillMaxWidth().padding(Space.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-            val pooled = settings.poolMode
+            val pooled = settings.poolOn
+            val siblings = profiles.filter { it.groupKey == p.groupKey }
             if (pooled) {
                 val target = parsePoolTarget(settings.poolTarget)
                 val label = poolTargetLabel(target, subs, settings.exits)
-                val members = org.ptunnel.shared.data.poolMembers(target, profiles.filter { it.supported }, settings.exits, settings.favorites)
+                val members = org.ptunnel.shared.data.poolMembers(target, profiles, settings.exits, settings.favorites)
                 val pool = if (running) status.pool else null
                 FlagBox((target as? PoolTarget.Country)?.code.orEmpty())
                 Column(Modifier.weight(1f)) {
@@ -414,8 +421,8 @@ private fun SelectedCard(p: Profile, running: Boolean, onClick: () -> Unit) {
             } else {
                 FlagBox(settings.exits[p.id]?.code.orEmpty())
                 Column(Modifier.weight(1f)) {
-                    Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(serverSubtitle(p), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (siblings.size > 1) groupName(siblings) else p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (siblings.size > 1) pathLabel(p) else serverSubtitle(p), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
@@ -432,22 +439,23 @@ fun poolTargetLabel(target: PoolTarget, subs: List<Subscription>, exits: Map<Str
     is PoolTarget.Country -> exits.values.firstOrNull { it.code.equals(target.code, true) && it.country.isNotEmpty() }?.country ?: target.code
 }
 
-/** Quick settings (a bottom sheet): mode, pool mode and its size and source, Iran sites direct. Short rows, no explanations. */
+/** Quick settings (a bottom sheet): mode, and (when the pool is on in this version) pool mode and its size and source. Short rows, no explanations. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickSettingsContent(usable: List<Profile>) {
     val s by Settings.state.collectAsState()
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Space.l, end = Space.l, bottom = Space.xl), verticalArrangement = Arrangement.spacedBy(Space.m)) {
         ModeSelector()
-        QuickSwitch(str("pool_mode"), s.poolMode) { v -> applyPool { it.copy(poolMode = v) } }
-        if (s.poolMode) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                Text(str("pool_size"), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                PoolSizeSelector(s.poolHot)
+        if (Features.POOL) {
+            QuickSwitch(str("pool_mode"), s.poolMode) { v -> applyPool { it.copy(poolMode = v) } }
+            if (s.poolMode) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                    Text(str("pool_size"), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    PoolSizeSelector(s.poolHot)
+                }
+                PoolSourcePicker(usable)
             }
-            PoolSourcePicker(usable)
         }
-        QuickSwitch(str("iran_direct"), s.iranDirect) { v -> Store.changeGlobals { it.copy(iranDirect = v) } }
     }
 }
 
@@ -462,9 +470,9 @@ private fun QuickSwitch(title: String, checked: Boolean, onChange: (Boolean) -> 
     }
 }
 
-/** What a connect shows: counters, the proxy to copy, the data moved, the exit, and the path test. */
+/** What a connect shows (the (i) next to the status): the live speed, counters, the proxy to copy, the data moved, the exit, and the path test. */
 @Composable
-private fun DetailsContent(profile: Profile, running: Boolean) {
+fun DetailsContent(profile: Profile, running: Boolean) {
     val pf = LocalPlatform.current
     val status by CoreState.status.collectAsState()
     val proxy by AppState.proxy.collectAsState()
@@ -477,6 +485,7 @@ private fun DetailsContent(profile: Profile, running: Boolean) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Space.l, end = Space.l, bottom = Space.xl), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         Text(str("details"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = Space.s))
         if (running) {
+            LiveSpeed()
             Text(str("stat_carrier", ltr(status.carrier)))
             Text(str("stat_sessions", status.sessions))
             Text(str("stat_streams", status.streams, status.streamErrors))
@@ -509,8 +518,7 @@ private fun DetailsContent(profile: Profile, running: Boolean) {
         } else {
             Text(str("state_stopped"), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        // the path test speaks hstun's probe streams; an Xray server is tested with the ping and speed tests of the server list
-        if (profile.kind == Profile.KIND_HSTUN) OutlinedButton(enabled = !probing, onClick = {
+        OutlinedButton(enabled = !probing, onClick = {
             probing = true
             probe = listOf(S.get("probe_running"))
             scope.launch {
@@ -524,6 +532,31 @@ private fun DetailsContent(profile: Profile, running: Boolean) {
                 lines.forEachIndexed { i, l -> Text(l, style = if (i == 0) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium) }
             }
         }
+    }
+}
+
+/** The live speed of the tunnel, updated every second while the sheet is open: current down and up, and the last minute as a small graph. */
+@Composable
+private fun LiveSpeed() {
+    val points by Traffic.tracker.points.collectAsState()
+    val last = points.lastOrNull()
+    val downColor = MaterialTheme.colorScheme.primary
+    val upColor = MaterialTheme.colorScheme.tertiary
+    Column(Modifier.fillMaxWidth().padding(bottom = Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Column {
+                Text(str("speed_down"), style = MaterialTheme.typography.labelMedium, color = downColor)
+                Text(ltr(formatSpeed(last?.down ?: 0.0)), style = MaterialTheme.typography.titleLarge, maxLines = 1)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(str("speed_up"), style = MaterialTheme.typography.labelMedium, color = upColor)
+                Text(ltr(formatSpeed(last?.up ?: 0.0)), style = MaterialTheme.typography.titleLarge, maxLines = 1)
+            }
+        }
+        Sparkline(
+            points.map { it.down.toFloat() }, points.map { it.up.toFloat() }, downColor, upColor,
+            MaterialTheme.colorScheme.outlineVariant, Modifier.fillMaxWidth().height(48.dp),
+        )
     }
 }
 

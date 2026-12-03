@@ -37,6 +37,7 @@ import org.ptunnel.shared.core.LocalPlatform
 import org.ptunnel.shared.core.Switcher
 import org.ptunnel.shared.core.TunnelControl
 import org.ptunnel.shared.core.str
+import org.ptunnel.shared.data.EdgeScanner
 import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.Store
@@ -141,6 +142,8 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
     // the automatic update check, at most once a day (the backend is null in the F-Droid build)
     val pf = LocalPlatform.current
     LaunchedEffect(Unit) { pf.updates?.let { Updates.checkIfDue(it, pf.io, pf.appVersion) } }
+    // the Cloudflare edge check of the paths that go through Cloudflare (Settings > Advanced), while the app is open
+    LaunchedEffect(Unit) { EdgeScanner.run(pf) }
     // subscriptions whose interval is over (Android also has a background job; the desktop a timer, see Main.kt)
     LaunchedEffect(Unit) { SubRefresher.refreshDue(pf) }
     // picking another profile while connected reconnects to it (Store.choose)
@@ -200,12 +203,12 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
                 Screen.About -> AboutScreen(m, go = go)
                 Screen.Licenses -> LicensesScreen(m)
                 is Screen.ShareProfile -> ShareProfileScreen(m, target.id)
-                Screen.Settings -> SettingsScreen(m, go = go, killSwitch = slots.killSwitch)
+                Screen.Settings -> SettingsScreen(m, go = go)
                 is Screen.SettingsPage -> when (target.section) {
                     SettingsSection.GENERAL -> GeneralSettings(m, slots.dynamicColorSupported, slots.screenshotOption, slots.settingsExtras)
                     SettingsSection.CONNECTION -> ConnectionSettings(
                         m, autoConnectHint = slots.autoConnectHint?.invoke() ?: str("auto_connect_hint"), modeInfo = slots.modeInfo?.invoke(),
-                        extras = { slots.connectionExtras(go) },
+                        killSwitch = slots.killSwitch, extras = { slots.connectionExtras(go) },
                     )
                     SettingsSection.ADVANCED -> AdvancedSettings(m)
                 }

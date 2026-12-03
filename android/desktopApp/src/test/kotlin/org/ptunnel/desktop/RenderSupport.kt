@@ -57,7 +57,6 @@ internal val LANGS = listOf("en", "fa", "ar", "tr", "ru", "zh-CN")
 internal object FakeCore : CoreApi {
     override fun version() = "test"
     override fun parsePair(code: String) = JsonObject(mapOf("server" to JsonPrimitive("a.example:443"), "has_secret" to JsonPrimitive(true)))
-    override fun parseLink(link: String) = JsonObject(mapOf("name" to JsonPrimitive("n"), "protocol" to JsonPrimitive("vless"), "address" to JsonPrimitive("a.example"), "port" to JsonPrimitive(443)))
     override fun probeSummary(profileJson: String, carrier: String) = JsonObject(mapOf("state" to JsonPrimitive("works")))
     override fun exitIp() = "192.0.2.1"
     override fun latency(profileJson: String) = JsonObject(mapOf("ms" to JsonPrimitive(42)))
@@ -145,34 +144,43 @@ internal fun loadSamples() {
             upload = 1_000_000_000, download = 20_000_000_000, total = 107_374_182_400, expire = NOW / 1000 + 29 * 86_400,
         ),
     )
-    Subs.upsert(Subscription(id = "sub-error", url = "https://other.example/s", title = "Backup", lastUpdateMs = NOW - 90_000_000, lastTryMs = NOW - 60_000, lastError = "the server answered HTTP 403", autoUpdate = false))
+    // a refresh that was refused: the old servers stay, the refusal is the last error (the text of the string "sub_err_foreign")
+    Subs.upsert(
+        Subscription(
+            id = "sub-error", url = "https://other.example/s", title = "Backup", lastUpdateMs = NOW - 90_000_000, lastTryMs = NOW - 60_000,
+            lastError = "This subscription has links PTunnel can't use. Ask for the PTunnel (hstun) link.", autoUpdate = false,
+        ),
+    )
     val list = listOf(
         Profile(id = "s1", name = "Paris", code = "hstun-pair:x", server = "paris.example:443", carrier = "ws", subId = "sub-render", subKey = "k1", subName = "Paris"),
-        Profile(id = "s2", name = "Berlin (VLESS) with a rather long server name", code = "vless://u@berlin.example:443?type=ws&security=tls&path=%2Fws#Berlin", server = "berlin.example:443", subId = "sub-render", subKey = "k2", subName = "x", kind = Profile.KIND_XRAY),
-        Profile(id = "s3", name = "Oslo (Trojan)", code = "trojan://pw@oslo.example:443?type=tcp&security=reality&pbk=abc", server = "oslo.example:443", subId = "sub-render", subKey = "k3", subName = "Oslo (Trojan)", kind = Profile.KIND_XRAY),
-        Profile(id = "s4", name = "Rome (Hysteria2)", code = "hysteria2://pw@rome.example:443", server = "rome.example:443", subId = "sub-render", subKey = "k4", subName = "Rome (Hysteria2)", kind = Profile.KIND_XRAY),
+        // one server with three paths (ws and http direct, chunk through a Cloudflare hostname): one row, "Berlin with a rather long server name · 3 paths"
+        Profile(id = "s2", name = "Berlin with a rather long server name ws", code = "hstun-pair:b1", server = "berlin.example:443", carrier = "ws", group = "gb", subId = "sub-render", subKey = "k2", subName = "x"),
+        Profile(id = "s3", name = "Berlin with a rather long server name http", code = "hstun-pair:b2", server = "berlin.example:443", carrier = "http", group = "gb", subId = "sub-render", subKey = "k3", subName = "x"),
+        Profile(id = "s4", name = "Berlin with a rather long server name cf chunk", code = "hstun-pair:b3", server = "cf.berlin.example:443", carrier = "chunk", group = "gb", subId = "sub-render", subKey = "k4", subName = "x"),
         Profile(id = "m1", name = "My exit", code = "hstun-pair:y", server = "my.example:443"),
-        Profile(id = "m2", name = "Helsinki", code = "vless://u@hel.example:443?type=grpc&security=tls#Hel", server = "hel.example:443", kind = Profile.KIND_XRAY),
+        Profile(id = "m2", name = "Helsinki", code = "hstun-pair:z", server = "hel.example:443", subId = "sub-error", subKey = "k5", subName = "Helsinki"),
     )
     for (p in list) Store.upsert(p)
     Store.select("s1")
     Settings.update {
         it.copy(
-            favorites = setOf("s2"), poolMode = false, poolTarget = "",
+            favorites = setOf("s2"), poolMode = false, poolTarget = "", pinnedPaths = emptyMap(),
             exits = mapOf(
-                "s1" to ExitRecord("46.0.0.1", "Germany", "DE", NOW), "s2" to ExitRecord("46.0.0.2", "Germany", "DE", NOW), "s3" to ExitRecord("85.0.0.1", "Norway", "NO", NOW),
+                "s1" to ExitRecord("46.0.0.1", "Germany", "DE", NOW), "s2" to ExitRecord("46.0.0.2", "Germany", "DE", NOW), "s3" to ExitRecord("46.0.0.2", "Germany", "DE", NOW),
                 "m1" to ExitRecord("95.0.0.9", "Finland", "FI", NOW), "m2" to ExitRecord("95.0.0.10", "Finland", "FI", NOW),
             ),
             speeds = mapOf(
                 "s1" to SpeedResult(downMbit = 95.2, upMbit = 31.0, ms = 80, atMs = NOW - 5 * 60_000),
                 "s2" to SpeedResult(downMbit = 4.4, upMbit = 1.1, ms = 140, atMs = NOW - 3 * 3_600_000),
+                "s3" to SpeedResult(downMbit = 21.7, upMbit = 6.0, ms = 100, atMs = NOW - 2 * 3_600_000),
             ),
         )
     }
     runBlocking {
         Latencies.test(list[0]) { LatencyResult(ms = 34) }
         Latencies.test(list[1]) { LatencyResult(ms = 230) }
-        Latencies.test(list[2]) { LatencyResult(ms = 620) }
+        Latencies.test(list[2]) { LatencyResult(ms = 90) }
+        Latencies.test(list[3]) { LatencyResult(ms = 620) }
         Latencies.test(list[5]) { LatencyResult(error = "no answer") }
     }
 }

@@ -18,16 +18,7 @@
 // The exit must have [socks_exit] enabled: the device sends every app
 // connection to its own destination, not to a fixed forward.
 //
-// A profile can instead be an Xray one (VLESS, VMess, Trojan, Shadowsocks, from a subscription or pasted):
-//
-//	{"xray": "vless://...",               // a share link, or one 3x-ui JSON entry (package xlink)
-//	 "iran_direct": true,                 // default true: Iranian addresses and .ir names go direct
-//	 "dns", "bootstrap_dns", "proxy_listen", "proxy_user", "proxy_pass", "mtu", "udp", "quic": as above}
-//
-// The embedded Xray core (package xrun) is then the upstream of the TUN stack and the local proxy, in place of
-// the hstun client. Probe and ScanEdges do not apply to it; Latency and SpeedTest do (see their comments).
-//
-// A profile can also be a pool of servers of either kind, with a "pool" object in place of "code" or "xray": see pool.go and the
+// A profile can also be a pool of hstun servers, with a "pool" object in place of "code": see pool.go and the
 // README of this package.
 package mobile
 
@@ -38,7 +29,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -84,22 +74,13 @@ type profile struct {
 	QUIC         string   `json:"quic"`
 	// MinProtocol (optional, 2 or 3): 3 never falls back to the legacy handshake.
 	MinProtocol int `json:"min_protocol"`
-	// Xray makes the profile an Xray one: a vless://, vmess://, trojan:// or ss:// link, or one 3x-ui JSON
-	// entry (see package xlink). "code" and the hstun fields are then ignored.
-	Xray string `json:"xray"`
-	// IranDirect (xray profiles; default true) sends Iranian addresses and .ir names direct, outside the
-	// proxy. ProxyPrivate also sends private addresses to the proxy (tests).
-	IranDirect   *bool `json:"iran_direct"`
-	ProxyPrivate bool  `json:"proxy_private"`
-	// Pool makes the profile a pool of servers (see pool.go): "code" and "xray" of the outer profile are then ignored.
+	// SpeedBytes (SpeedTest) caps the data of the whole test, both directions together; 0 = 4 MB per direction.
+	SpeedBytes int `json:"speed_bytes"`
+	// Pool makes the profile a pool of servers (see pool.go): "code" of the outer profile is then ignored.
 	Pool *poolSpec `json:"pool"`
-	// PingURL (xray profiles) is the page Latency fetches through the proxy; "" = xrayPingURL.
+	// PingURL (pool members) is the page the pool's health probe fetches through the member; "" = pingPageURL.
 	PingURL string `json:"ping_url"`
 }
-
-func (p *profile) isXray() bool { return strings.TrimSpace(p.Xray) != "" }
-
-func (p *profile) iranDirect() bool { return p.IranDirect == nil || *p.IranDirect }
 
 var (
 	mu      sync.Mutex
@@ -125,14 +106,15 @@ func logger() *slog.Logger {
 }
 
 // ParsePair checks a pair or join code and returns what it says as JSON,
-// without the secret: {"server", "carrier", "tls", "has_secret", "connect", "name"}.
+// without the secret: {"server", "carrier", "tls", "has_secret", "connect", "name", "group"}. "group" (16 hex
+// characters, "" without a secret) is the same for codes that reach the same exit as the same user.
 // It also takes a share line, hstun://<pair body>#<name> (name is its label).
 func ParsePair(code string) (string, error) {
 	c, err := pair.Parse(code)
 	if err != nil {
 		return "", err
 	}
-	b, _ := json.Marshal(map[string]any{"server": c.Server, "carrier": orStr(c.Carrier, "ws"), "tls": orStr(c.TLS, "system"), "has_secret": c.HasSecret(), "connect": c.Connect, "name": c.Name})
+	b, _ := json.Marshal(map[string]any{"server": c.Server, "carrier": orStr(c.Carrier, "ws"), "tls": orStr(c.TLS, "system"), "has_secret": c.HasSecret(), "connect": c.Connect, "name": c.Name, "group": c.GroupID()})
 	return string(b), nil
 }
 
@@ -151,18 +133,12 @@ func buildConfig(profileJSON string) (*config.ClientFile, *profile, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if p.isXray() {
-		return nil, nil, errXrayProfile
-	}
 	f, err := buildClientConfig(p)
 	if err != nil {
 		return nil, nil, err
 	}
 	return f, p, nil
 }
-
-// errXrayProfile is what the hstun-only calls (Probe, ScanEdges) answer for an Xray profile.
-var errXrayProfile = errors.New("this works on hstun profiles only, not on VLESS, VMess, Trojan or Shadowsocks ones")
 
 func buildClientConfig(p *profile) (*config.ClientFile, error) {
 	c, err := pair.Parse(p.Code)

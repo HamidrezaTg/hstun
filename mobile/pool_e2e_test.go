@@ -8,11 +8,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"hstun/internal/pair"
 	"hstun/internal/testutil"
-	"hstun/internal/xrun/xruntest"
 )
 
 // poolProfile is a pool profile in proxy mode over members given as JSON profiles. The members' exit lookups are cached
@@ -78,20 +79,21 @@ func echoRound(c interface {
 	return nil
 }
 
-// Two real hstun exits and a local Xray server in one pool (hot 2 of 3): streams spread over the two hot members; killing one
-// exit moves new streams to the other at once, the stream that lived on the other keeps working, and the idle Xray member takes
+// Three real hstun exits in one pool (hot 2 of 3): streams spread over the two hot members; killing one
+// exit moves new streams to the other at once, the stream that lived on the other keeps working, and the idle spare takes
 // the dead one's place.
-func TestPoolOverTwoHstunExitsAndXrayFailsOver(t *testing.T) {
+func TestPoolOverTwoHstunExitsAndASpareFailsOver(t *testing.T) {
 	ping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
 	t.Cleanup(ping.Close)
 	echo := testutil.Echo(t)
 	codeA, killA := exitUDPStop(t, false, "")
 	codeB, _ := exitUDPStop(t, false, "")
+	codeX, _ := exitUDPStop(t, false, "")
 	proxy := freePort(t)
 	prof := poolProfile(t, proxy, ping.URL, 2, "",
 		map[string]any{"id": "a", "ms": 10, "exit_ip": "46.0.0.1", "exit_code": "DE", "profile": map[string]any{"code": codeA}},
 		map[string]any{"id": "b", "ms": 20, "exit_ip": "46.0.0.1", "exit_code": "DE", "profile": map[string]any{"code": codeB}},
-		map[string]any{"id": "x", "ms": 30, "exit_ip": "46.0.0.1", "exit_code": "DE", "profile": map[string]any{"xray": xruntest.VLESS(t), "proxy_private": true}})
+		map[string]any{"id": "x", "ms": 30, "exit_ip": "46.0.0.1", "exit_code": "DE", "profile": map[string]any{"code": codeX}})
 	if err := Start(prof, -1, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +102,7 @@ func TestPoolOverTwoHstunExitsAndXrayFailsOver(t *testing.T) {
 		return memberStat(p, "a")["state"] == "hot" && memberStat(p, "b")["state"] == "hot"
 	})
 	if memberStat(p, "x")["state"] != "idle" {
-		t.Fatalf("the Xray member must stay idle: %v", p)
+		t.Fatalf("the spare member must stay idle: %v", p)
 	}
 	if p["state"] != "up" || p["exit_now"] != "46.0.0.1" {
 		t.Fatalf("pool: %v", p)
@@ -163,7 +165,7 @@ func TestPoolOverTwoHstunExitsAndXrayFailsOver(t *testing.T) {
 	if bd, _ := memberStat(p, "a")["bytes_down"].(float64); bd == 0 {
 		t.Fatalf("a's bytes were lost: %v", memberStat(p, "a"))
 	}
-	// the Xray member now carries streams too
+	// the spare member now carries streams too
 	for i := 0; i < 6; i++ {
 		c, err := socks(proxy, echo)
 		if err != nil {
@@ -183,11 +185,11 @@ func TestPoolExitGroupDownRefuses(t *testing.T) {
 	t.Cleanup(ping.Close)
 	echo := testutil.Echo(t)
 	code, kill := exitUDPStop(t, false, "")
-	other := xruntest.VLESS(t)
+	other, _ := exitUDPStop(t, false, "")
 	proxy := freePort(t)
 	prof := poolProfile(t, proxy, ping.URL, 1, "de",
 		map[string]any{"id": "g", "ms": 10, "exit_ip": "46.0.0.1", "exit_code": "DE", "profile": map[string]any{"code": code}},
-		map[string]any{"id": "o", "ms": 5, "exit_ip": "95.0.0.9", "exit_code": "FI", "profile": map[string]any{"xray": other, "proxy_private": true}})
+		map[string]any{"id": "o", "ms": 5, "exit_ip": "95.0.0.9", "exit_code": "FI", "profile": map[string]any{"code": other}})
 	if err := Start(prof, -1, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -225,23 +227,19 @@ func exitInfoServer(t *testing.T, ip string) {
 	t.Cleanup(func() { exitInfoURL = old })
 }
 
-func TestExitInfoForHstunAndXray(t *testing.T) {
+func TestExitInfoFor(t *testing.T) {
 	exitInfoServer(t, "203.0.113.7")
-	for name, prof := range map[string]string{
-		"hstun": profileJSON(t, map[string]any{"code": exitFor(t)}),
-		"xray":  profileJSON(t, map[string]any{"xray": xruntest.VLESS(t), "proxy_private": true}),
-	} {
-		var r struct{ IP, Country, Code, Error string }
-		if err := json.Unmarshal([]byte(ExitInfoFor(prof, nil)), &r); err != nil {
-			t.Fatal(err)
-		}
-		if r.Error != "" || r.IP != "203.0.113.7" || r.Country != "Testland" || r.Code != "TL" {
-			t.Fatalf("%s: %+v", name, r)
-		}
+	var r struct{ IP, Country, Code, Error string }
+	if err := json.Unmarshal([]byte(ExitInfoFor(profileJSON(t, map[string]any{"code": exitFor(t)}), nil)), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Error != "" || r.IP != "203.0.113.7" || r.Country != "Testland" || r.Code != "TL" {
+		t.Fatalf("%+v", r)
 	}
 	// a dead profile answers with an error within the budget
-	var r struct{ Error string }
-	_ = json.Unmarshal([]byte(exitInfoFor(profileJSON(t, map[string]any{"xray": "vless://5783a3e7-e373-51cd-8642-c83782b807c5@127.0.0.1:9?type=tcp&encryption=none&security=none", "proxy_private": true}), nil, 3*time.Second)), &r)
+	dead := (&pair.Code{Server: "127.0.0.1:9", Carrier: "ws", TLS: "system", Secret: strings.Repeat("ab", 32)}).String()
+	r = struct{ IP, Country, Code, Error string }{}
+	_ = json.Unmarshal([]byte(exitInfoFor(profileJSON(t, map[string]any{"code": dead}), nil, 3*time.Second)), &r)
 	if r.Error == "" {
 		t.Fatal("a dead server must give an error")
 	}
@@ -254,7 +252,7 @@ func TestPoolLearnsTheExitFromTheFirstProbe(t *testing.T) {
 	t.Cleanup(ping.Close)
 	proxy := freePort(t)
 	prof := profileJSON(t, map[string]any{"proxy_listen": proxy, "pool": map[string]any{"hot": 1, "members": []any{
-		map[string]any{"id": "x", "name": "x", "profile": map[string]any{"xray": xruntest.VLESS(t), "proxy_private": true, "ping_url": ping.URL}},
+		map[string]any{"id": "x", "name": "x", "profile": map[string]any{"code": exitFor(t), "ping_url": ping.URL}},
 	}}})
 	if err := Start(prof, -1, nil); err != nil {
 		t.Fatal(err)

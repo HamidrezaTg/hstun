@@ -1,6 +1,7 @@
 package sub
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 )
@@ -18,14 +19,17 @@ func FuzzParse(f *testing.F) {
 		h.Set("Profile-Title", title)
 		h.Set("Profile-Update-Interval", interval)
 		r, err := Parse(body, h)
-		if err == nil && len(r.Entries) == 0 {
-			t.Fatal("no error and no entries")
+		if err == nil && (len(r.Entries) == 0 || r.Foreign != 0) {
+			t.Fatal("no error but no entries or foreign ones")
+		}
+		if (r.Foreign != 0) != errors.Is(err, ErrForeign) {
+			t.Fatal("foreign count and error disagree")
 		}
 		if len(r.Entries) > MaxEntries {
 			t.Fatal("cap")
 		}
 		for _, e := range r.Entries {
-			if e.Key == "" || e.Raw == "" || (e.Kind != KindHstun && e.Kind != KindXray) {
+			if e.Key == "" || e.Raw == "" || e.Kind != KindHstun {
 				t.Fatalf("bad entry %+v", e)
 			}
 		}

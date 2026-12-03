@@ -11,9 +11,8 @@ import (
 )
 
 // realPoolHooks are the pool's hooks for real servers. A member runs as an upstream of its own (an hstun client without a
-// listener, or an Xray core without a fixed port); its health probe is one HTTP GET through it to the ping page, which is what
-// the Xray profiles' ping does and also proves the exit can reach the internet (an Xray core reports "running" even when its
-// server is dead, so only a request tells).
+// listener); its health probe is one HTTP GET through it to the ping page, which proves
+// the exit can reach the internet.
 func realPoolHooks(outer *profile, prot Protector, log *slog.Logger) poolHooks {
 	return poolHooks{
 		open: func(ms *poolMemberSpec) (upstream, error) { return openMemberUpstream(outer, ms, prot, log) },
@@ -45,9 +44,6 @@ func openMemberUpstream(outer *profile, ms *poolMemberSpec, prot Protector, log 
 
 // openProfileUpstream starts the upstream of one profile (no Run yet).
 func openProfileUpstream(p *profile, prot Protector, log *slog.Logger) (upstream, error) {
-	if p.isXray() {
-		return newXrayUpstream(p, prot, log)
-	}
 	cfg, err := buildClientConfig(p)
 	if err != nil {
 		return nil, err
@@ -60,17 +56,17 @@ func memberPingURL(ms *poolMemberSpec) string {
 		PingURL string `json:"ping_url"`
 	}
 	_ = json.Unmarshal(ms.Profile, &p)
-	return orStr(p.PingURL, xrayPingURL)
+	return orStr(p.PingURL, pingPageURL)
 }
 
 // dialClient is an HTTP client whose connections go through dial.
 func dialClient(dial func(context.Context, string) (net.Conn, error)) (*http.Client, func()) {
 	tr := &http.Transport{
 		DialContext:         func(ctx context.Context, _, addr string) (net.Conn, error) { return dial(ctx, addr) },
-		TLSClientConfig:     xrayTLS,
+		TLSClientConfig:     pingTLS,
 		MaxIdleConnsPerHost: 1,
 		ForceAttemptHTTP2:   false,
-		TLSHandshakeTimeout: xrayPingTimeout,
+		TLSHandshakeTimeout: pingTimeout,
 	}
 	return &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, tr.CloseIdleConnections
 }
@@ -110,8 +106,7 @@ func probeMember(ctx context.Context, pingURL string, dial func(context.Context,
 // ExitInfoFor finds the exit address and country of one profile without a running tunnel: it starts the profile's server
 // connection of its own (like Latency does), asks the exit-info service through it and stops it. An hstun client needs a moment
 // to get its session, so the request is retried for up to 20 s. It returns JSON {"ip", "country", "code"} or {"error"}. It
-// sends no tunnel traffic of the user, so it is safe to run for many profiles in parallel (the app limits how many); an Xray
-// profile's core also protects its sockets with prot.
+// sends no tunnel traffic of the user, so it is safe to run for many profiles in parallel (the app limits how many).
 func ExitInfoFor(profileJSON string, prot Protector) string {
 	return exitInfoFor(profileJSON, prot, 20*time.Second)
 }

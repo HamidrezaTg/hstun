@@ -457,8 +457,11 @@ func (a *Acceptor) verifyHello(h *helloV3) (*v3Candidate, error) {
 			return nil, fmt.Errorf("unknown_key_id %02x: %w", h.KeyID, ErrUnknownKey)
 		}
 		check(v3Candidate{key: k})
+		// Open the name block whether or not the MAC matched, so a hello under a known id
+		// with a wrong MAC costs what one under an unknown id costs (probe timing parity).
+		name, nerr := openName(auth.HelloKey(k), h)
 		if found != nil {
-			if name, err := openName(auth.HelloKey(k), h); err == nil {
+			if nerr == nil {
 				found.name = bytesTrim(name)
 			} else {
 				found = nil
