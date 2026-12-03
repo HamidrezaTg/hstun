@@ -246,7 +246,7 @@ func openProbe(ms *yamux.Session, payload string) (*yamux.Stream, error) {
 	if err != nil || code != proto.ReplyOK {
 		st.Close()
 		if err == nil {
-			err = fmt.Errorf("exit refused the probe stream (code %d)", code)
+			err = fmt.Errorf("%w (code %d)", errProbeRefused, code)
 		}
 		return nil, err
 	}
