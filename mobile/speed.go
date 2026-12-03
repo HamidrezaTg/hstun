@@ -38,14 +38,6 @@ func registerSpeed(cancel context.CancelFunc) func() {
 	}
 }
 
-// speedTestXray runs the speed test of an Xray profile within the same budget and cancellation.
-func speedTestXray(p *profile, prot Protector) string {
-	ctx, cancel := context.WithTimeout(context.Background(), speedBudget+2*speedWindow)
-	defer cancel()
-	defer registerSpeed(cancel)()
-	return xraySpeed(ctx, p, prot)
-}
-
 // SpeedCancel stops the speed tests that are running (each returns {"error":"context canceled"}). It is safe to call
 // when none is running.
 func SpeedCancel() {
@@ -59,18 +51,13 @@ func SpeedCancel() {
 // SpeedTest measures the bandwidth to the profile's exit from this device, without a running tunnel (a running one
 // is not touched, but shares the link). It opens its own session, downloads and uploads over the exit's probe
 // streams (the same ones Probe uses), each direction stopping at 4 MB or after 6 s, and times only the steady part
-// (after the first chunk), not the handshake. It returns JSON {"down_mbit", "up_mbit", "ms" (session setup time),
+// (after the first chunk), not the handshake. The profile's "speed_bytes" (when > 0) caps the data of the whole test:
+// half of it per direction (the exit's source stream is asked for exactly that many bytes, the upload stops there).
+// At least 64 KB per direction are sent whatever the cap, so the figure has something to time. It returns JSON {"down_mbit", "up_mbit", "ms" (session setup time),
 // "carrier", "ok": true} or {"error"}; the whole call is limited to about 20 s and SpeedCancel ends it early. With
 // carrier "auto" it tries ws, http, chunk in turn until one connects. An exit older than 0.5.0 (or with probes off)
-// cannot be tested. An Xray profile has no probe streams: it starts a core of its own and downloads from
-// https://speed.cloudflare.com/__down and uploads to /__up through the proxy (each at most 6 s, the upload rate
-// is what the proxy accepted, so it reads a little high on a fast start), "ms" is the time to the first byte and
-// "carrier" says "xray:<protocol>/<transport>".
+// cannot be tested.
 func SpeedTest(profileJSON string, prot Protector) string {
-	xp, perr := parseProfile(profileJSON)
-	if perr == nil && xp.isXray() {
-		return speedTestXray(xp, prot)
-	}
 	cfg, p, err := buildConfig(profileJSON)
 	if err != nil {
 		return errJSON(err)
@@ -84,10 +71,14 @@ func SpeedTest(profileJSON string, prot Protector) string {
 	if cfg.Client.Carrier == "auto" {
 		carriers = []string{"ws", "http", "chunk"}
 	}
+	perDir := speedBytes
+	if p.SpeedBytes > 0 {
+		perDir = max(p.SpeedBytes/2, 64<<10)
+	}
 	var res client.SpeedResult
 	for _, c := range carriers {
 		res = client.SpeedTest(ctx, cfg, logger(), client.SpeedOptions{
-			Carrier: c, Bytes: speedBytes, Window: speedWindow, Control: control, Resolver: resolver,
+			Carrier: c, Bytes: perDir, Window: speedWindow, Control: control, Resolver: resolver,
 		})
 		if res.Err == "" || ctx.Err() != nil || res.ConnectMs > 0 {
 			break // worked, cancelled, or connected and failed later (another carrier would not help)

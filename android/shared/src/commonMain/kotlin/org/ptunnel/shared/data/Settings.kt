@@ -22,8 +22,6 @@ data class AppSettings(
     val autoConnect: Boolean = false,
     /** Drop and redial the sessions after a change of network, and keep trying with a growing pause. */
     val autoReconnect: Boolean = true,
-    /** VLESS, VMess, Trojan and Shadowsocks servers: Iranian addresses and .ir names go direct, around the proxy. */
-    val iranDirect: Boolean = true,
     /** Look up the exit's address and country right after connecting (a request to a lookup service, through the tunnel). */
     val showExitAfterConnect: Boolean = false,
     /** Android: allow screenshots and the Recents thumbnail on the screens that show a pair code (off: they are blocked). */
@@ -63,15 +61,25 @@ data class AppSettings(
     /** VPN mode (Android): which apps use the tunnel. */
     val split: Split = Split.ALL,
     val apps: Set<String> = emptySet(),
-    /** The page the ping test fetches through an Xray server; "" = the default ([DEFAULT_PING_URL]). */
-    val pingUrl: String = "",
+    /** The speed test measures the [speedServers] lowest-ping paths that answered (1..20), each with [speedDataMb] MB at most (both directions together). */
+    val speedServers: Int = DEFAULT_SPEED_SERVERS,
+    val speedDataMb: Int = DEFAULT_SPEED_DATA_MB,
+    /** A path the user picked by hand in a server with several paths (group key to profile id): the app never switches away from it by itself. */
+    val pinnedPaths: Map<String, String> = emptyMap(),
+    /** The Cloudflare edge check of the paths that go through Cloudflare, every [cfScanHours] hours (0 = off, 24 or 48; see EdgeScan.kt). */
+    val cfScanHours: Int = DEFAULT_CF_SCAN_HOURS,
+    /** What is known about each path's Cloudflare edges, per network (network id to profile id to record). */
+    val edgeScans: Map<String, Map<String, EdgeScan>> = emptyMap(),
+    /** "Send diagnostics": null = the default of this install (on, except from an F-Droid client), else the user's choice. */
+    val diagnostics: Boolean? = null,
+    /** What the diagnostics counted since the last report (see Diagnostics.kt). */
+    val diag: DiagLedger = DiagLedger(),
 ) {
     fun toJson(): String = buildJsonObject {
         put("theme", theme.name)
         put("dynamicColor", dynamicColor)
         put("autoConnect", autoConnect)
         put("autoReconnect", autoReconnect)
-        put("iranDirect", iranDirect)
         put("showExitAfterConnect", showExitAfterConnect)
         put("allowScreenshots", allowScreenshots)
         put("onboardingDone", onboardingDone)
@@ -91,11 +99,26 @@ data class AppSettings(
             put("mode", mode.name); put("proxyPort", proxyPort); put("proxyAuth", proxyAuth); put("split", split.name)
             put("apps", JsonArray(apps.sorted().map { JsonPrimitive(it) }))
         }
-        if (pingUrl.isNotEmpty()) put("pingUrl", pingUrl)
+        if (speedServers != DEFAULT_SPEED_SERVERS) put("speedServers", speedServers)
+        if (speedDataMb != DEFAULT_SPEED_DATA_MB) put("speedDataMb", speedDataMb)
+        if (pinnedPaths.isNotEmpty()) put("pinnedPaths", JsonObject(pinnedPaths.mapValues { JsonPrimitive(it.value) }))
+        if (cfScanHours != DEFAULT_CF_SCAN_HOURS) put("cfScanHours", cfScanHours)
+        diagnostics?.let { put("diagnostics", it) }
+        if (diag != DiagLedger()) put("diag", diag.toJson())
+        if (edgeScans.isNotEmpty()) put("edgeScans", JsonObject(edgeScans.mapValues { (_, m) -> JsonObject(m.mapValues { it.value.toJson() }) }))
     }.toString()
 
     companion object {
-        const val DEFAULT_PING_URL = "https://www.gstatic.com/generate_204"
+        const val DEFAULT_SPEED_SERVERS = 5
+        const val DEFAULT_SPEED_DATA_MB = 5
+        const val MAX_SPEED_SERVERS = 20
+        const val DEFAULT_CF_SCAN_HOURS = 24
+
+        /** The choices of "Cloudflare IP scan": off, every 24 h, every 48 h. */
+        val CF_SCAN_CHOICES = listOf(0, 24, 48)
+
+        /** The choices of "Data per speed test", in MB. */
+        val SPEED_DATA_CHOICES = listOf(1, 2, 5, 10, 20, 50)
 
         fun parse(text: String?): AppSettings {
             val o: JsonObject = text?.let { parseObject(it) } ?: return AppSettings()
@@ -108,7 +131,6 @@ data class AppSettings(
                 dynamicColor = flag("dynamicColor", d.dynamicColor),
                 autoConnect = flag("autoConnect", d.autoConnect),
                 autoReconnect = flag("autoReconnect", d.autoReconnect),
-                iranDirect = flag("iranDirect", d.iranDirect),
                 showExitAfterConnect = flag("showExitAfterConnect", d.showExitAfterConnect),
                 allowScreenshots = flag("allowScreenshots", d.allowScreenshots),
                 onboardingDone = flag("onboardingDone", d.onboardingDone),
@@ -133,21 +155,22 @@ data class AppSettings(
                 proxyAuth = if (o.containsKey("proxyAuth")) o.bool("proxyAuth") else d.proxyAuth,
                 split = runCatching { Split.valueOf(o.str("split")) }.getOrDefault(d.split),
                 apps = buildSet { if (appList != null) for (i in 0 until appList.size) add(appList.strAt(i)) },
-                pingUrl = o.str("pingUrl").takeIf { isHttpUrl(it) } ?: "",
+                speedServers = if (o.containsKey("speedServers")) o.int("speedServers").coerceIn(1, MAX_SPEED_SERVERS) else d.speedServers,
+                speedDataMb = o.int("speedDataMb").takeIf { it in SPEED_DATA_CHOICES } ?: d.speedDataMb,
+                pinnedPaths = o.obj("pinnedPaths")?.let { m ->
+                    m.entries.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }?.let { k to it } }.toMap()
+                } ?: d.pinnedPaths,
+                cfScanHours = if (o.containsKey("cfScanHours")) o.int("cfScanHours").takeIf { it in CF_SCAN_CHOICES } ?: d.cfScanHours else d.cfScanHours,
+                diagnostics = if (o.containsKey("diagnostics")) o.bool("diagnostics") else null,
+                diag = o.obj("diag")?.let { DiagLedger.fromJson(it) } ?: d.diag,
+                edgeScans = o.obj("edgeScans")?.let { nets ->
+                    nets.entries.associate { (net, v) ->
+                        net to ((v as? JsonObject)?.entries?.mapNotNull { (id, r) -> (r as? JsonObject)?.let { id to EdgeScan.fromJson(it) } }?.toMap() ?: emptyMap())
+                    }
+                } ?: d.edgeScans,
             )
         }
     }
-}
-
-/** True for an http or https URL without spaces. */
-fun isHttpUrl(text: String): Boolean {
-    val t = text.trim()
-    val rest = when {
-        t.startsWith("https://", ignoreCase = true) -> t.substring(8)
-        t.startsWith("http://", ignoreCase = true) -> t.substring(7)
-        else -> return false
-    }
-    return rest.isNotEmpty() && rest.none { it.isWhitespace() } && !rest.startsWith("/")
 }
 
 /** Where the settings blob lives (Android: SharedPreferences; desktop: a file in the app's folder). */

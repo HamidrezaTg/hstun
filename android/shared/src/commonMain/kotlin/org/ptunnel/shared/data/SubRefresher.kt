@@ -60,7 +60,8 @@ object SubRefresher {
         if (Subs.subs.value.any { it.url == u }) return Result.failure(IllegalStateException(S.get("sub_err_duplicate")))
         val r = withContext(pf.io) { runCatching { parseSubResult(pf.core.fetchSub(u)) } }
         r.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-        return r.recoverCatching { throw IllegalStateException(it.message?.ifBlank { null } ?: S.get("sub_err_unknown")) }
+        // keep the foreign-links error's type: the add sheet shows its own text for it
+        return r.recoverCatching { if (it is ForeignSubscriptionException) throw it; throw IllegalStateException(it.message?.ifBlank { null } ?: S.get("sub_err_unknown")) }
     }
 
     /** Deletes a subscription and its profiles (the one in use stays as a profile added by hand). */

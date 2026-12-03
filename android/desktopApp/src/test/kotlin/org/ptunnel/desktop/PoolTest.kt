@@ -6,6 +6,8 @@ import org.ptunnel.shared.core.PoolState
 import org.ptunnel.shared.core.parsePoolStatus
 import org.ptunnel.shared.data.AppSettings
 import org.ptunnel.shared.data.ExitRecord
+import org.ptunnel.shared.data.Features
+import org.ptunnel.shared.data.poolOn
 import org.ptunnel.shared.data.LatencyResult
 import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.PoolProfiles
@@ -25,6 +27,8 @@ import org.ptunnel.shared.data.str
 import org.ptunnel.shared.data.obj
 import org.ptunnel.shared.data.array
 import org.ptunnel.shared.data.double
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -34,8 +38,20 @@ import kotlin.test.assertTrue
 /** The data side of pool mode: groups, the JSON the core gets, the settings and the core's pool figures. */
 class PoolTest {
     private fun h(id: String, sub: String = "") = Profile(id = id, name = id, code = "hstun-pair:x", server = "$id.example:443", subId = sub)
+    /** A second hstun server whose code differs, so the tests can tell members apart. */
     private fun x(id: String, sub: String = "") =
-        Profile(id = id, name = id, code = "vless://u@$id.example:443?type=tcp&security=none", server = "$id.example:443", kind = Profile.KIND_XRAY, subId = sub)
+        Profile(id = id, name = id, code = "hstun-pair:$id", server = "$id.example:443", subId = sub)
+
+    /** The pool is hidden in this version ([Features.POOL]); these tests are about the code that stays, so they switch it on. */
+    @BeforeTest
+    fun poolOn() {
+        Features.POOL = true
+    }
+
+    @AfterTest
+    fun poolOff() {
+        Features.POOL = false
+    }
 
     private val exits = mapOf(
         "a" to ExitRecord("46.0.0.1", "Germany", "DE", 1_000),
@@ -67,9 +83,7 @@ class PoolTest {
         assertEquals(listOf("DE"), two.map { it.code })
         assertEquals(listOf("a", "d"), two[0].profiles.map { it.id })
         assertEquals(listOf("a", "b"), g[0].profiles.map { it.id })
-        assertEquals(1, g[0].hstunCount)
-        assertEquals(1, g[0].xrayCount)
-                // "d" has no known exit: in no group
+        // "d" has no known exit: in no group
         assertTrue(g.none { gr -> gr.profiles.any { it.id == "d" } })
     }
 
@@ -86,11 +100,21 @@ class PoolTest {
     @Test
     fun coreJsonIsNullWhenPoolModeIsOffOrThePoolIsEmpty() {
         val all = listOf(h("a"), h("b"))
-        assertNull(PoolProfiles.coreJson(all[0], null, true, AppSettings(), all, emptyMap()))
-        assertNull(PoolProfiles.coreJson(all[0], null, true, AppSettings(poolMode = true, poolTarget = "favs"), all, emptyMap()))
-        // an unsupported server is never a member
-        val bad = Profile(id = "bad", name = "bad", code = "hysteria2://x@h:1", kind = Profile.KIND_XRAY)
-        assertNull(PoolProfiles.coreJson(bad, null, true, AppSettings(poolMode = true), listOf(bad), emptyMap()))
+        assertNull(PoolProfiles.coreJson(all[0], null, AppSettings(), all, emptyMap()))
+        assertNull(PoolProfiles.coreJson(all[0], null, AppSettings(poolMode = true, poolTarget = "favs"), all, emptyMap()))
+    }
+
+    /** With the feature flag off (the default in this version) a saved pool mode is ignored by a connect. */
+    @Test
+    fun theFlagForcesPoolModeOffAtConnect() {
+        val all = listOf(h("a"), h("b"))
+        val on = AppSettings(poolMode = true)
+        assertNotNull(PoolProfiles.coreJson(all[0], null, on, all, emptyMap()))
+        Features.POOL = false
+        assertNull(PoolProfiles.coreJson(all[0], null, on, all, emptyMap()))
+        assertTrue(!on.poolOn)
+        Features.POOL = true
+        assertTrue(on.poolOn)
     }
 
     @Test
@@ -102,7 +126,7 @@ class PoolTest {
         )
         val lat = mapOf("a" to LatencyResult(ms = 80))
         val prof = h("a").copy(mode = Mode.PROXY, proxyPort = 1081, dns = "9.9.9.9:53")
-        val j = requireObject(PoolProfiles.coreJson(prof, ProxyCredentials("u", "p"), false, s, all, lat)!!)
+        val j = requireObject(PoolProfiles.coreJson(prof, ProxyCredentials("u", "p"), s, all, lat)!!)
         assertEquals("127.0.0.1:1081", j.str("proxy_listen"))
         assertEquals("u", j.str("proxy_user"))
         assertEquals("9.9.9.9:53", j.str("dns"))
@@ -117,9 +141,8 @@ class PoolTest {
         assertEquals(40.0, first.double("down_mbit"))
         assertEquals(2, first.int("exit_at"))
         assertEquals("DE", first.str("exit_code"))
-        // each member carries its own single-server profile: the VLESS link, with iran_direct as asked
-        assertEquals("vless://u@b.example:443?type=tcp&security=none", first.obj("profile")!!.str("xray"))
-        assertEquals("false", first.obj("profile")!!.str("iran_direct"))
+        // each member carries its own single-server profile
+        assertEquals("hstun-pair:b", first.obj("profile")!!.str("code"))
         val second = ms[1] as JsonObject
         assertEquals("a", second.str("id"))
         assertEquals(80.0, second.double("latency_ms"))
@@ -129,7 +152,7 @@ class PoolTest {
     @Test
     fun anyExitPoolHasNoExitRestriction() {
         val all = listOf(h("a"), h("b"))
-        val j = requireObject(PoolProfiles.coreJson(all[0], null, true, AppSettings(poolMode = true, poolHot = 9), all, emptyMap())!!)
+        val j = requireObject(PoolProfiles.coreJson(all[0], null, AppSettings(poolMode = true, poolHot = 9), all, emptyMap())!!)
         val pool = j.obj("pool")!!
         assertEquals("", pool.str("exit_country"))
         assertEquals(4, pool.int("hot")) // clamped to 1..4
@@ -159,7 +182,7 @@ class PoolTest {
 
     private val statsJson = """{"state":"up","hot_target":2,"hot":2,"exit_country":"","exit_now":"46.0.0.1","country_now":"DE","active":5,"members":[
         {"id":"a","name":"A","kind":"hstun","state":"hot","active":3,"latency_ms":41.5,"exit_ip":"46.0.0.1","exit_country":"Germany","exit_code":"DE","exit_at":3,"bytes_down":10,"bytes_up":2},
-        {"id":"b","name":"B","kind":"xray","state":"idle","active":0,"latency_ms":90,"exit_ip":"","exit_at":0}]}"""
+        {"id":"b","name":"B","kind":"hstun","state":"idle","active":0,"latency_ms":90,"exit_ip":"","exit_at":0}]}"""
 
     @Test
     fun parsesThePoolFigures() {

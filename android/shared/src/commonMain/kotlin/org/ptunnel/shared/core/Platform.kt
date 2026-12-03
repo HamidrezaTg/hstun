@@ -12,14 +12,8 @@ import org.ptunnel.shared.update.UpdateBackend
 interface CoreApi {
     fun version(): String
 
-    /** Checks a code; returns the server, or throws with the reason. */
+    /** Checks a code; returns {"server", "carrier", "tls", "has_secret", "connect", "name", "group"}, or throws with the reason. */
     fun parsePair(code: String): JsonObject
-
-    /**
-     * Checks a vless://, vmess://, trojan:// or ss:// link (or one 3x-ui JSON entry); returns {"name", "protocol", "address",
-     * "port", "transport", "security"}, or throws with the reason (a protocol or option the core cannot run).
-     */
-    fun parseLink(link: String): JsonObject = throw UnsupportedOperationException("this core cannot check links")
 
     /**
      * Path test turned into a verdict for people (blocking, up to about a minute): JSON with state (works, slow, unstable,
@@ -47,7 +41,8 @@ interface CoreApi {
 
     /**
      * Downloads a subscription (blocking, up to 15 s; through the tunnel when it is up, else direct) and returns the core's JSON:
-     * {"entries": [{"kind", "raw", "name", "key"}], "skipped", "title", "interval_s", "userinfo": {...} | null} or {"error"}.
+     * {"entries": [{"kind", "raw", "name", "group", "key"}], "skipped", "title", "interval_s", "userinfo": {...} | null} or {"error"}
+     * ({"error", "foreign": N} when the subscription has links that are not hstun ones: it is refused as a whole).
      */
     fun fetchSub(url: String): JsonObject
 
@@ -59,6 +54,18 @@ interface CoreApi {
 
     /** Tells a running pool whether the app is on screen (idle servers are re-ranked every 10 minutes then, every 30 otherwise). */
     fun poolSetVisible(visible: Boolean) {}
+
+    /**
+     * Cloudflare edge work on one path (blocking, up to about 30 s; see mobile.CFScan): mode "check" ({"cloudflare": bool}), "scan"
+     * (own edges + [extra] + about 100 random Cloudflare addresses, handshake-ranked) or "rank" (own + [extra] only): {"best": [...]}.
+     */
+    fun cfScan(profileJson: String, mode: String, extra: String): JsonObject = errorObject("this core cannot scan Cloudflare addresses")
+
+    /** POSTs a diagnostics report (JSON, at most 64 KiB) to [url], through the tunnel when it is up: {"status": 200} or {"error"}. */
+    fun reportSend(url: String, body: String): JsonObject = errorObject("this core cannot send reports")
+
+    /** Asks [url] (a subscription's /asn) which network this is, directly and outside the tunnel: {"asn", "org", "cc"} or {"error"}. */
+    fun asnLookup(url: String): JsonObject = errorObject("this core cannot look up the network")
 
     /** Ends the speed test that is running, so [speedTest] returns an error at once. Harmless when none runs. */
     fun speedCancel()

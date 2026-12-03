@@ -40,7 +40,11 @@ func TestFetchSubDirectAndThroughTunnel(t *testing.T) {
 		w.Header().Set("Profile-Title", "Test")
 		w.Header().Set("Profile-Update-Interval", "6")
 		w.Header().Set("Subscription-Userinfo", "upload=1; download=2; total=3; expire=4")
-		fmt.Fprint(w, code+"\nvless://u@h.example.com:443#X\nbogus\n")
+		if r.URL.Path == "/foreign" {
+			fmt.Fprint(w, code+"\nvless://u@h.example.com:443#X\n")
+			return
+		}
+		fmt.Fprint(w, code+"\nbogus\n")
 	}))
 	defer srv.Close()
 
@@ -56,10 +60,10 @@ func TestFetchSubDirectAndThroughTunnel(t *testing.T) {
 		if err := json.Unmarshal([]byte(js), &r); err != nil {
 			t.Fatal(err, js)
 		}
-		if len(r.Entries) != 2 || r.Skipped != 1 || r.Title != "Test" || r.IntervalS != 21600 || r.Userinfo["total"] != 3 || r.Userinfo["expire"] != 4 {
+		if len(r.Entries) != 1 || r.Skipped != 1 || r.Title != "Test" || r.IntervalS != 21600 || r.Userinfo["total"] != 3 || r.Userinfo["expire"] != 4 {
 			t.Fatalf("%s", js)
 		}
-		if r.Entries[0]["kind"] != "hstun" || r.Entries[0]["name"] != "Paris" || r.Entries[1]["kind"] != "xray" || r.Entries[0]["raw"] != code {
+		if r.Entries[0]["kind"] != "hstun" || r.Entries[0]["name"] != "Paris" || len(r.Entries[0]["group"]) != 16 || r.Entries[0]["raw"] != code {
 			t.Fatalf("%s", js)
 		}
 	}
@@ -81,6 +85,19 @@ func TestFetchSubDirectAndThroughTunnel(t *testing.T) {
 	check(js)
 	if used.Load() == 0 {
 		t.Fatal("the tunnel dialer was not used")
+	}
+	// a subscription with a foreign link is refused as a whole, with the count and no entries
+	js, err = fetchSubVia(context.Background(), nil, srv.URL+"/foreign")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fr struct {
+		Error   string           `json:"error"`
+		Foreign int              `json:"foreign"`
+		Entries []map[string]any `json:"entries"`
+	}
+	if err := json.Unmarshal([]byte(js), &fr); err != nil || fr.Foreign != 1 || fr.Error == "" || len(fr.Entries) != 0 {
+		t.Fatalf("foreign: %v %s", err, js)
 	}
 	if _, err := fetchSubVia(context.Background(), nil, "ftp://x/y"); err == nil {
 		t.Fatal("ftp accepted")

@@ -32,6 +32,10 @@ import org.ptunnel.shared.core.Platform
 import org.ptunnel.shared.core.S
 import org.ptunnel.shared.core.TunnelControl
 import org.ptunnel.shared.core.str
+import org.ptunnel.shared.data.CrashHandler
+import org.ptunnel.shared.data.Diag
+import org.ptunnel.shared.data.DiagSender
+import org.ptunnel.shared.data.FileDiagBackend
 import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.Settings
@@ -62,6 +66,11 @@ fun main() {
     Settings.load(SettingsFile())
     S.impl = XmlStrings(XmlStrings.localeFor(Settings.current().language))
     Store.load(FileBackend())
+    // diagnostics: what the platform tells them, and the crash handler (the stack is kept in a file for the next report)
+    Diag.appVersion = appVersion
+    Diag.os = System.getProperty("os.name").substringBefore(' ').lowercase() + " " + System.getProperty("os.version")
+    Diag.backend = FileDiagBackend(java.io.File(appDir, "diag")).also { CrashHandler.install(it) { System.currentTimeMillis() / 1000 } }
+    DiagSender.refreshLast()
     // a missing or broken DLL shows in the log instead of killing the window
     runCatching { Tunnel.init() }.onFailure { CoreState.addLog("core library: ${it.message}") }
     val platform = Platform(

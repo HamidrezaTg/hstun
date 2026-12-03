@@ -106,11 +106,11 @@ private val base64Piece = Regex("[A-Za-z0-9+/=]+")
 
 /**
  * What the import screen accepts in [text] (a clipboard, a shared message, a QR code, a file): a pair code or an hstun://
- * share line, else a vless://, vmess://, trojan:// or ss:// link ([findXrayLink]). A pair code is also found when a
+ * share line. A pair code is also found when a
  * messenger broke it over several lines, or inside other text. Null when there is none. Only the shape is checked; the
  * core checks the rest when it is imported (turn a line into a pair code with [toPairCode]).
  */
-fun findPairCode(text: String?): String? = findHstunCode(text) ?: findXrayLink(text)
+fun findPairCode(text: String?): String? = findHstunCode(text)
 
 private fun findHstunCode(text: String?): String? {
     if (text == null || text.length > 20_000) return null

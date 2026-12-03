@@ -310,7 +310,7 @@ func TestPoolGivesNoTrafficBeforeTheFirstProbePasses(t *testing.T) {
 }
 
 func TestPoolMemberWhoseServerIsDeadNeverGetsTraffic(t *testing.T) {
-	// an Xray core "runs" even when its server is dead: only the pool's own probe tells
+	// a member can "run" while its server is dead: only the pool's own probe tells
 	fn := newFakeNet()
 	fn.ctl("dead").dead.Store(true)
 	pl := startPool(t, fn, spec(1, "", memberDef{id: "dead", ms: 1}, memberDef{id: "live", ms: 500}), fastTimings())

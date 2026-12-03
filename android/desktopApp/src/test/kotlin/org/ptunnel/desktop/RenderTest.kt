@@ -21,9 +21,12 @@ import org.ptunnel.shared.core.LocalPlatform
 import org.ptunnel.shared.core.Phase
 import org.ptunnel.shared.core.S
 import org.ptunnel.shared.core.TunnelControl
+import org.ptunnel.shared.data.Features
 import org.ptunnel.shared.data.Settings
+import org.ptunnel.shared.data.Traffic
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.ui.AddSheetContent
+import org.ptunnel.shared.ui.DetailsContent
 import org.ptunnel.shared.ui.GROUP_ALL
 import org.ptunnel.shared.ui.GROUP_MANUAL
 import org.ptunnel.shared.ui.LocalHomeProbe
@@ -86,6 +89,15 @@ class RenderTest {
     /** Home with the tunnel down, up on one server, and up as a pool; the connected ones must fit a 360 x 780 dp phone without scrolling. */
     @Test
     fun homeAt360dp() {
+        Features.POOL = true // the pool parts are hidden in this version; they still draw when it is on
+        try {
+            drawHome()
+        } finally {
+            Features.POOL = false
+        }
+    }
+
+    private fun drawHome() {
         val probe = intArrayOf(0, 0)
         for (lang in LANGS) {
             loadSamples()
@@ -102,6 +114,10 @@ class RenderTest {
                     if (font == 1f) assertTrue(probe[0] in 1..probe[1], "$name $lang: Home content is ${probe[0]} px tall, the screen has ${probe[1]} px")
                 }
                 home("home-disconnected")
+                // the selected server has three paths: its name and the path in use
+                Store.select("s2")
+                home("home-multipath")
+                Store.select("s1")
                 // up on one server
                 AppState.vpnAlive.value = true
                 CoreState.setPhase(Phase.STARTING, "s1")
@@ -128,10 +144,66 @@ class RenderTest {
     /** Quick settings, the add sheet and the servers: All, a subscription's tab, and with pool mode on. */
     @Test
     fun sheetsAndServersAt360dp() {
+        Features.POOL = true
+        try {
+            drawSheetsAndServers()
+        } finally {
+            Features.POOL = false
+        }
+    }
+
+    /** With the flag off and a saved pool mode, no pool UI is drawn and nothing breaks: Home still fits, Quick settings, Servers, Connection. */
+    @Test
+    fun poolStaysHiddenWithTheFlagOff() {
+        val probe = intArrayOf(0, 0)
         for (lang in LANGS) {
             loadSamples()
             val pf = platform()
-            val usable = Store.profiles.value.filter { it.supported }
+            Settings.update { it.copy(poolMode = true, poolTarget = "country:DE") }
+            renderPng(lang, "pool-hidden-home", pf) {
+                CompositionLocalProvider(LocalHomeProbe provides { c: Int, v: Int -> probe[0] = c; probe[1] = v }) { PTunnelApp(Screen.Home, {}, {}, testSlots()) }
+            }
+            assertTrue(probe[0] in 1..probe[1], "$lang: Home is ${probe[0]} px tall, the screen has ${probe[1]} px")
+            renderPng(lang, "pool-hidden-quick", pf) { SheetFrame { QuickSettingsContent(Store.profiles.value) } }
+            renderPng(lang, "pool-hidden-servers", pf) { Box(Modifier.fillMaxSize()) { ProfilesScreen(Modifier.fillMaxSize(), {}, TunnelControl({}, {}), {}, GROUP_ALL) } }
+            renderPng(lang, "pool-hidden-connection", pf) { PTunnelApp(Screen.SettingsPage(SettingsSection.CONNECTION), {}, {}, testSlots()) }
+            Settings.update { it.copy(poolMode = false, poolTarget = "") }
+        }
+    }
+
+    /** A server with three paths collapsed and expanded, the refused subscription's error, and the details sheet with the live speed. */
+    @Test
+    fun pathsRefusalAndDetailsAt360dp() {
+        for (lang in LANGS) {
+            loadSamples()
+            val pf = platform()
+            for (font in listOf(1f, 2f)) {
+                renderPng(lang, "servers-multipath-collapsed", pf, font) { Box(Modifier.fillMaxSize()) { ProfilesScreen(Modifier.fillMaxSize(), {}, TunnelControl({}, {}), {}, "sub-render") } }
+                renderPng(lang, "servers-multipath-expanded", pf, font) {
+                    Box(Modifier.fillMaxSize()) { ProfilesScreen(Modifier.fillMaxSize(), {}, TunnelControl({}, {}), {}, "sub-render", setOf("g:gb:sub-render")) }
+                }
+                // a pinned path
+                Settings.update { it.copy(pinnedPaths = mapOf("g:gb:sub-render" to "s2")) }
+                renderPng(lang, "servers-multipath-pinned", pf, font) {
+                    Box(Modifier.fillMaxSize()) { ProfilesScreen(Modifier.fillMaxSize(), {}, TunnelControl({}, {}), {}, "sub-render", setOf("g:gb:sub-render")) }
+                }
+                Settings.update { it.copy(pinnedPaths = emptyMap()) }
+                // the refused subscription: its last error under the header, the old servers still listed
+                renderPng(lang, "servers-refused-subscription", pf, font) { Box(Modifier.fillMaxSize()) { ProfilesScreen(Modifier.fillMaxSize(), {}, TunnelControl({}, {}), {}, "sub-error") } }
+                // the details sheet: live speed (current down and up, graph), then the session and total data
+                Traffic.startSession()
+                for (i in 0..5) Traffic.tracker.update(i * 400_000L, i * 90_000L, 1_000L * i + 1_000)
+                renderPng(lang, "details-live-speed", pf, font) { SheetFrame { DetailsContent(Store.profiles.value.first { it.id == "s1" }, true) } }
+                Traffic.startSession()
+            }
+        }
+    }
+
+    private fun drawSheetsAndServers() {
+        for (lang in LANGS) {
+            loadSamples()
+            val pf = platform()
+            val usable = Store.profiles.value
             for (font in listOf(1f, 2f)) {
                 Settings.update { it.copy(poolMode = false) }
                 renderPng(lang, "quick-settings", pf, font) { SheetFrame { QuickSettingsContent(usable) } }
@@ -203,10 +275,10 @@ class RenderTest {
     companion object {
         /** A running pool: two servers active (Germany), one starting, one finishing, one down, one waiting. */
         const val POOL_STATS = """{"running":true,"sessions":2,"carrier":"pool","streams":9,"uptime_s":65,"bytes_down":123456,"bytes_up":2345,"pool":{"state":"up","hot_target":2,"hot":2,"exit_country":"DE","exit_now":"46.0.0.1","country_now":"DE","active":5,"members":[
-            {"id":"s1","name":"Paris","kind":"hstun","state":"hot","active":3,"latency_ms":41.5,"exit_ip":"46.0.0.1","exit_country":"Germany","exit_code":"DE","exit_at":3},
-            {"id":"s2","name":"Berlin (VLESS)","kind":"xray","state":"hot","active":2,"latency_ms":88,"exit_ip":"46.0.0.2","exit_country":"Germany","exit_code":"DE","exit_at":3},
-            {"id":"s3","name":"Oslo","kind":"xray","state":"starting","active":0,"latency_ms":120,"exit_ip":"85.0.0.1","exit_at":3},
-            {"id":"m1","name":"My exit","kind":"hstun","state":"down","active":0,"latency_ms":60,"exit_ip":"95.0.0.9","exit_at":3},
-            {"id":"m2","name":"Helsinki","kind":"xray","state":"idle","active":0,"latency_ms":70,"exit_ip":"","exit_at":0}]}}"""
+            {"id":"s1","name":"Paris","state":"hot","active":3,"latency_ms":41.5,"exit_ip":"46.0.0.1","exit_country":"Germany","exit_code":"DE","exit_at":3},
+            {"id":"s2","name":"Berlin","state":"hot","active":2,"latency_ms":88,"exit_ip":"46.0.0.2","exit_country":"Germany","exit_code":"DE","exit_at":3},
+            {"id":"s3","name":"Oslo","state":"starting","active":0,"latency_ms":120,"exit_ip":"85.0.0.1","exit_at":3},
+            {"id":"m1","name":"My exit","state":"down","active":0,"latency_ms":60,"exit_ip":"95.0.0.9","exit_at":3},
+            {"id":"m2","name":"Helsinki","state":"idle","active":0,"latency_ms":70,"exit_ip":"","exit_at":0}]}}"""
     }
 }

@@ -28,12 +28,6 @@ object DesktopCore : CoreApi {
         return o
     }
 
-    override fun parseLink(link: String): JsonObject {
-        val o = requireObject(s(lib.ptn_parse_link(link)))
-        o.str("error").takeIf { it.isNotEmpty() }?.let { throw IllegalArgumentException(it) }
-        return o
-    }
-
     override fun probeSummary(profileJson: String, carrier: String): JsonObject {
         val raw = runCatching { s(lib.ptn_probe(profileJson, carrier)) }
             .getOrElse { errorObject(it.message ?: "probe failed").toString() }
@@ -55,6 +49,18 @@ object DesktopCore : CoreApi {
 
     override fun exitInfoFor(profileJson: String): JsonObject =
         runCatching { requireObject(s(lib.ptn_exit_info_for(profileJson))) }.getOrElse { errorObject(it.message) }
+
+    override fun reportSend(url: String, body: String): JsonObject =
+        runCatching { requireObject(s(lib.ptn_report_send(url, body))) }.getOrElse { errorObject(it.message) }
+
+    override fun asnLookup(url: String): JsonObject =
+        runCatching { requireObject(s(lib.ptn_asn_lookup(url))) }.getOrElse { errorObject(it.message) }
+
+    override fun cfScan(profileJson: String, mode: String, extra: String): JsonObject =
+        runCatching { requireObject(s(lib.ptn_cf_scan(profileJson, mode, extra))) }.getOrElse { errorObject(it.message) }
+
+    /** The network the computer is on: "gw:<hash of the default gateway>" or "default" (the stored Cloudflare edges are kept per network). */
+    fun networkId(): String = runCatching { s(lib.ptn_network_id()) }.getOrDefault("default")
 
     override fun poolSetVisible(visible: Boolean) = lib.ptn_pool_set_visible(if (visible) 1 else 0)
 

@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.put
+import org.ptunnel.shared.core.S
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -33,12 +34,18 @@ data class Subscription(
     val total: Long = 0,
     val expire: Long = 0,
     val autoUpdate: Boolean = true,
+    /** Its responses carried "PTunnel-Report: 1": it takes diagnostics reports at its URL + "/report" and answers "/asn". */
+    val report: Boolean = false,
+    /** The last try to send it a report (wall clock; a failed one counts: the next try is a day later). */
+    val lastReportMs: Long = 0,
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("id", id); put("url", url); put("title", title); put("intervalHours", intervalHours)
         put("lastUpdateMs", lastUpdateMs); put("lastTryMs", lastTryMs); put("lastError", lastError)
         put("upload", upload); put("download", download); put("total", total); put("expire", expire)
         put("autoUpdate", autoUpdate)
+        if (report) put("report", true)
+        if (lastReportMs != 0L) put("lastReportMs", lastReportMs)
     }
 
     companion object {
@@ -58,12 +65,17 @@ data class Subscription(
             total = o.long("total"),
             expire = o.long("expire"),
             autoUpdate = if (o.containsKey("autoUpdate")) o.bool("autoUpdate") else true,
+            report = o.bool("report"),
+            lastReportMs = o.long("lastReportMs"),
         )
     }
 }
 
-/** One server of a subscription as the core's FetchSub reports it: [kind] is "hstun" or "xray"; [key] identifies it across refreshes. */
-data class SubEntry(val kind: String, val raw: String, val name: String, val key: String)
+/**
+ * One server path of a subscription as the core's FetchSub reports it: [raw] is an hstun share line or pair code, [key] identifies
+ * it across refreshes, [group] is the same for the lines of one exit and user (paths of one server, see [ServerGroup]).
+ */
+data class SubEntry(val raw: String, val name: String, val key: String, val group: String = "")
 
 data class SubUserinfo(val upload: Long, val download: Long, val total: Long, val expire: Long)
 
@@ -74,15 +86,21 @@ data class SubResult(
     val title: String = "",
     val intervalS: Long = 0,
     val userinfo: SubUserinfo? = null,
+    /** The response carried "PTunnel-Report: 1". */
+    val report: Boolean = false,
 )
 
-/** Reads FetchSub's JSON; throws with the core's message when it says "error". */
+/** A subscription with links PTunnel cannot use (vless://, vmess://, JSON configs, ...) is refused as a whole. */
+class ForeignSubscriptionException(message: String) : IllegalStateException(message)
+
+/** Reads FetchSub's JSON; throws with the core's message when it says "error", and [ForeignSubscriptionException] when the subscription has foreign links. */
 fun parseSubResult(o: JsonObject): SubResult {
+    if (o.int("foreign") > 0) throw ForeignSubscriptionException(S.get("sub_err_foreign"))
     o.str("error").takeIf { it.isNotEmpty() }?.let { throw IllegalStateException(it) }
     val arr = o.array("entries") ?: JsonArray(emptyList())
     val entries = List(arr.size) { i ->
         val e = arr.objAt(i)
-        SubEntry(kind = e.str("kind").ifEmpty { Profile.KIND_XRAY }, raw = e.str("raw"), name = e.str("name"), key = e.str("key"))
+        SubEntry(raw = e.str("raw"), name = e.str("name"), key = e.str("key"), group = e.str("group"))
     }.filter { it.raw.isNotEmpty() && it.key.isNotEmpty() }
     val u = o.obj("userinfo")
     return SubResult(
@@ -91,6 +109,7 @@ fun parseSubResult(o: JsonObject): SubResult {
         title = o.str("title"),
         intervalS = o.long("interval_s"),
         userinfo = u?.let { SubUserinfo(it.long("upload"), it.long("download"), it.long("total"), it.long("expire")) },
+        report = o.bool("report"),
     )
 }
 
@@ -98,7 +117,7 @@ fun parseSubResult(o: JsonObject): SubResult {
 fun Subscription.withResult(r: SubResult, nowMs: Long): Subscription = copy(
     title = r.title.ifBlank { title },
     intervalHours = if (r.intervalS > 0) ((r.intervalS + 3599) / 3600).coerceIn(1, Subscription.MAX_INTERVAL_HOURS.toLong()).toInt() else intervalHours,
-    lastUpdateMs = nowMs, lastTryMs = nowMs, lastError = "",
+    lastUpdateMs = nowMs, lastTryMs = nowMs, lastError = "", report = r.report,
     upload = r.userinfo?.upload ?: 0, download = r.userinfo?.download ?: 0, total = r.userinfo?.total ?: 0, expire = r.userinfo?.expire ?: 0,
 )
 
@@ -248,19 +267,18 @@ fun codeFields(code: String): Map<String, String> {
 /** What [mergeSub] did, for the screen's message. */
 data class MergeResult(val profiles: List<Profile>, val added: Int, val updated: Int, val removed: Int, val stale: Int)
 
-private fun entryCode(e: SubEntry): String = if (e.kind == Profile.KIND_HSTUN) toPairCode(e.raw) else e.raw
+private fun entryCode(e: SubEntry): String = toPairCode(e.raw)
 
-private fun entryServer(e: SubEntry, code: String): String =
-    if (e.kind == Profile.KIND_HSTUN) codeFields(code)["server"] ?: "" else parseXrayLink(code)?.server?.takeIf { it.isNotEmpty() } ?: e.key.substringAfterLast('@', "")
+private fun entryServer(code: String): String = codeFields(code)["server"] ?: ""
 
 private fun entryName(e: SubEntry, server: String): String =
-    e.name.ifBlank { server.substringBeforeLast(':').ifEmpty { e.kind } }
+    e.name.ifBlank { server.substringBeforeLast(':').ifEmpty { "hstun" } }
 
 /**
  * The profiles after a refresh of [sub] that returned [entries]. A profile of the subscription whose key is listed keeps its
  * id (so favourites, speed results and the selection stay), its settings and a name the user changed; the code, the server
  * and the edge addresses follow the subscription (the edge addresses unless the user edited them). New entries are added at
- * the end (an Xray entry too: it runs on the embedded core, or stays greyed out when the core cannot run it). A profile the subscription no longer lists is removed,
+ * the end. A profile the subscription no longer lists is removed,
  * except [connectedId]: that one stays marked [Profile.stale] and is removed by the first refresh after it was disconnected.
  * Profiles of other subscriptions and the ones added by hand are never touched.
  */
@@ -296,13 +314,12 @@ fun mergeSub(existing: List<Profile>, sub: Subscription, entries: List<SubEntry>
         if (e.key in seen) continue
         seen.add(e.key)
         val code = entryCode(e)
-        val server = entryServer(e, code)
+        val server = entryServer(code)
         val name = entryName(e, server)
         out.add(
             Profile(
-                name = name, code = code, server = server,
-                connect = if (e.kind == Profile.KIND_HSTUN) codeFields(code)["connect"] ?: "" else "",
-                subId = sub.id, subKey = e.key, subName = name, kind = e.kind,
+                name = name, code = code, server = server, connect = codeFields(code)["connect"] ?: "",
+                group = e.group, subId = sub.id, subKey = e.key, subName = name,
             ),
         )
         added++
@@ -312,18 +329,13 @@ fun mergeSub(existing: List<Profile>, sub: Subscription, entries: List<SubEntry>
 
 private fun followEntry(p: Profile, e: SubEntry): Profile {
     val code = entryCode(e)
-    val server = entryServer(e, code)
+    val server = entryServer(code)
     val fresh = entryName(e, server)
-    val hstun = e.kind == Profile.KIND_HSTUN
     // the edge addresses follow the code only while the user has not edited them
-    val connect = when {
-        !hstun -> ""
-        p.connect == (codeFields(p.code)["connect"] ?: "") -> codeFields(code)["connect"] ?: ""
-        else -> p.connect
-    }
+    val connect = if (p.connect == (codeFields(p.code)["connect"] ?: "")) codeFields(code)["connect"] ?: "" else p.connect
     return p.copy(
         name = if (p.name == p.subName) fresh else p.name,
-        subName = fresh, code = code, server = server, connect = connect, kind = e.kind, stale = false,
+        subName = fresh, code = code, server = server, connect = connect, group = e.group.ifEmpty { p.group }, stale = false,
     )
 }
 

@@ -111,13 +111,6 @@ func ptn_pool_set_visible(visible C.int) { desktop.PoolSetVisible(visible != 0) 
 //export ptn_parse_pair
 func ptn_parse_pair(code *C.char) *C.char { return out(desktop.ParsePair(in(code))) }
 
-// ptn_parse_link: checks a vless://, vmess://, trojan:// or ss:// link (or one 3x-ui JSON entry) and returns
-// {"name", "protocol", "address", "port", "transport", "security"} or {"error"}. The profile for such a server is
-// {"xray": "<the link>", ...}, see mobile.Start.
-//
-//export ptn_parse_link
-func ptn_parse_link(link *C.char) *C.char { return out(desktop.ParseLink(in(link))) }
-
 // ptn_fetch_sub: downloads a subscription (blocking, up to 15 s; through the tunnel when it is up):
 // the JSON of mobile.FetchSub or {"error"}.
 //
@@ -128,6 +121,29 @@ func ptn_fetch_sub(url *C.char) *C.char { return out(desktop.FetchSub(in(url))) 
 func ptn_scan_edges(profile, addrs *C.char) *C.char {
 	return out(desktop.ScanEdges(in(profile), in(addrs)))
 }
+
+// ptn_cf_scan: Cloudflare edge addresses of one profile (mode "check", "scan" or "rank"; extra = the stored edges, comma list), see
+// mobile.CFScan. Blocking, up to about 30 s.
+//
+//export ptn_cf_scan
+func ptn_cf_scan(profile, mode, extra *C.char) *C.char {
+	return out(desktop.CFScan(in(profile), in(mode), in(extra)))
+}
+
+// ptn_network_id: names the current network for per-network results ("gw:<hash>" or "default").
+//
+//export ptn_network_id
+func ptn_network_id() *C.char { return out(desktop.NetworkID()) }
+
+// ptn_report_send: POSTs a diagnostics report to url (through the tunnel when it is up), see mobile.ReportSend.
+//
+//export ptn_report_send
+func ptn_report_send(url, body *C.char) *C.char { return out(desktop.ReportSend(in(url), in(body))) }
+
+// ptn_asn_lookup: GET url (a subscription's /asn) directly, see mobile.ASNLookup.
+//
+//export ptn_asn_lookup
+func ptn_asn_lookup(url *C.char) *C.char { return out(desktop.ASNLookup(in(url))) }
 
 //export ptn_log_poll
 func ptn_log_poll() *C.char { return out(desktop.LogPoll()) }

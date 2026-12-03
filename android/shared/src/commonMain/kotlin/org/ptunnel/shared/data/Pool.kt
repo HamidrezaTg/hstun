@@ -17,7 +17,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.ptunnel.shared.core.Platform
 
-// Pool mode (see mobile/pool.go in the hstun repository): with it on, connecting keeps several servers connected at once, spreads
+// Pool mode (hidden in this version, see [Features.POOL]; see mobile/pool.go in the hstun repository): with it on, connecting keeps several servers connected at once, spreads
 // new connections over them and fails over at once; the pool to use is chosen on the Servers screen or in Quick settings (by exit
 // country, by subscription, the favourites, or all).
 
@@ -40,7 +40,7 @@ fun parseExit(o: JsonObject, nowMs: Long): ExitRecord? {
 
 /** Which servers a pool is made of. */
 sealed interface PoolTarget {
-    /** Every server this version can run, from any exit. */
+    /** Every server, from any exit. */
     data object AnyExit : PoolTarget
 
     /** The servers that leave from [code] (an upper-case ISO country code); the pool refuses to carry traffic when none is up rather than leave from another country. */
@@ -69,10 +69,7 @@ fun parsePoolTarget(s: String): PoolTarget = when {
 }
 
 /** The servers that leave from one country. */
-data class CountryGroup(val code: String, val country: String, val profiles: List<Profile>) {
-    val hstunCount: Int get() = profiles.count { it.kind == Profile.KIND_HSTUN }
-    val xrayCount: Int get() = profiles.count { it.kind == Profile.KIND_XRAY }
-}
+data class CountryGroup(val code: String, val country: String, val profiles: List<Profile>)
 
 /**
  * The servers grouped by the exit country that is known for them (the biggest group first, then by code); servers with no
@@ -84,7 +81,7 @@ fun countryGroups(profiles: List<Profile>, exits: Map<String, ExitRecord>): List
         CountryGroup(code, rec?.country ?: code, list)
     }.sortedWith(compareBy({ -it.profiles.size }, { it.code }))
 
-/** The servers [target] stands for, among [usable] (the ones this version can run). */
+/** The servers [target] stands for, among [usable]. */
 fun poolMembers(target: PoolTarget, usable: List<Profile>, exits: Map<String, ExitRecord>, favourites: Set<String>): List<Profile> = when (target) {
     PoolTarget.AnyExit -> usable
     is PoolTarget.Country -> usable.filter { exits[it.id]?.code.equals(target.code, ignoreCase = true) }
@@ -105,14 +102,13 @@ object PoolProfiles {
     fun coreJson(
         p: Profile,
         creds: ProxyCredentials?,
-        iranDirect: Boolean,
         settings: AppSettings = Settings.current(),
         all: List<Profile> = Store.profiles.value,
         latency: Map<String, LatencyResult> = Latencies.results.value,
     ): String? {
-        if (!settings.poolMode) return null
+        if (!Features.POOL || !settings.poolMode) return null
         val target = parsePoolTarget(settings.poolTarget)
-        val members = rankMembers(poolMembers(target, all.filter { it.supported }, settings.exits, settings.favorites), settings.speeds, latency)
+        val members = rankMembers(poolMembers(target, all, settings.exits, settings.favorites), settings.speeds, latency)
             .take(MAX_MEMBERS)
         if (members.isEmpty()) return null
         return buildJsonObject {
@@ -125,18 +121,18 @@ object PoolProfiles {
             put("pool", buildJsonObject {
                 put("hot", settings.poolHot.coerceIn(1, 4))
                 if (target is PoolTarget.Country) put("exit_country", target.code)
-                put("members", JsonArray(members.map { m -> memberJson(m, iranDirect, settings, latency) }))
+                put("members", JsonArray(members.map { m -> memberJson(m, settings, latency) }))
             })
         }.toString()
     }
 
-    private fun memberJson(m: Profile, iranDirect: Boolean, s: AppSettings, latency: Map<String, LatencyResult>): JsonObject {
+    private fun memberJson(m: Profile, s: AppSettings, latency: Map<String, LatencyResult>): JsonObject {
         val exit = s.exits[m.id]
         val speed = s.speeds[m.id]
         return buildJsonObject {
             put("id", m.id)
             put("name", m.name)
-            put("profile", requireObject(m.coreJson(null, iranDirect)))
+            put("profile", requireObject(m.coreJson()))
             if (exit != null) {
                 put("exit_ip", exit.ip); put("exit_country", exit.country); put("exit_code", exit.code); put("exit_at", exit.atMs / 1000)
             }
@@ -157,8 +153,8 @@ object PoolProfiles {
 }
 
 /** The JSON a connect hands to the core: the pool's when pool mode is on (see [PoolProfiles.coreJson]), else [Profile.coreJson]. */
-fun Profile.connectJson(creds: ProxyCredentials? = null, iranDirect: Boolean = Settings.current().iranDirect): String =
-    PoolProfiles.coreJson(this, creds, iranDirect) ?: coreJson(creds, iranDirect)
+fun Profile.connectJson(creds: ProxyCredentials? = null): String =
+    PoolProfiles.coreJson(this, creds) ?: coreJson(creds)
 
 /**
  * "Find exit countries": looks up where each server comes out (see CoreApi.exitInfoFor), at most [LIMIT] at a time, and stores the
