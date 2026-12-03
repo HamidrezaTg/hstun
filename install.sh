@@ -2327,6 +2327,15 @@ cmd_update() {
     for d in "$ETC_BASE"/hstun "$ETC_BASE"/hstun-*; do [ -f "$d/install.conf" ] && dirs+=("$d"); done
   else dirs=("$ETC"); fi
   for d in "${dirs[@]}"; do ( reset_conf; NAME=${d##*/hstun}; NAME=${NAME#-}; set_paths; load_conf; preflight_conf ); done
+  if [ "$DRY_RUN" = 1 ]; then
+    info "dry run: would install $("$STAGE/hstun" version 2>/dev/null || echo "the new release") over ${before:-the current binary} (previous kept as $(inst_bin).prev)"
+    for d in "${dirs[@]}"; do
+      ( reset_conf; NAME=${d##*/hstun}; NAME=${NAME#-}; set_paths; load_conf
+        info "dry run: would restart instance ${NAME:-default}: $(daemon_units | tr '\n' ' ')" )
+    done
+    info "dry run: nothing was installed or restarted"
+    return 0
+  fi
   install_files
   local failed=0 rc
   for d in "${dirs[@]}"; do
@@ -3412,7 +3421,7 @@ Limits:    --max-mbit N (exit: megabits per second per key, each direction)   --
 Install:   --no-watch (do not turn on the down-alert timer on the first install)   --reconfigure (change an installed instance)   --reinstall (new certificate, secret, paths)   --new-cert   --customize (entry: ask the advanced questions)
 Test:      test --matrix [--quick]   (entry) try every carrier x TLS fingerprint with echo sizes, an idle gap, a soak, speeds
            and a voice-like UDP echo (the calls column: ok, poor or no; calls need udp = on at the exit)
-Manage:    --force (update even when current)   --purge (uninstall)   --all (update)   -f (logs)   --dry-run, --unit NAME (adopt)   --file FILE, --test (backup/restore)   --ipv6 / --no-ipv6 (exit listens on IPv6 too; default: detected)   --no-secret (show-join)
+Manage:    --force (update even when current)   --purge (uninstall)   --all (update)   -f (logs)   --dry-run (update, adopt: show what would change)   --unit NAME (adopt)   --file FILE, --test (backup/restore)   --ipv6 / --no-ipv6 (exit listens on IPv6 too; default: detected)   --no-secret (show-join)
 
 Environment: GITHUB_TOKEN (private repository), HSTUN_REPO, HSTUN_VERSION, HSTUN_TARBALL=FILE (offline), HSTUN_BUILD=1 (build from source).
 EOF
