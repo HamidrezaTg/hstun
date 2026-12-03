@@ -115,3 +115,12 @@ func (f *Failover) pick(g Group, cur Path, ping map[string]Ping, speeds map[stri
 	f.Last = why
 	return &next
 }
+
+// Tried is a copy of the ids tried in this outage (the one in use included).
+func (f *Failover) Tried() map[string]bool {
+	m := make(map[string]bool, len(f.tried))
+	for _, id := range f.tried {
+		m[id] = true
+	}
+	return m
+}
