@@ -56,6 +56,10 @@ type ServerSection struct {
 	UserMasterFiles []string `toml:"user_master_files"`
 	// UsersRevokedFile lists revoked user ids, one per line; the exit re-reads it when it changes.
 	UsersRevokedFile string `toml:"users_revoked_file"`
+	// UsersFile is users.tsv (hstun-ctl): quotas, reset periods and expiry overrides per user; re-read when it changes.
+	UsersFile string `toml:"users_file"`
+	// UsageFile is where the exit keeps its byte counters (written every minute and at shutdown, mode 0600).
+	UsageFile string `toml:"usage_file"`
 
 	TrustProxy   string `toml:"trust_proxy"`
 	CFRangesFile string `toml:"cf_ranges_file"`
