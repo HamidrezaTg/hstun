@@ -65,6 +65,13 @@ http and https only (also across redirects), status 200 only. Errors never conta
 See "Subscriptions" in `android/README.md`: entries are matched by key and merged into the profile list (profiles with the same
 `group` are shown as one server with several paths), and the list is refreshed at start and by interval, through the tunnel when it is up.
 
+## The agent (`hstun client` with `subscription = "..."`)
+
+The Linux and Windows agent reads the same subscriptions: `subscription = "https://..."` in an entry's `[client]` section, fetched with
+`User-Agent: hstun-agent/<version>` (through its own tunnel when it is up, else direct), parsed with `internal/sub` (foreign links refuse
+the whole subscription and the agent keeps the servers it has), grouped by `pair.Code.GroupID()` like the apps do. It runs one server
+(the first, or `group = "..."`), picks the best path, fails over and reports like the app: see [agent.md](agent.md).
+
 ## Pools
 
 The pool mode (several servers of a subscription connected at once, `mobile/README.md`) is in the core but hidden in this version of the

@@ -44,3 +44,13 @@ that is not the path's own server or edge becomes `x`, and so do long secret-loo
 IP address, Wi-Fi names (a hash is used inside the app as a key and never sent), device ids, location, installed apps, the pair code, keys.
 `Settings > General > Last report` shows the last report that was sent, as it was sent. The code is `Diagnostics.kt` (`buildReport`,
 `scrubLog`, `scrubStack`) in the shared Kotlin module; tests in `DiagnosticsTest`.
+
+## The agent (Linux and Windows)
+
+`hstun client` with `subscription = "..."` sends the same report, built by `internal/diag` (the Go port of `Diagnostics.kt`, with the app's
+test cases), only when the subscription's response carried `PTunnel-Report: 1` and `report` is not `false` in the config. Differences:
+`User-Agent: hstun-agent/<version>`, `os` is `linux <kernel release>` or `windows <major.minor.build>`, `net` is `"other"`, `networks[]` has
+one entry per network the agent ran on (`mcc_mnc` and `operator` empty, `ipv6` = a global IPv6 address exists, `private_dns` false), `asn`
+is `<subscription URL>/asn` fetched directly once a day per network, `crashes` is empty, and `logs` are the agent's own warning and error lines,
+scrubbed the same way. The network id (a hash of the default route's interface and gateway) is never sent. The counters live in
+`state_dir/paths.json`; `hstun sub show` says when the last report was tried.

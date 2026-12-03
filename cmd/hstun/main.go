@@ -254,9 +254,11 @@ func runClient(args []string) {
 		if err := a.Listen(); err != nil {
 			fatal(err)
 		}
-		if err := a.Run(stopContext()); err != nil {
-			fatal(err)
-		}
+		runMain(func(ctx context.Context) {
+			if err := a.Run(ctx); err != nil {
+				fatal(err)
+			}
+		})
 		return
 	}
 	c, err := client.New(cfg, logger())
@@ -266,7 +268,7 @@ func runClient(args []string) {
 	if err := c.Listen(); err != nil {
 		fatal(err)
 	}
-	c.Run(stopContext())
+	runMain(c.Run)
 }
 
 func orState(cfg *config.ClientFile) string {
