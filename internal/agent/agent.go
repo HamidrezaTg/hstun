@@ -272,8 +272,6 @@ func (a *Agent) Run(ctx context.Context) error {
 	defer func() { <-adminDone }()
 	defer func() { a.stop(false); stopFront(); wg.Wait() }()
 
-	a.mu.Lock()
-	a.mu.Unlock()
 	cached := a.loadCache()
 	if err := a.Refresh(ctx); err != nil && !cached {
 		for d := 5 * time.Second; ; d = min(d*2, time.Minute) {
