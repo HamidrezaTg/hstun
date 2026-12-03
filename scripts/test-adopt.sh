@@ -203,12 +203,12 @@ grep -q '^enabled = true' "$cfg" && grep -q '^allow_ports = \[8443\]' "$cfg" && 
 [ "$(sha256sum "$T/etc/hstun/user-master" | cut -d' ' -f1)" = "$master" ] || fail "the hand-made user-master was replaced"
 grep -q '^USERS=1' "$T/etc/hstun/install.conf" || fail "install.conf does not record USERS=1"
 "$T/bin/hstun-ctl" user list >"$T/ul.log" 2>&1 || fail "user list"
-grep -Eq "^$hand +old-phone .* active$" "$T/ul.log" && grep -Eq '^[0-9a-f]{12} +new-phone .* 10 +active$' "$T/ul.log" || { cat "$T/ul.log"; fail "user list does not show both users"; }
+grep -Eq "^$hand +old-phone .* active " "$T/ul.log" && grep -Eq '^[0-9a-f]{12} +new-phone .* 10 +active ' "$T/ul.log" || { cat "$T/ul.log"; fail "user list does not show both users"; }
 cp "$cfg" "$T/server.users.after"
 "$T/bin/hstun-ctl" user add third --yes >/dev/null 2>&1 || fail "a second user add"
 cmp -s "$cfg" "$T/server.users.after" || fail "a second user add edited the config again"
 "$T/bin/hstun-ctl" user revoke old-phone >"$T/ur.log" 2>&1 || { cat "$T/ur.log"; fail "revoke the hand-made user"; }
-grep -q "^$hand " "$T/etc/hstun/users-revoked" && grep -Eq "^$hand +old-phone .* revoked$" <("$T/bin/hstun-ctl" user list 2>&1) || fail "revoke of the hand-made user"
+grep -q "^$hand " "$T/etc/hstun/users-revoked" && grep -Eq "^$hand +old-phone .* revoked " <("$T/bin/hstun-ctl" user list 2>&1) || fail "revoke of the hand-made user"
 ok "user add, list, revoke on an adopted exit: targeted edits, hand-made users.tsv and user-master used as they are"
 
 # 7. forget, then purge

@@ -30,6 +30,7 @@ BIN_DIR="${HSTUN_BIN_DIR:-/usr/local/bin}"
 SHARE_DIR="${HSTUN_SHARE_DIR:-/usr/share/hstun}"
 WWW_DIR="${HSTUN_WWW_DIR:-/var/www}"
 SYSTEMD_DIR="${HSTUN_SYSTEMD_DIR:-/etc/systemd/system}"
+STATE_BASE="${HSTUN_STATE_BASE:-/var/lib}"
 SVC_USER="${HSTUN_USER:-hstunsvc}"
 
 # ---------- output ----------
@@ -292,6 +293,7 @@ JOIN="" JOIN_SECRET="" NO_SECRET=0 SERVER="" CARRIER="" WS_PATH="" HTTP_PATH="" 
 FORWARD_LISTEN="" FORWARD_NAME="" CONNS="" CHUNK_PARALLEL="" CHUNK_REUSE="" SOCKS_LISTEN="" NO_FW="" ADMIN_PORT="" SELF_SIGNED="" PUBLIC_ADDR=""
 MAX_MBIT="" MAX_NEW_STREAMS="" DRAIN_TIMEOUT="" TLS_FINGERPRINT="" PADDING="" TLS_FRAGMENT="" SESSION_AGE="" MATRIX=0 QUICK=0
 SOCKS_EXIT="" UDP="" USERS="" USER_TOKEN="" HELLO_KEY="" MIN_PROTOCOL="" USER_SUB="" USER_LABEL="" EXPIRES="" USER_MBIT=""
+USER_QUOTA="" USER_RESET="" USER_ANCHOR="" USAGE_ENABLE=0
 SCAN_TRIES="" DOCTOR_RUNNING="" SCAN_ARGS=()
 FOLLOW=0 PURGE=0 ALL=0 IPV6="" FINISH=0 SECRET_OVERRIDE="" EDIT_MODE=0 FILE="" FILE_TEST=0 FORCE=0 RECONFIGURE=0 REINSTALL=0 NEW_CERT=0 CUSTOMIZE=0 SKIP_LOAD="" DRY_RUN=0 ADOPT_ONLY=""
 ADOPTED="" ADOPT_UNITS="" ADOPT_BIN="" UMASTER="" UREVOKED=""
@@ -471,6 +473,151 @@ user_state() { # ID EXPIRES: active, expired or revoked
   if [ "$2" != never ] && [ "$(date -u -d "$2" +%s 2>/dev/null || echo 0)" -le "$(date -u +%s)" ]; then echo expired; return; fi
   echo active
 }
+
+# ---------- per-user quota: users.tsv columns 6-10, the usage file, hstun usage ----------
+# users.tsv: id, name, created, expires, mbit, then (optional, "-" = unset) quota bytes, reset period (daily|weekly|monthly),
+# anchor date YYYY-MM-DD, expiry override (Unix seconds, 0 = never; replaces the expiry inside the key), usage reset mark (Unix seconds).
+# The exit reads the file itself (users_file) and counts bytes in usage_file; hstun usage prints both.
+usage_path() { echo "$STATE_BASE/hstun${NAME:+-$NAME}/usage.json"; }
+parse_quota() { # 50GB, 1.5TB, 200MiB, 12345 (bytes), none|0 -> bytes (0 = none)
+  case "$1" in none | off | 0) echo 0; return 0 ;; esac
+  [[ "$1" =~ ^([0-9]+(\.[0-9]+)?)([KMGT]i?B|[kmgt]i?[bB]?|B)?$ ]] || return 1
+  awk -v n="${BASH_REMATCH[1]}" -v u="${BASH_REMATCH[3]}" 'BEGIN {
+    u = toupper(u); sub(/B$/, "", u); k = 1000
+    if (u ~ /I$/) { k = 1024; sub(/I$/, "", u) }
+    m = 1; if (u == "K") m = k; else if (u == "M") m = k * k; else if (u == "G") m = k * k * k; else if (u == "T") m = k * k * k * k
+    printf "%.0f\n", n * m }'
+}
+exp_to_unix() { # 30d, 12h, YYYY-MM-DD, never -> Unix seconds (0 = never)
+  local v=$1 n
+  case "$v" in
+    never | none) echo 0 ;;
+    *d) n=${v%d}; [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ] || return 1; echo $(($(date -u +%s) + n * 86400)) ;;
+    *h) n=${v%h}; [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ] || return 1; echo $(($(date -u +%s) + n * 3600)) ;;
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) date -u -d "$v 00:00:00" +%s 2>/dev/null || return 1 ;;
+    *) return 1 ;;
+  esac
+}
+eff_exp() { # EXPIRES-COLUMN OVERRIDE-COLUMN -> the expiry that counts (RFC 3339 or never)
+  case "${2:--}" in
+    - | "") echo "$1" ;;
+    0) echo never ;;
+    *) date -u -d "@$2" +%Y-%m-%dT%H:%M:%SZ ;;
+  esac
+}
+db_setcols() { # ID COL=VALUE...: set columns 6-10 of one users.tsv row (missing columns become "-"); the file is rewritten in place
+  local db="$ETC/users.tsv" id=$1 tmp; shift
+  tmp=$(mktemp)
+  awk -F'\t' -v OFS='\t' -v id="$id" -v sets="$*" '
+    BEGIN { n = split(sets, a, " ") }
+    $1 == id {
+      for (i = 1; i <= 10; i++) if (i > NF || $i == "") $i = "-"
+      for (j = 1; j <= n; j++) { split(a[j], kv, "="); $(kv[1]) = kv[2] }
+      NF = 10
+    }
+    { print }' "$db" >"$tmp" || { rm -f "$tmp"; die "could not rewrite $db"; }
+  cat "$tmp" >"$db"; rm -f "$tmp"
+}
+# user_pick NAME|ID: sets U_ID U_NAME U_QUOTA U_RESET U_ANCHOR from users.tsv (the active row; else the last one)
+U_ID="" U_NAME="" U_QUOTA="" U_RESET="" U_ANCHOR="" U_STATE=""
+user_pick() {
+  local db="$ETC/users.tsv" id label created exp mbit q rs an eo um st found=0
+  U_ID=""
+  [ -s "$db" ] || die "no users yet (hstun-ctl user add NAME)"
+  while IFS=$'\t' read -r id label created exp mbit q rs an eo um; do
+    case "$id" in "" | \#*) continue ;; esac
+    { [ "$label" = "$1" ] || [ "$id" = "$1" ]; } || continue
+    st=$(user_state "$id" "$(eff_exp "$exp" "$eo")")
+    if [ "$found" = 0 ] || [ "$st" = active ]; then
+      found=1; U_ID=$id; U_NAME=$label; U_QUOTA=$q; U_RESET=$rs; U_ANCHOR=$an; U_STATE=$st
+    fi
+    [ "$st" = active ] && break
+  done <"$db"
+  [ -n "$U_ID" ] || die "no user named $1 (hstun-ctl user list)"
+}
+# usage_on: the exit's server.toml names users_file and usage_file and its unit may write the state directory.
+# New installs render both; an exit installed before this edits [server] in place (backup, hstun check with the
+# instance's own binary, restart, health check, undo on failure) and adds a systemd drop-in for the state directory.
+usage_on() {
+  local cfg="$ETC/server.toml" db="$ETC/users.tsv" owner tmp bak msg u unit dropin changed=0 uf
+  owner=$(unit_user); uf=$(usage_path)
+  if [ ! -e "$db" ]; then : >"$db"; fi
+  own "$owner:$owner" "$db"; chmod 0600 "$db"
+  if toml_has "$cfg" server usage_file && toml_has "$cfg" server users_file; then
+    uf=$(toml_val "$cfg" usage_file server)
+    [ -n "$uf" ] || die "cannot read usage_file in $cfg"
+  else
+    changed=1
+  fi
+  unit=$(daemon_units | head -1); dropin=""
+  if have_systemd && [ -n "$unit" ] && ! grep -qs '^StateDirectory=' "$SYSTEMD_DIR/$unit" "$SYSTEMD_DIR/$unit.d/"*.conf 2>/dev/null; then
+    dropin="$SYSTEMD_DIR/$unit.d/hstun-state.conf"; changed=1
+  fi
+  if [ "$changed" = 0 ]; then return 0; fi
+  if ! toml_has "$cfg" server usage_file || ! toml_has "$cfg" server users_file; then
+    grep -Eq '^[[:space:]]*\[server\]' "$cfg" || die "$cfg has no [server] section; add users_file and usage_file by hand"
+    tmp=$(mktemp)
+    awk -v u="$db" -v f="$uf" '
+      function hdr(l) { sub(/#.*$/, "", l); gsub(/[ \t]/, "", l); return l }
+      NR == FNR {
+        if ($0 ~ /^[ \t]*\[/) { sec=hdr($0); next }
+        if (sec == "[server]" && $0 ~ /^[ \t]*users_file[ \t]*=/) have_u=1
+        if (sec == "[server]" && $0 ~ /^[ \t]*usage_file[ \t]*=/) have_f=1
+        next
+      }
+      /^[ \t]*\[/ { sec=hdr($0); print
+        if (sec == "[server]") {
+          if (!have_u) print "users_file = \"" u "\"   # added by hstun-ctl (quotas, expiry overrides)"
+          if (!have_f) print "usage_file = \"" f "\"   # bytes per user, saved every minute"
+        }
+        next }
+      { print }' "$cfg" "$cfg" >"$tmp" || { rm -f "$tmp"; die "could not read $cfg"; }
+    bak="$cfg.bak-$(date +%Y%m%d-%H%M%S)"
+    cp -p "$cfg" "$bak"; cat "$tmp" >"$cfg"; rm -f "$tmp"
+    if ! msg=$("$(inst_bin)" check -config "$cfg" -mode server 2>&1); then
+      cat "$bak" >"$cfg"
+      die "$(inst_bin) check rejected users_file/usage_file ($(printf '%s' "$msg" | tail -1)); this hstun is older than the quota feature: run hstun-ctl update first. The previous $cfg is back."
+    fi
+    info "edited $cfg: users_file and usage_file (backup: $bak)"
+  fi
+  if [ -n "$dropin" ]; then
+    install -d "$(dirname "$dropin")"
+    printf '[Service]\nStateDirectory=hstun%s\nStateDirectoryMode=0700\n' "${NAME:+-$NAME}" >"$dropin"
+    sysd daemon-reload
+  fi
+  for u in $(daemon_units); do sysd restart "$u"; done
+  if ! health_ok; then
+    [ -z "${bak:-}" ] || cat "$bak" >"$cfg"
+    [ -z "$dropin" ] || rm -f "$dropin"
+    sysd daemon-reload
+    for u in $(daemon_units); do sysd restart "$u"; done
+    die "the exit did not come back healthy with byte counting; the previous config is back (see hstun-ctl logs)"
+  fi
+  info "byte counting and quotas are on (restarted $(daemon_units | xargs); entries reconnect by themselves)"
+}
+usage_label() { echo "${LABEL_ARG:-${NAME:-$(hostname -s 2>/dev/null || echo exit)}}"; }
+usage_tsv() { # id<TAB>name<TAB>used<TAB>quota<TAB>last_seen<TAB>expires<TAB>period_end<TAB>over_quota per user; nothing when counting is off
+  "$(inst_bin)" usage -config "$ETC/server.toml" -tsv 2>/dev/null || true
+}
+fmt_bytes() { awk -v b="$1" 'BEGIN { if (b >= 1e12) printf "%.2f TB", b / 1e12; else if (b >= 1e9) printf "%.2f GB", b / 1e9; else if (b >= 1e6) printf "%.1f MB", b / 1e6; else if (b >= 1e3) printf "%.1f kB", b / 1e3; else printf "%d B", b }'; }
+fmt_when() { if [ "${1:-0}" -gt 0 ] 2>/dev/null; then date -u -d "@$1" '+%Y-%m-%d %H:%M'; else echo -; fi; }
+quota_args() { # names of three variables: bytes, reset period, anchor from --quota/--reset/--anchor of user add ("-" = unset)
+  local -n _qb=$1 _qr=$2 _qa=$3
+  _qb=0; _qr="-"; _qa="-"
+  [ -n "$USER_QUOTA$USER_RESET$USER_ANCHOR" ] || return 0
+  if [ -n "$USER_QUOTA" ]; then _qb=$(parse_quota "$USER_QUOTA") || die "--quota wants a size such as 50GB, 1.5TB, 200MiB or none"; fi
+  case "${USER_RESET:-none}" in
+    none | off) _qr="-" ;;
+    daily | weekly | monthly) _qr=$USER_RESET; _qa=$(date -u +%Y-%m-%d) ;;
+    *) die "--reset must be none, daily, weekly or monthly" ;;
+  esac
+  if [ -n "$USER_ANCHOR" ]; then
+    [[ "$USER_ANCHOR" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -u -d "$USER_ANCHOR" +%s >/dev/null 2>&1 || die "--anchor must be a date YYYY-MM-DD"
+    [ "$_qr" != "-" ] || die "--anchor needs --reset daily|weekly|monthly"
+    _qa=$USER_ANCHOR
+  fi
+  [ "$_qr" = "-" ] || [ "$_qb" != 0 ] || die "--reset without --quota does nothing"
+}
 cmd_user() {
   local argc=$ARG_CONNECT
   CONNECT="" # on an exit --connect only goes into the code; save_conf must not keep it
@@ -483,18 +630,24 @@ cmd_user() {
       [ -n "$USER_LABEL" ] || die "usage: hstun-ctl user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N] [--connect IP:443,IP:443]"
       [[ "$USER_LABEL" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || die "a user name is 1-32 letters, digits, dot, dash or underscore"
       if [ -f "$db" ]; then
-        while IFS=$'\t' read -r id label created exp mbit; do
+        local dq drs dan deo
+      # shellcheck disable=SC2034 # columns read only to keep the rest out of the last variable
+        while IFS=$'\t' read -r id label created exp mbit dq drs dan deo _rest; do
           case "$id" in "" | \#*) continue ;; esac
-          [ "$label" = "$USER_LABEL" ] && [ "$(user_state "$id" "$exp")" = active ] && die "user $USER_LABEL exists (revoke it first, or pick another name)"
+          [ "$label" = "$USER_LABEL" ] && [ "$(user_state "$id" "$(eff_exp "$exp" "$deo")")" = active ] && die "user $USER_LABEL exists (revoke it first, or pick another name)"
         done <"$db"
       fi
       [ -z "$USER_MBIT" ] || [[ "$USER_MBIT" =~ ^[0-9]+$ ]] || die "--mbit must be a whole number"
+      local qb=0 qreset="-" qanchor="-"
+      quota_args qb qreset qanchor
       if [ -n "$ADOPTED" ]; then users_on_adopted; else users_on; fi
+      [ "$qb" = 0 ] && [ "$qreset" = "-" ] || usage_on
       local out tok sec hk
       out=$("$(inst_bin)" userkey -master "$UMASTER" ${EXPIRES:+-expires "$EXPIRES"} ${USER_MBIT:+-mbit "$USER_MBIT"}) || die "could not make the user key"
       id=$(sed -n 's/^id=//p' <<<"$out"); tok=$(sed -n 's/^token=//p' <<<"$out"); sec=$(sed -n 's/^secret=//p' <<<"$out"); exp=$(sed -n 's/^expires=//p' <<<"$out"); hk=$(sed -n 's/^hello_key=//p' <<<"$out")
       [ -f "$db" ] || { : >"$db"; chmod 0600 "$db"; }
-      printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$USER_LABEL" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$exp" "${USER_MBIT:-0}" >>"$db"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t-\t-\n' "$id" "$USER_LABEL" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$exp" "${USER_MBIT:-0}" "$([ "$qb" = 0 ] && echo - || echo "$qb")" "$qreset" "$qanchor" >>"$db"
+      own "$(unit_user):$(unit_user)" "$db"; chmod 0600 "$db" # the exit reads it (quotas)
       # --connect a:443,b:443 puts clean CDN edge addresses into the code (the app dials them instead of resolving the name)
       local edges=${argc//[[:space:]]/}
       [ "$WITH_LINES" != 1 ] || [ -z "$edges" ] || die "--connect and --lines do not mix: the edges belong to a path (hstun-ctl path add ID HOST:PORT --connect IP:PORT,...)"
@@ -502,10 +655,10 @@ cmd_user() {
         local e; for e in ${edges//,/ }; do case "$e" in *:[0-9]*) ;; *) die "--connect wants ip:port[,ip:port...] (for example 104.16.0.1:443)" ;; esac; done
       fi
       if [ "$WITH_LINES" = 1 ]; then # stdout carries only the lines (or the JSON), so it can be piped
-        info "user $USER_LABEL added (id $id, expires $exp${USER_MBIT:+, ${USER_MBIT} Mbit/s})" >&2
+        info "user $USER_LABEL added (id $id, expires $exp${USER_MBIT:+, ${USER_MBIT} Mbit/s}$([ "$qb" = 0 ] || echo ", quota $(fmt_bytes "$qb")${qreset/#-/ no reset}"))" >&2
         emit_lines "$USER_LABEL" "$tok" "$sec" "$hk"; return 0
       fi
-      info "user $USER_LABEL added (id $id, expires $exp${USER_MBIT:+, ${USER_MBIT} Mbit/s})"
+      info "user $USER_LABEL added (id $id, expires $exp${USER_MBIT:+, ${USER_MBIT} Mbit/s}$([ "$qb" = 0 ] || echo ", quota $(fmt_bytes "$qb")${qreset/#-/ no reset}"))"
       local code; code=$(USER_SECRET_HEX=$sec USER_TOKEN_OUT=$tok USER_HELLO_KEY_OUT=$hk USER_CONNECT_OUT=$edges make_join secret)
       warn "this code contains the user's key: give it only to that person, over a private channel"
       echo; echo "$code"; echo
@@ -513,10 +666,24 @@ cmd_user() {
       ;;
     list | "")
       [ -s "$db" ] || { info "no users yet (hstun-ctl user add NAME)"; return 0; }
-      printf '%-14s %-20s %-22s %-22s %-6s %s\n' ID NAME CREATED EXPIRES MBIT STATE
-      while IFS=$'\t' read -r id label created exp mbit; do
+      local -A uused=() uquota=() useen=() ures=()
+      local tid tname tused tquota tseen _a _b _c
+      # shellcheck disable=SC2034 # columns read only to keep the rest out of the last variable
+      while IFS=$'\t' read -r tid tname tused tquota tseen _a _b _c; do
+        [ -n "$tid" ] || continue
+        uused[$tid]=$tused; uquota[$tid]=$tquota; useen[$tid]=$tseen
+      done < <(usage_tsv)
+      local q rs an eo um qshow
+      printf '%-14s %-20s %-22s %-22s %-6s %-8s %-22s %-8s %s\n' ID NAME CREATED EXPIRES MBIT STATE USED/QUOTA RESET "LAST SEEN"
+      while IFS=$'\t' read -r id label created exp mbit q rs an eo um; do
         case "$id" in "" | \#*) continue ;; esac
-        printf '%-14s %-20s %-22s %-22s %-6s %s\n' "$id" "$label" "$created" "$exp" "$mbit" "$(user_state "$id" "$exp")"
+        exp=$(eff_exp "$exp" "$eo")
+        if [ -n "${uused[$id]:-}" ]; then
+          qshow=$(fmt_bytes "${uused[$id]}")
+          if [ "${uquota[$id]:-0}" -gt 0 ]; then qshow="$qshow / $(fmt_bytes "${uquota[$id]}") ($((${uused[$id]} * 100 / ${uquota[$id]}))%)"; fi
+        elif [ "${q:--}" != "-" ] && [ "${q:-0}" -gt 0 ]; then qshow="- / $(fmt_bytes "$q")"
+        else qshow=-; fi
+        printf '%-14s %-20s %-22s %-22s %-6s %-8s %-22s %-8s %s\n' "$id" "$label" "$created" "$exp" "$mbit" "$(user_state "$id" "$exp")" "$qshow" "${rs:--}" "$(fmt_when "${useen[$id]:-0}")"
       done <"$db"
       ;;
     lines)
@@ -524,10 +691,12 @@ cmd_user() {
       [ -s "$db" ] || die "no users"
       local state="" st lmbit
       id=""
-      while IFS=$'\t' read -r uid label created exp mbit; do
+      local lq lrs lan leo
+      # shellcheck disable=SC2034 # columns read only to keep the rest out of the last variable
+      while IFS=$'\t' read -r uid label created exp mbit lq lrs lan leo _rest; do
         case "$uid" in "" | \#*) continue ;; esac
         { [ "$label" = "$USER_LABEL" ] || [ "$uid" = "$USER_LABEL" ]; } || continue
-        st=$(user_state "$uid" "$exp"); state=$st
+        st=$(user_state "$uid" "$(eff_exp "$exp" "$leo")"); state=$st
         if [ "$st" = active ]; then id=$uid; lexp=$exp; lmbit=$mbit; break; fi
       done <"$db"
       [ -n "$id" ] || die "no active user named $USER_LABEL${state:+ (it is $state)}; hstun-ctl user list"
@@ -537,20 +706,70 @@ cmd_user() {
       [ -n "$ltok" ] && [ -n "$lsec" ] || die "the hstun binary printed no key for $USER_LABEL"
       emit_lines "$USER_LABEL" "$ltok" "$lsec" "$lhk"
       ;;
+    set)
+      [ -n "$USER_LABEL" ] || die "usage: hstun-ctl user set NAME [--quota 50GB|none] [--reset none|daily|weekly|monthly] [--anchor YYYY-MM-DD] [--expires 30d|YYYY-MM-DD|never]"
+      [ -n "$USER_QUOTA$USER_RESET$USER_ANCHOR$EXPIRES" ] || die "nothing to set: give --quota, --reset, --anchor or --expires"
+      user_pick "$USER_LABEL"
+      [ "$U_STATE" = active ] || die "user $USER_LABEL is $U_STATE; add it again instead"
+      local sets="" nq=${U_QUOTA:--} nr=${U_RESET:--} na=${U_ANCHOR:--} nbytes
+      if [ -n "$USER_QUOTA" ]; then
+        nbytes=$(parse_quota "$USER_QUOTA") || die "--quota wants a size such as 50GB, 1.5TB, 200MiB or none"
+        if [ "$nbytes" = 0 ]; then nq=-; else nq=$nbytes; fi
+      fi
+      if [ -n "$USER_RESET" ]; then
+        case "$USER_RESET" in
+          none | off) nr=-; na=- ;;
+          daily | weekly | monthly) nr=$USER_RESET; [ "$na" != "-" ] || na=$(date -u +%Y-%m-%d) ;;
+          *) die "--reset must be none, daily, weekly or monthly" ;;
+        esac
+      fi
+      if [ -n "$USER_ANCHOR" ]; then
+        [[ "$USER_ANCHOR" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -u -d "$USER_ANCHOR" +%s >/dev/null 2>&1 || die "--anchor must be a date YYYY-MM-DD"
+        [ "$nr" = weekly ] || [ "$nr" = monthly ] || [ "$nr" = daily ] || die "--anchor needs a reset period (--reset weekly|monthly)"
+        na=$USER_ANCHOR
+      fi
+      sets="6=$nq 7=$nr 8=$na"
+      if [ -n "$EXPIRES" ]; then
+        local ue; ue=$(exp_to_unix "$EXPIRES") || die "--expires wants 30d, 12h, a date YYYY-MM-DD or never"
+        sets="$sets 9=$ue"
+      fi
+      usage_on
+      db_setcols "$U_ID" $sets
+      info "user $U_NAME (id $U_ID): quota $([ "$nq" = - ] && echo none || fmt_bytes "$nq"), reset $([ "$nr" = - ] && echo none || echo "$nr${na:+ from $na}")${EXPIRES:+, expires $(eff_exp x "$ue")}; the exit reads users.tsv within seconds, no restart"
+      ;;
+    usage)
+      if [ "$USAGE_ENABLE" = 1 ]; then usage_on; return 0; fi
+      toml_has "$ETC/server.toml" server usage_file || die "byte counting is off on this exit; turn it on with: hstun-ctl$([ -n "$NAME" ] && echo " --name $NAME") user usage --enable   (restarts the exit once)"
+      local uarg=()
+      if [ -n "$USER_LABEL" ]; then user_pick "$USER_LABEL"; uarg=(-user "$U_ID"); fi
+      if [ "$JSON" = 1 ]; then
+        "$(inst_bin)" usage -config "$ETC/server.toml" ${uarg[@]+"${uarg[@]}"} -json -exit "$(usage_label)"
+      else
+        "$(inst_bin)" usage -config "$ETC/server.toml" ${uarg[@]+"${uarg[@]}"}
+      fi
+      ;;
+    reset-usage)
+      [ -n "$USER_LABEL" ] || die "usage: hstun-ctl user reset-usage NAME"
+      user_pick "$USER_LABEL"
+      db_setcols "$U_ID" "10=$(date -u +%s)"
+      info "usage of $U_NAME (id $U_ID) reset; a user cut off for its quota can connect again within seconds"
+      ;;
     revoke)
       [ -n "$USER_LABEL" ] || die "usage: hstun-ctl user revoke NAME|ID"
       [ -s "$db" ] || die "no users"
       local hit=""
-      while IFS=$'\t' read -r id label created exp mbit; do
+      local rq rrs ran reo
+      # shellcheck disable=SC2034 # columns read only to keep the rest out of the last variable
+      while IFS=$'\t' read -r id label created exp mbit rq rrs ran reo _rest; do
         case "$id" in "" | \#*) continue ;; esac
-        { [ "$label" = "$USER_LABEL" ] || [ "$id" = "$USER_LABEL" ]; } && [ "$(user_state "$id" "$exp")" != revoked ] && hit="$hit $id"
+        { [ "$label" = "$USER_LABEL" ] || [ "$id" = "$USER_LABEL" ]; } && [ "$(user_state "$id" "$(eff_exp "$exp" "$reo")")" != revoked ] && hit="$hit $id"
       done <"$db"
       [ -n "$hit" ] || die "no active user named $USER_LABEL"
       toml_has "$ETC/server.toml" server users_revoked_file || die "$ETC/server.toml names no users_revoked_file, so a revocation would not reach the exit (user add turns per-user keys on)"
       for id in $hit; do printf '%s  # %s, revoked %s\n' "$id" "$USER_LABEL" "$(date -u +%Y-%m-%d)" >>"$UREVOKED"; done
       info "revoked $USER_LABEL ($(echo "$hit" | xargs)); the exit closes its sessions within a few seconds"
       ;;
-    *) die "usage: hstun-ctl user add NAME [--expires 30d] [--mbit N] [--lines] | user list | user lines NAME | user revoke NAME" ;;
+    *) die "usage: hstun-ctl user add NAME [--expires 30d] [--mbit N] [--quota 50GB --reset monthly] [--lines] | user list | user lines NAME | user set NAME [--quota|--reset|--expires] | user usage [NAME] [--json] | user reset-usage NAME | user revoke NAME" ;;
   esac
 }
 
@@ -940,7 +1159,8 @@ render_units() { # prints nothing; writes unit files
   else
     cap=$'AmbientCapabilities=\nCapabilityBoundingSet='
   fi
-  local sub=server; [ "$ROLE" = entry ] && sub=client
+  local sub=server statedir=""; [ "$ROLE" = entry ] && sub=client
+  [ "$sub" = server ] && statedir="StateDirectory=hstun${NAME:+-$NAME}"$'\n'"StateDirectoryMode=0700" # usage.json lives there
   cat >"$SYSTEMD_DIR/$UNIT-$sub.service" <<EOF
 [Unit]
 Description=hstun $sub ($ROLE${NAME:+, $NAME})
@@ -951,6 +1171,7 @@ Wants=network-online.target
 User=$SVC_USER
 Group=$SVC_USER
 ExecStart=$BIN_DIR/hstun $sub -config $ETC/$sub.toml
+$statedir
 Restart=always
 RestartSec=3
 LimitNOFILE=8192
@@ -1191,7 +1412,9 @@ render_server_toml() {
     info "turning on the SOCKS exit: --udp on carries UDP to the destinations device apps and SOCKS clients name"
   fi
   [ "$USERS" = 1 ] && users="user_master_files = [\"$ETC/user-master\"]
-users_revoked_file = \"$ETC/users-revoked\""
+users_revoked_file = \"$ETC/users-revoked\"
+users_file = \"$ETC/users.tsv\"
+usage_file = \"$(usage_path)\""
   check_limits
   [ -n "$MAX_MBIT" ] && lim="${lim}max_mbit_per_key = $MAX_MBIT
 "
@@ -2703,7 +2926,10 @@ watch_one() { # DIR: test one instance, update its state, log the transitions
   fails=$(watch_state_get "$f" FAILS); fails=${fails:-0}; since=$(watch_state_get "$f" FAIL_SINCE)
   down=$(watch_state_get "$f" DOWN); lastok=$(watch_state_get "$f" LAST_OK)
   if [ "$rc" = 0 ]; then
-    if [ "$down" = 1 ]; then watch_log "instance ${n:-default} recovered after $(fmt_dur $((now - ${since:-$now}))) (down since $(fmt_time "${since:-$now}"))"; fi
+    if [ "$down" = 1 ]; then
+      watch_log "instance ${n:-default} recovered after $(fmt_dur $((now - ${since:-$now}))) (down since $(fmt_time "${since:-$now}"))"
+      notify_once "up:${n:-default}:${since:-$now}" "instance ${n:-default} recovered after $(fmt_dur $((now - ${since:-$now}))) (down since $(fmt_time "${since:-$now}"))"
+    fi
     fails=0; since=""; down=0; lastok=$now; reason=""
     [ "$QUIET" = 1 ] || echo "${n:-default}: ok"
   else
@@ -2713,12 +2939,14 @@ watch_one() { # DIR: test one instance, update its state, log the transitions
     if [ "$down" != 1 ] && [ "$fails" -ge "${WATCH_FAILS:-3}" ]; then
       down=1
       watch_log "instance ${n:-default} down since $(fmt_time "$since"): $reason"
+      notify_once "down:${n:-default}:$since" "instance ${n:-default} is DOWN since $(fmt_time "$since"): $reason"
     fi
     if [ "$QUIET" != 1 ]; then echo "${n:-default}: FAIL ($fails in a row$([ "$down" != 1 ] || echo ", down")): $reason"; fi
   fi
   reason=${reason//$'\n'/ }
   { echo "FAILS=$fails"; echo "FAIL_SINCE=$since"; echo "DOWN=${down:-0}"; echo "LAST_OK=$lastok"; echo "LAST_CHECK=$now"; echo "REASON=$reason"; } >"$f.new"
   chmod 0600 "$f.new"; mv -f "$f.new" "$f"
+  watch_alerts "$d"
 }
 cmd_watch() {
   need_root
@@ -2726,6 +2954,7 @@ cmd_watch() {
   local d
   case "$WATCH_ACT" in
     enable) watch_enable; return 0 ;;
+    alerts) while IFS= read -r d; do [ -n "$d" ] && watch_alerts "$d"; done < <(live_instances); return 0 ;;
     disable) watch_disable; info "watch is off (hstun-ctl watch --enable turns it on again)"; return 0 ;;
     status)
       if watch_on; then info "watch is on ($SYSTEMD_DIR/$WATCH_UNIT.timer, every 5 minutes)"
@@ -2739,6 +2968,107 @@ cmd_watch() {
   esac
   while IFS= read -r d; do [ -n "$d" ] && watch_one "$d"; done < <(live_instances)
   return 0
+}
+
+
+# ---------- Telegram notifications (optional): watch tells you about down, recovered, quota and expiring keys ----------
+# /etc/hstun/notify.conf (0600): TELEGRAM_TOKEN= and TELEGRAM_CHAT_ID=. The token is read from a file (never an argument),
+# never printed, and handed to curl through `--config -` so it is not in the process list. $ETC_BASE/hstun/notify.state
+# remembers what was sent ("epoch<TAB>key") so each event is sent once. HSTUN_TELEGRAM_API replaces https://api.telegram.org (tests).
+NOTIFY_SUB="" TG_TOKEN_FILE="" TG_CHAT=""
+notify_conf() { echo "$ETC_BASE/hstun/notify.conf"; }
+notify_state() { echo "$ETC_BASE/hstun/notify.state"; }
+nconf_get() { sed -n "s/^$1=//p" "$(notify_conf)" 2>/dev/null | head -1 | tr -d "\"' "; }
+notify_on() { [ -s "$(notify_conf)" ] && [ -n "$(nconf_get TELEGRAM_TOKEN)" ] && [ -n "$(nconf_get TELEGRAM_CHAT_ID)" ]; }
+curl_quote() { local v=$1; v=${v//\\/\\\\}; v=${v//\"/\\\"}; v=${v//$'\n'/\\n}; printf '%s' "$v"; }
+tg_send() { # TEXT: 0 when Telegram accepted it; the token never appears in output
+  local tok chat api resp
+  have curl || { warn "curl is needed for notifications"; return 1; }
+  tok=$(nconf_get TELEGRAM_TOKEN); chat=$(nconf_get TELEGRAM_CHAT_ID); api=${HSTUN_TELEGRAM_API:-https://api.telegram.org}
+  resp=$(curl -sS --max-time 15 --config - 2>&1 <<EOF || true
+url = "$api/bot$tok/sendMessage"
+data-urlencode = "chat_id=$chat"
+data-urlencode = "text=$(curl_quote "hstun $(hostname -s 2>/dev/null || echo host): $1")"
+EOF
+)
+  case "$resp" in *'"ok":true'*) return 0 ;; esac
+  warn "Telegram did not accept the message: $(printf '%s' "${resp//$tok/<token>}" | head -c 200)"
+  return 1
+}
+notify_once() { # KEY TEXT: send once per key (kept 60 days); a failed send is tried again next time
+  notify_on || return 0
+  local st now; st=$(notify_state); now=$(date +%s)
+  if [ -f "$st" ] && awk -F'\t' -v k="$1" '$2 == k { f = 1 } END { exit !f }' "$st"; then return 0; fi
+  tg_send "$2" || return 0
+  { [ ! -f "$st" ] || awk -F'\t' -v c=$((now - 60 * 86400)) '$1 >= c' "$st"; printf '%s\t%s\n' "$now" "$1"; } >"$st.new" 2>/dev/null && chmod 0600 "$st.new" && mv -f "$st.new" "$st"
+  return 0
+}
+watch_alerts() { # DIR: quota at 80% and 100%, a key that expires within 3 days (an exit with users only)
+  notify_on || return 0
+  local d=$1
+  (
+    reset_conf; NAME=$(name_of "$d"); set_paths; load_conf
+    [ "$ROLE" = exit ] && [ -s "$ETC/users.tsv" ] || exit 0
+    local inst=${NAME:-default} now id label created exp mbit q rs an eo um uid uname used quota seen xexp pend over pct e st
+    now=$(date +%s); user_paths
+    declare -A ures=()
+    while IFS=$'\t' read -r id label created exp mbit q rs an eo um; do
+      case "$id" in "" | \#*) continue ;; esac
+      ures[$id]=${um:--}
+      st=$(user_state "$id" "$(eff_exp "$exp" "$eo")")
+      [ "$st" = active ] || continue
+      e=$(eff_exp "$exp" "$eo")
+      if [ "$e" != never ]; then
+        e=$(date -u -d "$e" +%s 2>/dev/null || echo 0)
+        if [ "$e" -gt "$now" ] && [ "$((e - now))" -le $((3 * 86400)) ]; then
+          notify_once "expire3:$inst:$id:$e" "instance $inst: the key of $label expires in $(fmt_dur $((e - now))) ($(fmt_time "$e")); hstun-ctl user set $label --expires 90d extends it"
+        fi
+      fi
+    done <"$ETC/users.tsv"
+      # shellcheck disable=SC2034 # columns read only to keep the rest out of the last variable
+    while IFS=$'\t' read -r uid uname used quota seen xexp pend over; do
+      [ "${quota:-0}" -gt 0 ] 2>/dev/null || continue
+      pct=$((used * 100 / quota))
+      if [ "$pct" -ge 100 ]; then
+        notify_once "quota100:$inst:$uid:$pend:${ures[$uid]:--}" "instance $inst: $uname used its whole data quota ($(fmt_bytes "$used") of $(fmt_bytes "$quota")); new connections are refused until the period resets (hstun-ctl user reset-usage $uname)"
+      elif [ "$pct" -ge 80 ]; then
+        notify_once "quota80:$inst:$uid:$pend:${ures[$uid]:--}" "instance $inst: $uname used $pct% of its data quota ($(fmt_bytes "$used") of $(fmt_bytes "$quota"))"
+      fi
+    done < <(usage_tsv)
+  ) || true
+}
+cmd_notify() {
+  need_root
+  local conf tok chat
+  conf=$(notify_conf)
+  case "$NOTIFY_SUB" in
+    set)
+      [ -n "$TG_TOKEN_FILE" ] && [ -n "$TG_CHAT" ] || die "usage: hstun-ctl notify set --telegram-token-file FILE --chat-id N   (FILE can be - for stdin; the token is never taken from the command line)"
+      if [ "$TG_TOKEN_FILE" = - ]; then tok=$(head -c 4096); else [ -r "$TG_TOKEN_FILE" ] || die "cannot read $TG_TOKEN_FILE"; tok=$(head -c 4096 "$TG_TOKEN_FILE"); fi
+      tok=$(printf '%s' "$tok" | tr -d '[:space:]')
+      [[ "$tok" =~ ^[0-9]{3,20}:[A-Za-z0-9_-]{20,100}$ ]] || die "the token file does not hold a Telegram bot token (123456:ABC...)"
+      chat=${TG_CHAT//[[:space:]]/}
+      [[ "$chat" =~ ^-?[0-9]{1,20}$ || "$chat" =~ ^@[A-Za-z0-9_]{4,64}$ ]] || die "--chat-id must be a number (negative for groups) or @channelname"
+      install -d -m 0755 "$(dirname "$conf")"
+      ( umask 077; printf '# Telegram notifications (hstun-ctl notify set); private\nTELEGRAM_TOKEN=%s\nTELEGRAM_CHAT_ID=%s\n' "$tok" "$chat" >"$conf.new" )
+      chmod 0600 "$conf.new"; mv -f "$conf.new" "$conf"
+      info "saved $conf (0600). Send a test: hstun-ctl notify test"
+      ;;
+    test)
+      notify_on || die "notifications are off (hstun-ctl notify set --telegram-token-file F --chat-id N)"
+      tg_send "test message" || die "the test message was not delivered"
+      info "test message sent"
+      ;;
+    off)
+      rm -f "$conf" "$(notify_state)"
+      info "notifications off (token file and state removed)"
+      ;;
+    status | "")
+      if notify_on; then info "notifications are on (Telegram chat $(nconf_get TELEGRAM_CHAT_ID), token set); sent: instance down and recovered, quota 80% and 100%, a key expiring within 3 days (hstun-ctl watch)"
+      else info "notifications are off (hstun-ctl notify set --telegram-token-file F --chat-id N)"; fi
+      ;;
+    *) die "usage: hstun-ctl notify set --telegram-token-file F --chat-id N | test | off | status" ;;
+  esac
 }
 
 # ---------- menu ----------
@@ -2926,7 +3256,7 @@ hstun installer/manager $INSTALLER_VERSION
   install.sh exit  [flags]            install the server side
   install.sh entry [flags]            install the client side
   install.sh adopt [--dry-run] [--unit U]   register hand-installed hstun units (writes one small file per instance, changes nothing else)
-  hstun-ctl status|test|doctor|logs|restart|edit|update|rollback|show-join|show-secret|backup|restore|user|path|scan-edges|watch|decoy|uninstall|clean|forget|version   (installed by the first run)
+  hstun-ctl status|test|doctor|logs|restart|edit|update|rollback|show-join|show-secret|backup|restore|user|path|scan-edges|watch|notify|decoy|uninstall|clean|forget|version   (installed by the first run)
     test       end-to-end check of the tunnel         doctor [--clean]   checks of this host, certificate, DNS, firewall, then test
     edit       change settings, undone if the tunnel does not come back
     clean      remove leftovers of an install that stopped half-way (backs them up first)
@@ -2935,7 +3265,9 @@ hstun installer/manager $INSTALLER_VERSION
     pin VERSION | pin --clear   make update install exactly one release (keep every host on the same one)
     decoy regenerate [--kind blog|docs|portfolio|smallbiz] [--seed S] [--force]   (exit) write the generated decoy again (newer articles; --seed S for another look), old one kept as .prev; only sites hstun-ctl made unless --force
     scan-edges [IP | CIDR | A.B.C.D-N ...] [--tries N]   (entry) rank edge IPs for --connect from this host; changes nothing
-    user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N] [--connect IP:443,...] | user list | user revoke NAME
+    user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N] [--quota 50GB --reset daily|weekly|monthly [--anchor DATE]] [--connect IP:443,...] | user list | user revoke NAME
+    user set NAME [--quota 50GB|none] [--reset P] [--anchor DATE] [--expires 30d|never] | user usage [NAME] [--json] | user reset-usage NAME
+               per-user data quota and byte counters (docs/operations.md); notify set --telegram-token-file F --chat-id N | notify test|off|status
                one key and pair code (and QR) per person for the device apps; revoking takes effect in seconds
                (also on an adopted exit: its server.toml gets targeted edits, checked and undone if anything fails)
     user add NAME --lines | user lines NAME [--path P[,P]] [--carrier ws|http|chunk] [--label TEXT] [--json]
@@ -2983,6 +3315,7 @@ take_word() { # a word that is not a flag: the argument of the command before it
   if { [ "$CMD" = backup ] || [ "$CMD" = restore ] || [ "$CMD" = pin ]; } && [ -z "$FILE" ]; then FILE=$1
   elif [ "$CMD" = user ] && [ -z "$USER_SUB" ]; then USER_SUB=$1
   elif [ "$CMD" = user ] && [ -z "$USER_LABEL" ]; then USER_LABEL=$1
+  elif [ "$CMD" = notify ] && [ -z "$NOTIFY_SUB" ]; then NOTIFY_SUB=$1
   elif [ "$CMD" = path ] && [ -z "$PATH_SUB" ]; then PATH_SUB=$1
   elif [ "$CMD" = path ] && [ -z "$PATH_ID" ]; then PATH_ID=$1
   elif [ "$CMD" = path ] && [ -z "$PATH_ADDR" ]; then PATH_ADDR=$1
@@ -2992,7 +3325,8 @@ take_word() { # a word that is not a flag: the argument of the command before it
 }
 while [ $# -gt 0 ]; do
   case "$1" in
-    exit | entry | status | logs | restart | update | show-join | show-secret | uninstall | clean | adopt | forget | test | doctor | edit | rollback | backup | restore | rotate-secret | pin | user | scan-edges | watch | decoy | version | menu | help) CMD=$1 ;;
+    status | test) if [ "$CMD" = notify ]; then take_word "$1"; else CMD=$1; fi ;;
+    exit | entry | logs | restart | update | show-join | show-secret | uninstall | clean | adopt | forget | doctor | edit | rollback | backup | restore | rotate-secret | pin | user | scan-edges | watch | decoy | notify | version | menu | help) CMD=$1 ;;
     path) if [ -z "$CMD" ]; then CMD=path; else take_word "$1"; fi ;;
     install) ;;
     --name) NAME=$2; shift ;;
@@ -3052,6 +3386,12 @@ while [ $# -gt 0 ]; do
     --udp) UDP=$2; shift ;;
     --expires) EXPIRES=$2; shift ;;
     --mbit) USER_MBIT=$2; shift ;;
+    --quota) USER_QUOTA=$2; shift ;;
+    --telegram-token-file) TG_TOKEN_FILE=$2; shift ;;
+    --chat-id) TG_CHAT=$2; shift ;;
+    --alerts-only) WATCH_ACT=alerts ;;
+    --reset) USER_RESET=$2; shift ;;
+    --anchor) USER_ANCHOR=$2; shift ;;
     --max-new-streams) MAX_NEW_STREAMS=$2; shift ;;
     --drain-timeout) DRAIN_TIMEOUT=$2; shift ;;
     --purge) PURGE=1 ;;
@@ -3110,6 +3450,7 @@ case "$CMD" in
   pin) cmd_pin ;;
   scan-edges) cmd_scan_edges ;;
   watch) cmd_watch ;;
+  notify) cmd_notify ;;
   decoy) cmd_decoy ;;
   version) cmd_version ;;
   help) usage ;;
