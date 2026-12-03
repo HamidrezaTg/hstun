@@ -44,10 +44,18 @@ const (
 	// DefaultBudgetUp and DefaultBudgetDown are the per-connection budgets.
 	DefaultBudgetUp   = 16 << 10
 	DefaultBudgetDown = 40 << 10
-	// reuseMaxAge: a connection is not reused once it is this old (randomised per
-	// connection between 3/4 of it and all of it, so connection lifetimes do not
-	// all have the same length).
+	// reuseMaxAge bounds a pooled connection's idle time (its age limit is picked
+	// per connection from connPool.ages, 15-20 s by default).
 	reuseMaxAge = 20 * time.Second
+
+	// Defaults of the randomised connection pattern (xmux-like): every connection
+	// picks its own request count and lifetime, a kept connection waits a short
+	// random gap before its next request, and new connections are rate-limited
+	// client-wide (carrier.ConnLimiter). Browsers do not open connections at a
+	// fixed size and cadence either.
+	DefaultConnReqMin, DefaultConnReqMax = 8, 32
+	DefaultConnAgeMin, DefaultConnAgeMax = 15 * time.Second, 20 * time.Second
+	DefaultReuseGapMax                   = 30 * time.Millisecond
 
 	// Bytes a request costs on the wire beyond its body: request line, headers and
 	// cookies (about 0.7-1 KB with the browser headers), TLS record overhead.
@@ -66,8 +74,11 @@ type pconn struct {
 	up, down atomic.Int64 // bytes on the wire since the connection was dialed
 	born     atomic.Int64 // unix nanoseconds of the dial
 	life     time.Duration
-	scale    float64 // this connection's share of the budget (0.85..1)
+	maxReqs  int          // requests this connection may carry (picked at random)
+	reqs     atomic.Int64 // requests sent on it so far
+	scale    float64      // this connection's share of the budget (0.85..1)
 	dialed   atomic.Bool
+	paid     atomic.Bool     // the new-connection token was taken in acquire (the dial does not wait again)
 	before   [2]atomic.Int64 // up and down when the current request started
 
 	// HTTP/2 (http2 = auto): h2c is set when the server chose h2 on this
@@ -132,14 +143,26 @@ type connPool struct {
 	warm     []*pconn
 	warming  int
 	warmStop chan struct{}
+	stopCtx  context.Context // ends with close(); waits for a connection token stop here
+	stopFn   context.CancelFunc
 	freshAt  []time.Time // when fresh connections were taken in the last warmRateWindow
 	busy     func() bool // payload is moving (set once the session exists)
 
 	dials atomic.Int64 // connections dialed (tests and stats)
+
+	// Randomised pattern (see the Default* constants).
+	reqs   carrier.IntRange
+	ages   carrier.DurRange
+	gapMax time.Duration
+	limit  *carrier.ConnLimiter // client-wide new-connection cap; nil = none
 }
 
 func newConnPool(dial func(ctx context.Context, network, addr string, wrap func(net.Conn) net.Conn) (net.Conn, error), budget func() (int, int)) *connPool {
-	return &connPool{dial: dial, budget: budget, all: map[*pconn]struct{}{}, warmStop: make(chan struct{})}
+	stopCtx, stopFn := context.WithCancel(context.Background())
+	return &connPool{dial: dial, budget: budget, all: map[*pconn]struct{}{}, warmStop: make(chan struct{}), stopCtx: stopCtx, stopFn: stopFn,
+		reqs:   carrier.IntRange{Min: DefaultConnReqMin, Max: DefaultConnReqMax},
+		ages:   carrier.DurRange{Min: DefaultConnAgeMin, Max: DefaultConnAgeMax},
+		gapMax: DefaultReuseGapMax}
 }
 
 // warmMaxAge: a warm connection not used by then is closed (well below any idle
@@ -253,7 +276,7 @@ func (p *connPool) warmOne() {
 }
 
 func (p *connPool) newConn() *pconn {
-	pc := &pconn{life: reuseMaxAge*3/4 + time.Duration(rand.Int64N(int64(reuseMaxAge/4))), scale: 0.85 + 0.15*rand.Float64()}
+	pc := &pconn{life: p.ages.Pick(), maxReqs: p.reqs.Pick(), scale: 0.85 + 0.15*rand.Float64()}
 	pc.born.Store(time.Now().UnixNano())
 	pc.tr = &http.Transport{
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -283,6 +306,11 @@ func (p *connPool) newConn() *pconn {
 // dialConn dials a connection for pc. A transport redials when the server closed
 // its idle connection: that is a fresh connection with a fresh budget.
 func (p *connPool) dialConn(ctx context.Context, pc *pconn, network, addr string) (net.Conn, error) {
+	if !pc.paid.Swap(false) {
+		if err := p.limit.Wait(ctx); err != nil {
+			return nil, err
+		}
+	}
 	pc.up.Store(0)
 	pc.down.Store(0)
 	pc.born.Store(time.Now().UnixNano())
@@ -346,7 +374,13 @@ func (p *connPool) acquire(d carrier.Dir, need int, fresh bool) (*pconn, int) {
 			return w, -1
 		}
 	}
-	return p.newConn(), -1
+	// A fresh connection costs a token of the client-wide cap. The wait happens
+	// here, before the request's own timers start, so a queue behind the cap is
+	// not mistaken for a path that does not answer.
+	_ = p.limit.Wait(p.stopCtx)
+	pc := p.newConn()
+	pc.paid.Store(true)
+	return pc, -1
 }
 
 // release puts a connection whose response was read completely back into the pool.
@@ -377,8 +411,12 @@ func (p *connPool) retire(pc *pconn) {
 	}
 }
 
-// usable is false for an HTTP/2 connection that is closed or going away.
+// usable is false for a connection that has carried its random request count, or
+// for an HTTP/2 connection that is closed or going away.
 func (pc *pconn) usable() bool {
+	if pc.maxReqs > 0 && pc.reqs.Load() >= int64(pc.maxReqs) {
+		return false
+	}
 	h := pc.h2c.Load()
 	return h == nil || h.Usable()
 }
@@ -392,6 +430,7 @@ func (p *connPool) close() {
 	}
 	p.closed = true
 	close(p.warmStop)
+	p.stopFn()
 	idle := append(p.idle, p.warm...)
 	p.idle, p.warm = nil, nil
 	p.mu.Unlock()
@@ -416,6 +455,16 @@ func (p *connPool) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if pc == nil {
 		pc, _ = p.acquire(carrier.Up, int(max(req.ContentLength, 0)), false)
+	}
+	if pc.reqs.Add(1) > 1 && p.gapMax > 0 {
+		// A kept connection idles a moment before its next request, as a page's
+		// requests do, instead of at a fixed cadence.
+		t := time.NewTimer(time.Duration(rand.Int64N(int64(p.gapMax) + 1)))
+		select {
+		case <-t.C:
+		case <-req.Context().Done():
+			t.Stop()
+		}
 	}
 	resp, err := p.roundTrip(pc, req)
 	if err != nil {
