@@ -106,7 +106,7 @@ a per-source connection cap; with another firewall (or a cloud firewall) you ope
 ## More documentation
 
 [docs/install.md](docs/install.md) (every flag, files created) · [docs/operations.md](docs/operations.md) (commands, adopt, offline, releases) ·
-[docs/modes-and-carriers.md](docs/modes-and-carriers.md) · [docs/advanced-cloudflare.md](docs/advanced-cloudflare.md) (Cloudflare, cloudflared, chunk) ·
+[docs/modes-and-carriers.md](docs/modes-and-carriers.md) · [docs/advanced-cloudflare.md](docs/advanced-cloudflare.md) (Cloudflare, cloudflared, chunk) · [docs/cfprobe.md](docs/cfprobe.md) (measure how a path cuts Cloudflare connections) ·
 [docs/config-reference.md](docs/config-reference.md) (manual setup, config keys) · [docs/security.md](docs/security.md) · [docs/stealth-plan.md](docs/stealth-plan.md) (what is done against DPI and how it is benchmarked) · [docs/troubleshooting.md](docs/troubleshooting.md) ·
 [CONTRIBUTING.md](CONTRIBUTING.md)
 
