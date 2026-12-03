@@ -45,8 +45,8 @@ type Client struct {
 	idle time.Duration
 	// stagger is the longest random delay before a non-first session's first dial.
 	stagger time.Duration
-	// drain is how long a stopping client lets the streams in flight finish.
-	drain time.Duration
+	// drain is how long a stopping client lets the streams in flight finish (SetDrain changes it).
+	drain atomic.Int64
 
 	pick *picker
 	// tuning is the chunk carrier's sizes (shared by every session).
@@ -63,9 +63,10 @@ type Client struct {
 	// rxBytes and txBytes count what the carrier sessions received and sent (sealed, on the wire side of the tunnel).
 	rxBytes, txBytes atomic.Int64
 
-	hub   *entry.Hub   // role entry
-	entry *entry.Entry // role entry
-	exit  *exit.Exit   // role exit
+	hub    *entry.Hub   // role entry
+	entry  *entry.Entry // role entry
+	shared bool         // hub and entry belong to a Front: Run does not serve them
+	exit   *exit.Exit   // role exit
 
 	clockOff atomic.Int64 // see SetClockOffset
 
@@ -73,7 +74,50 @@ type Client struct {
 	runCtx atomic.Pointer[runCtx] // set while Run runs
 }
 
+// Front is the user-facing side of an entry (the forward and SOCKS5 listeners and the hub of sessions). One Front can serve one
+// Client after another, so the agent keeps its ports while it moves to another path of a subscription (see Options.Front).
+type Front struct {
+	hub   *entry.Hub
+	entry *entry.Entry
+}
+
+// NewFront makes the listeners' side of an entry-role config; call Listen, then Serve it with a context of its own.
+func NewFront(cfg *config.ClientFile, logger *slog.Logger) (*Front, error) {
+	if cfg.Client.Role != config.RoleEntry {
+		return nil, errors.New("client: a front needs the entry role")
+	}
+	idle, _ := time.ParseDuration(cfg.Client.IdleTimeout)
+	hub := entry.NewHub(0, cfg.Client.MaxStreamsPerSession)
+	return &Front{hub: hub, entry: entry.New(hub, logger, idle, cfg.Forward, cfg.Socks, cfg.Client.ForwardMaxConnsPerIP)}, nil
+}
+
+// Listen binds the listeners. Serve runs them until ctx ends and closes them.
+func (f *Front) Listen() error                 { return f.entry.Listen() }
+func (f *Front) Serve(ctx context.Context)     { f.entry.Serve(ctx) }
+func (f *Front) SocksAddr() net.Addr           { return f.entry.SocksAddr() }
+func (f *Front) ForwardAddr(n string) net.Addr { return f.entry.ForwardAddr(n) }
+
+// Sessions is the number of live sessions on the front's hub.
+func (f *Front) Sessions() int { return f.hub.Count() }
+
+// Counts are the streams opened and failed through the front, in all.
+func (f *Front) Counts() (opened, failed int64) {
+	return f.entry.Streams.Load(), f.entry.StreamErr.Load()
+}
+
+// Options are the optional parts of NewWith.
+type Options struct {
+	// Front, when set, is the entry side this client serves instead of making its own: Run neither serves the listeners nor the
+	// admin page (the owner of the Front does).
+	Front *Front
+}
+
 func New(cfg *config.ClientFile, logger *slog.Logger) (*Client, error) {
+	return NewWith(cfg, logger, Options{})
+}
+
+// NewWith is New with Options.
+func NewWith(cfg *config.ClientFile, logger *slog.Logger, opt Options) (*Client, error) {
 	var key []byte
 	var err error
 	if len(cfg.Client.Secret) > 0 {
@@ -112,7 +156,7 @@ func New(cfg *config.ClientFile, logger *slog.Logger) (*Client, error) {
 	reqRange, _ := config.ParseIntRange(cfg.Client.ChunkConnRequests, 1, 1000)
 	ageRange, _ := config.ParseDurRange(cfg.Client.ChunkConnAge, 2*time.Second, 5*time.Minute)
 	c := &Client{
-		cfg: cfg, log: logger, key: key, ping: ping, idle: idle, stagger: stagger, drain: drain,
+		cfg: cfg, log: logger, key: key, ping: ping, idle: idle, stagger: stagger,
 		opts: carrier.Options{
 			Server: cfg.Client.Server, Edges: carrier.NewEdges(cfg.Client.Connect), SNI: sni,
 			WSPath: cfg.Client.WSPath, HTTPPath: cfg.Client.HTTPPath, TLS: tc, UserAgent: cfg.Client.UserAgent,
@@ -123,6 +167,7 @@ func New(cfg *config.ClientFile, logger *slog.Logger) (*Client, error) {
 			ChunkConnRequests: reqRange, ChunkConnAge: ageRange, NewConns: cfg.Client.NewConnLimiter(), ChunkReuseGap: cfg.Client.ChunkReuseGap,
 		},
 	}
+	c.drain.Store(int64(drain))
 	c.tuning = carrier.NewChunkTuning(min(orInt(cfg.Client.ChunkUpBytes, httpmode.DefaultChunkUp), 64<<10), min(orInt(cfg.Client.ChunkDownBytes, httpmode.DefaultChunkDown), 128<<10))
 	c.opts.Tuning = c.tuning
 	c.ends = map[string]int64{}
@@ -141,8 +186,12 @@ func New(cfg *config.ClientFile, logger *slog.Logger) (*Client, error) {
 	}
 	c.pick = newPicker(order, logger)
 	if cfg.Client.Role == config.RoleEntry {
-		c.hub = entry.NewHub(0, cfg.Client.MaxStreamsPerSession)
-		c.entry = entry.New(c.hub, logger, idle, cfg.Forward, cfg.Socks, cfg.Client.ForwardMaxConnsPerIP)
+		if opt.Front != nil {
+			c.hub, c.entry, c.shared = opt.Front.hub, opt.Front.entry, true
+		} else {
+			c.hub = entry.NewHub(0, cfg.Client.MaxStreamsPerSession)
+			c.entry = entry.New(c.hub, logger, idle, cfg.Forward, cfg.Socks, cfg.Client.ForwardMaxConnsPerIP)
+		}
 		c.hub.SetRealtime(c.ensureRealtime)
 	} else {
 		c.exit = exit.New(cfg.Forward, cfg.SocksExit, idle, cfg.Client.MaxStreamsPerSession)
@@ -214,6 +263,10 @@ func (c *Client) helloName() string {
 	return c.cfg.Client.Name
 }
 
+// SetDrain changes how long a stopping client lets the streams in flight finish (0 = stop at once; the agent uses it when it
+// leaves a path that does not work).
+func (c *Client) SetDrain(d time.Duration) { c.drain.Store(int64(d)) }
+
 // Reconnect closes every session so the slots dial again at once, as after a
 // network change (Wi-Fi to mobile data) where old connections are dead but
 // would take a keepalive timeout to notice.
@@ -255,6 +308,16 @@ func (c *Client) noteEnd(e *sessionEnd) {
 	c.ends[e.Reason]++
 	c.lastEnd = e
 	c.endMu.Unlock()
+}
+
+// LastEndError is the error text of the last session end ("" when none or it ended cleanly).
+func (c *Client) LastEndError() string {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+	if c.lastEnd == nil {
+		return ""
+	}
+	return c.lastEnd.Err
 }
 
 // Carrier is the carrier in use now (with carrier = "auto" it changes).
@@ -311,7 +374,7 @@ func (c *Client) Run(ctx context.Context) {
 	defer c.runCtx.Store(nil)
 	var bg sync.WaitGroup
 	defer bg.Wait()
-	if c.entry != nil {
+	if c.entry != nil && !c.shared {
 		bg.Add(1)
 		go func() { defer bg.Done(); c.entry.Serve(ctx) }()
 		if a := c.cfg.Client.AdminListen; a != "" {
@@ -364,11 +427,12 @@ func (c *Client) drainStreams() {
 		c.exit.Drain()
 	}
 	n := c.active()
-	if n == 0 || c.drain <= 0 {
+	drain := time.Duration(c.drain.Load())
+	if n == 0 || drain <= 0 {
 		return
 	}
-	c.log.Info("draining: waiting for streams to finish", "streams", n, "timeout", c.drain.String())
-	if netx.WaitDrained(c.drain, c.active) {
+	c.log.Info("draining: waiting for streams to finish", "streams", n, "timeout", drain.String())
+	if netx.WaitDrained(drain, c.active) {
 		c.log.Info("drained")
 	} else {
 		c.log.Warn("drain timeout: closing with streams still open", "streams", c.active())
@@ -846,6 +910,15 @@ func (c *Client) serveAdmin(ctx context.Context, addr string) {
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	_ = srv.Serve(l)
 }
+
+// EdgeStats is what the live tunnel moved through each `connect` address (nil when the server name is dialed).
+func (c *Client) EdgeStats() []carrier.EdgeStat {
+	list, _ := c.opts.Edges.Stats()
+	return list
+}
+
+// Stats is the /stats document of an entry-role client.
+func (c *Client) Stats() map[string]any { return c.stats() }
 
 // stats is the /stats document of an entry-role client.
 func (c *Client) stats() map[string]any {

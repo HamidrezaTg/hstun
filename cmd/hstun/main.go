@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"hstun/internal/agent"
 	"hstun/internal/auth"
 	"hstun/internal/client"
 	"hstun/internal/config"
@@ -35,6 +36,7 @@ func usage() {
   hstun check  -config FILE     validate a server or client config (-mode server|client)
   hstun server -config FILE     run the tunnel server (listening side)
   hstun client -config FILE     run the tunnel client (dialing side)
+  hstun sub    -config FILE show|refresh|paths|edges|scan   the agent of a client with subscription = "...": servers, active path, edges, reports
   hstun probe  -config FILE     measure the path to the exit (carrier, fingerprint, sizes, soak, UDP for calls, speed)
   hstun edges  -config FILE [ADDR|CIDR|A.B.C.D-N ...]
                                 rank edge IPs for connect: TLS handshakes with the config's name, loss and time; changes nothing
@@ -62,6 +64,8 @@ func main() {
 		runServer(os.Args[2:])
 	case "client":
 		runClient(os.Args[2:])
+	case "sub":
+		runSub(os.Args[2:])
 	case "probe":
 		runProbe(os.Args[2:])
 	case "edges":
@@ -225,6 +229,13 @@ func check(args []string) {
 		if err != nil {
 			fatal(err)
 		}
+		if cfg.Client.Subscription != "" { // the agent builds a client per path; check the front and the state directory instead
+			if _, err := client.NewFront(cfg, logger()); err != nil {
+				fatal(err)
+			}
+			fmt.Println("client config ok: subscription (agent), role", cfg.Client.Role, "state", orState(cfg))
+			return
+		}
 		if _, err := client.New(cfg, logger()); err != nil {
 			fatal(err)
 		}
@@ -279,6 +290,21 @@ func runClient(args []string) {
 	if err != nil {
 		fatal(err)
 	}
+	if cfg.Client.Subscription != "" {
+		a, err := agent.New(cfg, logger(), version)
+		if err != nil {
+			fatal(err)
+		}
+		if err := a.Listen(); err != nil {
+			fatal(err)
+		}
+		runMain(func(ctx context.Context) {
+			if err := a.Run(ctx); err != nil {
+				fatal(err)
+			}
+		})
+		return
+	}
 	c, err := client.New(cfg, logger())
 	if err != nil {
 		fatal(err)
@@ -286,7 +312,14 @@ func runClient(args []string) {
 	if err := c.Listen(); err != nil {
 		fatal(err)
 	}
-	c.Run(stopContext())
+	runMain(c.Run)
+}
+
+func orState(cfg *config.ClientFile) string {
+	if cfg.Client.StateDir != "" {
+		return cfg.Client.StateDir
+	}
+	return agent.DefaultStateDir()
 }
 
 // runProbe dials one carrier session with the chosen carrier and TLS fingerprint and

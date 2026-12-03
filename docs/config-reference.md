@@ -57,6 +57,15 @@ Handshake version (0.10, see [protocol-v3.md](protocol-v3.md)):
 | `min_protocol` | `[client]` | `2` | `2` tries v3 and falls back to v2 against an exit that does not know it (remembered for the process); `3` never falls back, and refuses to talk to an exit that cannot do v3 or a middlebox that forces the downgrade |
 | `max_protocol` | `[client]` | `3` | `2` sends only the legacy v2 hello (to tell whether a problem is the new handshake); cannot be combined with `min_protocol = 3` |
 | `hello_key` | `[client]` | none | 64 hex characters, per-user clients only (the pair code's `hello_key=` line from `hstun-ctl user add`): the user token is sealed in the hello. Without it the token is sent in clear inside the authenticated hello |
+| `subscription` | `[client]` | none | entry role: a URL that lists the exit's paths (hstun lines, [subscriptions](subscriptions.md)). The client becomes an agent: it needs no `server` or `secret_file`, picks the best path, fails over to the next and measures them; see [agent.md](agent.md). The URL can hold a token: keep the file 0640 |
+| `subscription_interval` | `[client]` | `12h` | how often the agent fetches the subscription again (10m to 168h) |
+| `group` | `[client]` | the first server | which server of a subscription that lists several: its name or group id |
+| `path` | `[client]` | best path | pin a path by name (or id); a pinned path is never left, even when it is dead |
+| `speed_top` | `[client]` | `5` | speed-test this many lowest-ping paths (0 = never, 1..20) |
+| `speed_bytes` | `[client]` | `5MB` | data cap of one speed test, both directions together (`64KB` to `100MB`); results are reused for 48 h |
+| `edge_check` | `[client]` | `24h` | how often the Cloudflare edges of a path are verified: `24h`, `48h` or `off` |
+| `report` | `[client]` | `true` | send the daily diagnostics report when the subscription asks for it (`PTunnel-Report: 1`); `false` turns it off |
+| `state_dir` | `[client]` | `/var/lib/hstun` (Windows: `%ProgramData%\hstun`) | where the agent keeps `paths.json` (speeds, edges, counters) and the saved subscription (0600) |
 
 Traffic shaping (see [security](security.md) and [stealth plan](stealth-plan.md)); the first three apply to the client, `padding` to both ends:
 
