@@ -43,6 +43,7 @@ func usage() {
   hstun pair-info [-json] [CODE|LINE ...]
                                 show what a pair code or hstun:// line carries (server, carrier, paths, TLS, user id, expiry) without any secret
   hstun decoy  -out DIR          write a generated decoy website (-kind blog|docs|portfolio|smallbiz, -seed S, -domain D, -replace)
+  hstun usage -config server.toml [-user NAME] [-json|-tsv]   (per-user byte counters of an exit)
   hstun version
 `)
 	os.Exit(2)
@@ -73,6 +74,8 @@ func main() {
 		runPairInfo(os.Args[2:])
 	case "decoy":
 		runDecoy(os.Args[2:])
+	case "usage":
+		runUsage(os.Args[2:])
 	case "version":
 		fmt.Println("hstun", version)
 	default:

@@ -11,8 +11,8 @@ T=$(mktemp -d); pids=()
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; rm -rf "$T"; }
 trap cleanup EXIT
 base=$((20000 + RANDOM % 20000))
-export HSTUN_TEST=1 HSTUN_ETC_BASE="$T/etc" HSTUN_BIN_DIR="$T/bin" HSTUN_SHARE_DIR="$T/share" HSTUN_WWW_DIR="$T/www" HSTUN_SYSTEMD_DIR="$T/systemd" HSTUN_TARBALL="$TARBALL" HSTUN_NO_UPDATE_CHECK=1
-mkdir -p "$T/systemd" "$T/etc"
+export HSTUN_TEST=1 HSTUN_ETC_BASE="$T/etc" HSTUN_BIN_DIR="$T/bin" HSTUN_SHARE_DIR="$T/share" HSTUN_WWW_DIR="$T/www" HSTUN_SYSTEMD_DIR="$T/systemd" HSTUN_STATE_BASE="$T/state" HSTUN_TARBALL="$TARBALL" HSTUN_NO_UPDATE_CHECK=1
+mkdir -p "$T/systemd" "$T/etc" "$T/state/hstun"
 ok() { echo "ok   $*"; }
 fail() { echo "FAIL $*" >&2; exit 1; }
 sum() { sha256sum "$1" | cut -d' ' -f1; }
@@ -93,6 +93,43 @@ grep -q '^DOWN=0$' "$T/etc/hstun-e1/watch.state" && grep -q '^watch      ok (las
 "$T/bin/hstun-ctl" watch --quiet >/dev/null 2>&1; [ "$(grep -c 'recovered' "$HSTUN_TEST_WATCH_LOG")" = 2 ] || fail "recovered logged twice"
 unset HSTUN_TEST_WATCH_LOG
 ok "watch: one 'recovered after' line per instance, state back to ok"
+
+# --- Telegram notifications with a fake endpoint: down, recovered, once each; the token is never printed ---
+cat >"$T/tg.py" <<PY
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0)); body = self.rfile.read(n).decode()
+        open("$T/tg.log", "a").write(self.path + " " + body + "\n")
+        self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers()
+        self.wfile.write(b'{"ok":true}')
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", $((base + 60))), H).serve_forever()
+PY
+python3 "$T/tg.py" & tgpid=$!; pids+=("$tgpid"); sleep 0.5
+export HSTUN_TELEGRAM_API="http://127.0.0.1:$((base + 60))"
+TGTOK="123456789:AAFakeTokenFakeTokenFakeToken_ab"
+printf '%s\n' "$TGTOK" >"$T/tg.token"
+if "$T/bin/hstun-ctl" notify set --telegram-token-file "$T/tg.token" --chat-id abc >/dev/null 2>&1; then fail "notify set accepted a bad chat id"; fi
+echo "not a token" >"$T/tg.bad"
+if "$T/bin/hstun-ctl" notify set --telegram-token-file "$T/tg.bad" --chat-id 42 >/dev/null 2>&1; then fail "notify set accepted a bad token"; fi
+"$T/bin/hstun-ctl" notify set --telegram-token-file "$T/tg.token" --chat-id -1001234 >"$T/nset.log" 2>&1 || { cat "$T/nset.log"; fail "notify set"; }
+[ "$(stat -c %a "$T/etc/hstun/notify.conf")" = 600 ] || fail "notify.conf is not 0600"
+"$T/bin/hstun-ctl" notify status >"$T/nst.log" 2>&1; grep -q "notifications are on" "$T/nst.log" && grep -q -- "-1001234" "$T/nst.log" || { cat "$T/nst.log"; fail "notify status"; }
+if grep -q "$TGTOK" "$T/nset.log" "$T/nst.log"; then fail "the token was printed"; fi
+"$T/bin/hstun-ctl" notify test >"$T/ntest.log" 2>&1 || { cat "$T/ntest.log"; fail "notify test"; }
+grep -q "^/bot$TGTOK/sendMessage chat_id=-1001234&text=hstun+.*test+message" "$T/tg.log" || { cat "$T/tg.log"; fail "the fake Telegram did not get the test message"; }
+if grep -q "$TGTOK" "$T/ntest.log"; then fail "notify test printed the token"; fi
+: >"$T/tg.log"
+kill "$echo_pid"; sleep 0.5
+for i in 1 2 3 4; do "$T/bin/hstun-ctl" watch --quiet >/dev/null 2>&1 || fail "watch run $i (notify)"; done
+[ "$(grep -c 'is+DOWN+since' "$T/tg.log")" = 2 ] || { cat "$T/tg.log"; fail "expected one DOWN message per down instance (2), not repeated"; }
+python3 "$T/echo.py" & echo_pid=$!; pids+=("$echo_pid"); sleep 0.5
+"$T/bin/hstun-ctl" watch --quiet >/dev/null 2>&1 || fail "watch recovery run (notify)"
+[ "$(grep -c 'recovered+after' "$T/tg.log")" = 2 ] || { cat "$T/tg.log"; fail "expected one recovered message per instance (2)"; }
+"$T/bin/hstun-ctl" watch --quiet >/dev/null 2>&1; "$T/bin/hstun-ctl" watch --quiet >/dev/null 2>&1
+[ "$(grep -c 'recovered+after\|is+DOWN' "$T/tg.log")" = 4 ] || { cat "$T/tg.log"; fail "messages were sent twice"; }
+ok "notify: set validates and keeps 0600, test and status never print the token, watch sends down and recovered once per event"
 
 # --- test --matrix: every row is measured with hstun probe and gets a verdict ---
 HSTUN_MATRIX_CARRIERS="ws" HSTUN_MATRIX_FPS="go chrome" "$T/bin/hstun-ctl" --name e1 test --matrix --quick >"$T/matrix.log" 2>&1 || { cat "$T/matrix.log"; fail "test --matrix"; }
@@ -237,7 +274,7 @@ usess() { curl -s -m 2 "http://$uadmin/stats" 2>/dev/null | grep -o '"id":' | wc
 for _ in $(seq 1 30); do [ "$(usess)" -ge 1 ] && break; sleep 0.5; done
 [ "$(usess)" -ge 1 ] || { tail "$T/ue-client.log" "$T/server.log"; fail "no session with the user key"; }
 "$T/bin/hstun-ctl" --name ue test >"$T/uetest.log" 2>&1 || { cat "$T/uetest.log"; fail "test through the user's tunnel"; }
-"$T/bin/hstun-ctl" user list >"$T/ulist.log" 2>&1 && grep -Eq '^[0-9a-f]{12} +phone1 .* 50 +active$' "$T/ulist.log" || { cat "$T/ulist.log"; fail "user list"; }
+"$T/bin/hstun-ctl" user list >"$T/ulist.log" 2>&1 && grep -Eq '^[0-9a-f]{12} +phone1 .* 50 +active' "$T/ulist.log" || { cat "$T/ulist.log"; fail "user list"; }
 if "$T/bin/hstun-ctl" user add phone1 --yes >/dev/null 2>&1; then fail "a second active user with the same name was added"; fi
 for _ in $(seq 1 20); do curl -s -m 2 "http://$uadmin/stats" 2>/dev/null | grep -q '"id":' && break; sleep 0.5; done
 grep -q 'proto=3' "$T/ue-client.log" || { tail "$T/ue-client.log"; fail "the user's session did not use protocol 3"; }
@@ -250,7 +287,7 @@ ok "user add --connect puts clean edge addresses into the code"
 "$T/bin/hstun-ctl" user revoke phone1 >"$T/urev.log" 2>&1 || { cat "$T/urev.log"; fail "user revoke"; }
 for _ in $(seq 1 30); do [ "$(usess)" -eq 0 ] && break; sleep 0.5; done
 [ "$(usess)" -eq 0 ] || fail "the revoked user still has a session"
-grep -Eq 'phone1 .* revoked$' <("$T/bin/hstun-ctl" user list 2>&1) || fail "user list does not show the revocation"
+grep -Eq 'phone1 .* revoked ' <("$T/bin/hstun-ctl" user list 2>&1) || fail "user list does not show the revocation"
 "$T/bin/hstun-ctl" user add phone1 --yes >/dev/null 2>&1 || fail "a revoked name could not be used again"
 kill "$upid" 2>/dev/null || true
 ok "user revoke closes the user's sessions within seconds and keeps them out"
@@ -358,5 +395,81 @@ out=$("$T/bin/hstun" probe -config "$T/etc/hstun-e1/client.toml" -carrier ws -so
 "$T/bin/hstun-ctl" --name e1 status >"$T/ste.log" 2>&1 || { cat "$T/ste.log"; fail "status of the entry"; }
 grep -q '^udp        associations .*realtime sessions ' "$T/ste.log" || { cat "$T/ste.log"; fail "entry status does not show the udp counters"; }
 ok "--udp off|dns|on: user add keeps dns, edit --udp on writes it, status shows level and counters, probe rates calls ok"
+
+# --- per-user quota: users.tsv columns, user set, usage, reset-usage, list ---
+CTL="$T/bin/hstun-ctl"; UDB="$T/etc/hstun/users.tsv"
+col() { awk -F'\t' -v n="$2" -v nm="$1" '$2 == nm { v = $n } END { print v }' "$UDB"; }
+"$CTL" user add qa --quota 1.5GB --reset monthly --anchor 2026-01-15 --yes >"$T/qadd.log" 2>&1 || { cat "$T/qadd.log"; fail "user add --quota"; }
+[ "$(col qa 6)" = 1500000000 ] && [ "$(col qa 7)" = monthly ] && [ "$(col qa 8)" = 2026-01-15 ] || { cat "$UDB"; fail "user add --quota did not write the quota columns"; }
+grep -q '^users_file = ' "$T/etc/hstun/server.toml" && grep -q "^usage_file = \"$T/state/hstun/usage.json\"" "$T/etc/hstun/server.toml" || fail "server.toml has no users_file/usage_file"
+if "$CTL" user add qb --reset monthly --yes >/dev/null 2>&1; then fail "user add accepted --reset without --quota"; fi
+if "$CTL" user add qb --quota 12parsecs --yes >/dev/null 2>&1; then fail "user add accepted a bad quota"; fi
+"$CTL" user set qa --quota 50GB --reset weekly >"$T/qset.log" 2>&1 || { cat "$T/qset.log"; fail "user set"; }
+[ "$(col qa 6)" = 50000000000 ] && [ "$(col qa 7)" = weekly ] && [ "$(col qa 8)" = 2026-01-15 ] || { cat "$UDB"; fail "user set quota/reset"; }
+"$CTL" user set qa --quota 20GiB --reset monthly --anchor 2026-03-31 >/dev/null 2>&1 || fail "user set --anchor"
+[ "$(col qa 6)" = 21474836480 ] && [ "$(col qa 8)" = 2026-03-31 ] || fail "user set GiB/anchor"
+"$CTL" user set qa --expires 90d >/dev/null 2>&1 || fail "user set --expires"
+[ "$(col qa 9)" -gt "$(date +%s)" ] || fail "user set --expires did not write an expiry override"
+[ "$(col qa 4)" != "-" ] && [ "$(col qa 6)" = 21474836480 ] || fail "user set damaged other columns"
+"$CTL" user set qa --expires never >/dev/null 2>&1 && [ "$(col qa 9)" = 0 ] || fail "user set --expires never"
+for bad in "--quota abc" "--reset hourly" "--anchor 2026-13-45" "--expires soon"; do
+  # shellcheck disable=SC2086
+  if "$CTL" user set qa $bad >/dev/null 2>&1; then fail "user set accepted $bad"; fi
+done
+if "$CTL" user set qa >/dev/null 2>&1; then fail "user set with nothing to set succeeded"; fi
+if "$CTL" user set nobody --quota 1GB >/dev/null 2>&1; then fail "user set of an unknown user succeeded"; fi
+# old five-column rows keep working next to new ones (phone2 was added with the old columns plus "-" ones; strip them)
+awk -F'\t' -v OFS='\t' '$2 == "phone2" { print $1, $2, $3, $4, $5; next } { print }' "$UDB" >"$T/users.old" && cat "$T/users.old" >"$UDB"
+"$CTL" user lines phone2 >/dev/null 2>&1 || fail "user lines on a five-column row"
+"$CTL" user set phone2 --quota 5GB >/dev/null 2>&1 && [ "$(col phone2 6)" = 5000000000 ] && [ "$(col phone2 7)" = - ] || fail "user set on a five-column row"
+"$CTL" user set phone2 --quota none >/dev/null 2>&1 && [ "$(col phone2 6)" = - ] || fail "user set --quota none"
+# fake counters: the exit is stopped so its shutdown save cannot overwrite them
+kill "$spid" 2>/dev/null || true; sleep 1
+qid=$(awk -F'\t' '$2 == "qa" { print $1 }' "$UDB"); now=$(date +%s)
+printf '{"version":1,"saved":%s,"users":{"u%s":{"up":1000,"down":2500000000,"period_up":1000,"period_down":2500000000,"period_start":%s,"last_seen":%s}}}\n' "$now" "$qid" "$now" "$now" >"$T/state/hstun/usage.json"
+chmod 0600 "$T/state/hstun/usage.json"
+"$CTL" user usage qa --json >"$T/qu.json" 2>"$T/qu.err" || { cat "$T/qu.err"; fail "user usage --json (server stopped: from the file)"; }
+python3 - "$T/qu.json" "$qid" <<'PY' || fail "user usage --json is not the expected JSON"
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["id"] == sys.argv[2] and d["name"] == "qa", d
+assert d["up"] == 1000 and d["down"] == 2500000000 and d["total"] == 2500001000, d
+assert d["quota"] == 21474836480 and d["reset"] == "monthly" and d["period_end"] > d["period_start"] > 0, d
+assert d.get("expires", 0) == 0 and d["exit"], d
+assert d["over_quota"] is False and d["sessions"] == 0 and d["updated"] > 0, d
+PY
+"$CTL" user usage >"$T/qu.txt" 2>&1 && grep -q " qa " "$T/qu.txt" || { cat "$T/qu.txt"; fail "user usage table"; }
+"$CTL" user list >"$T/qlist.log" 2>&1; grep -Eq "^$qid +qa .*2\.50 GB / 21\.47 GB \(11%\) +monthly" "$T/qlist.log" || { cat "$T/qlist.log"; fail "user list does not show used/quota and reset"; }
+"$CTL" user reset-usage qa >/dev/null 2>&1 || fail "user reset-usage"
+[ "$(col qa 10)" -ge "$now" ] || fail "reset-usage wrote no mark"
+"$T/bin/hstun" server -config "$T/etc/hstun/server.toml" >>"$T/server.log" 2>&1 & spid=$!; pids+=("$spid"); sleep 1.5
+"$CTL" user usage qa --json >"$T/qu2.json" 2>&1 && python3 - "$T/qu2.json" <<'PY' || { cat "$T/qu2.json"; fail "usage after reset-usage and restart (live /usage)"; }
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["total"] == 0 and d["lifetime_down"] == 2500000000, d
+PY
+if "$CTL" user usage nobody >/dev/null 2>&1; then fail "user usage of an unknown user succeeded"; fi
+ok "quota: user add/set --quota --reset --anchor --expires, old rows still work, user usage (file and live) --json, list shows used/quota, reset-usage"
+
+# --- quota alerts: 80% and 100%, a key that expires in 3 days; each once ---
+kill "$spid" 2>/dev/null || true; sleep 1
+now=$(date +%s)
+printf '{"version":1,"saved":%s,"users":{"u%s":{"up":0,"down":18000000000,"period_up":0,"period_down":18000000000,"period_start":%s,"reset_mark":%s,"last_seen":%s}}}\n' "$now" "$qid" "$now" "$(col qa 10)" "$now" >"$T/state/hstun/usage.json"
+"$CTL" user set qa --expires 2d >/dev/null 2>&1 || fail "user set --expires 2d"
+: >"$T/tg.log"
+"$CTL" watch --alerts-only >"$T/wa.log" 2>&1 || { cat "$T/wa.log"; fail "watch --alerts-only"; }
+grep -q 'qa+used+83%25+of+its+data+quota' "$T/tg.log" || grep -q 'qa+used+83%25' "$T/tg.log" || { cat "$T/tg.log"; fail "no 80% message"; }
+grep -q 'key+of+qa+expires+in' "$T/tg.log" || { cat "$T/tg.log"; fail "no expiry message"; }
+n1=$(grep -c . "$T/tg.log")
+"$CTL" watch --alerts-only >/dev/null 2>&1
+[ "$(grep -c . "$T/tg.log")" = "$n1" ] || { cat "$T/tg.log"; fail "an alert was sent twice"; }
+printf '{"version":1,"saved":%s,"users":{"u%s":{"up":0,"down":22000000000,"period_up":0,"period_down":22000000000,"period_start":%s,"reset_mark":%s,"last_seen":%s}}}\n' "$now" "$qid" "$now" "$(col qa 10)" "$now" >"$T/state/hstun/usage.json"
+"$CTL" watch --alerts-only >/dev/null 2>&1
+grep -q 'qa+used+its+whole+data+quota' "$T/tg.log" || { cat "$T/tg.log"; fail "no 100% message"; }
+"$CTL" watch --alerts-only >/dev/null 2>&1
+[ "$(grep -c 'whole+data+quota' "$T/tg.log")" = 1 ] || fail "the 100% alert was sent twice"
+"$CTL" notify off >/dev/null 2>&1 && [ ! -e "$T/etc/hstun/notify.conf" ] || fail "notify off"
+"$T/bin/hstun" server -config "$T/etc/hstun/server.toml" >>"$T/server.log" 2>&1 & spid=$!; pids+=("$spid"); sleep 1
+ok "alerts: quota 80% and 100%, key expiring in 3 days, each once; notify off removes the token"
 
 echo "test-ctl: all passed"

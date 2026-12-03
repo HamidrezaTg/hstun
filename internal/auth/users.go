@@ -138,6 +138,12 @@ type Users struct {
 	// refusing says whether user keys are refused now. It is called with the
 	// lock held and must not call back into Users.
 	OnChange func(err error, refusing bool)
+	// Expiry, when set, may return an expiry (Unix seconds, 0 = never) that replaces
+	// the one inside the user's key (hstun-ctl user set --expires).
+	Expiry func(id string) (int64, bool)
+	// Check, when set, may refuse a user for a reason outside the key (its data
+	// quota is used up). It runs on every handshake and every sweep and must be quick.
+	Check func(id string) error
 }
 
 // NewUsers loads the revocation list. A list that does not parse is an error;
@@ -249,7 +255,13 @@ func readRevoked(path string) (map[string]bool, error) {
 // parse keeps the last good one; a missing or unreadable list refuses everyone
 // (ErrRevocationUnavailable) until it is back.
 func (u *Users) Allowed(t UserToken) error {
-	if t.Expires != 0 && u.now().Unix() >= int64(t.Expires) {
+	exp := int64(t.Expires)
+	if u.Expiry != nil {
+		if v, ok := u.Expiry(t.IDHex()); ok {
+			exp = v
+		}
+	}
+	if exp != 0 && u.now().Unix() >= exp {
 		return ErrUserExpired
 	}
 	u.mu.Lock()
@@ -261,6 +273,9 @@ func (u *Users) Allowed(t UserToken) error {
 	}
 	if broken != nil {
 		return ErrRevocationUnavailable
+	}
+	if u.Check != nil {
+		return u.Check(t.IDHex())
 	}
 	return nil
 }

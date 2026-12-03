@@ -34,6 +34,7 @@ import (
 	"hstun/internal/netx"
 	"hstun/internal/proto"
 	"hstun/internal/seal"
+	"hstun/internal/usage"
 )
 
 type Server struct {
@@ -64,6 +65,8 @@ type Server struct {
 
 	drain    time.Duration // how long a stopping server lets streams finish
 	draining atomic.Bool
+
+	meter *usage.Meter // bytes per key or user and the data quota of users
 
 	limitMu sync.Mutex
 	limits  map[string]*keyLimit // per secret key or user (LimitKey); nil entries mean "no limit configured"
@@ -120,11 +123,20 @@ func New(cfg *config.ServerFile, logger *slog.Logger) (*Server, error) {
 			logger.Error("users_revoked_file is missing or unreadable: refusing every user key until it is back (shared secrets still work)", "err", p)
 		}
 	}
+	meter, merr := usage.New(usage.NewPolicies(cfg.Server.UsersFile), cfg.Server.UsageFile)
+	if merr != nil {
+		logger.Error("usage_file: starting the byte counters again", "err", merr)
+	}
+	if kr.Users != nil {
+		kr.Users.Check = meter.Check
+		kr.Users.Expiry = meter.ExpiryOverride
+	}
 	idle, _ := time.ParseDuration(cfg.Server.IdleTimeout)
 	drain, _ := time.ParseDuration(cfg.Server.DrainTimeout)
 	window, _ := time.ParseDuration(cfg.Server.HelloWindow) // 0 = the default
 	s := &Server{
 		drain:   drain,
+		meter:   meter,
 		limits:  map[string]*keyLimit{},
 		cfg:     cfg,
 		log:     logger,
@@ -278,6 +290,12 @@ func (s *Server) SocksAddr() net.Addr { return s.entry.SocksAddr() }
 // Serve runs until ctx is cancelled.
 func (s *Server) Serve(ctx context.Context) error {
 	s.ctx = ctx
+	stopMeter := make(chan struct{})
+	meterDone := make(chan struct{})
+	go func() {
+		defer close(meterDone)
+		s.meter.Run(stopMeter, time.Minute, func(err error) { s.log.Warn("usage_file: could not save the byte counters", "err", err) })
+	}()
 	if s.kr.Users != nil {
 		go s.sweepUsers(ctx, 5*time.Second)
 	}
@@ -333,6 +351,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		run(func() {
 			h := http.NewServeMux()
 			h.HandleFunc("/stats", s.stats)
+			h.HandleFunc("/usage", s.usageReport)
 			as := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
 			go func() { <-ctx.Done(); _ = as.Close() }()
 			_ = as.Serve(s.adminLn)
@@ -342,6 +361,8 @@ func (s *Server) Serve(ctx context.Context) error {
 	<-ctx.Done()
 	s.shutdown(srv)
 	wg.Wait()
+	close(stopMeter)
+	<-meterDone // the last save, with the counters of the sessions that just closed
 	return nil
 }
 
@@ -441,6 +462,21 @@ func (s *Server) streamGate(kl *keyLimit, name string) func() bool {
 	}
 }
 
+// usageReport is GET /usage on the admin listener: per user (and static key)
+// the bytes of the current quota period, the quota, the period, last seen and
+// the sessions open now.
+func (s *Server) usageReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"now": time.Now().Unix(), "users": s.meter.Report()})
+}
+
+// Usage is the byte counters (tests, tools).
+func (s *Server) Usage() *usage.Meter { return s.meter }
+
 func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	out := map[string]any{
@@ -521,6 +557,11 @@ func (s *Server) onHTTPSession(c net.Conn, res *proto.ServerResult, ip string) {
 
 // runSession owns an authenticated carrier conn until the mux session ends.
 func (s *Server) runSession(c net.Conn, res *proto.ServerResult, ip string) {
+	carrierName := "ws"
+	if res.Carrier == proto.CarrierHTTP {
+		carrierName = "http"
+	}
+	c = usage.Wrap(c, s.meter.Session(res.LimitKey(), carrierName, s.cfg.Server.Listen))
 	defer c.Close()
 	kl := s.limitsFor(res)
 	if kl != nil {
