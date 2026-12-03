@@ -25,6 +25,7 @@ import (
 	"hstun/internal/auth"
 	"hstun/internal/carrier/httpmode"
 	"hstun/internal/carrier/ws"
+	"hstun/internal/cfprobe/responder"
 	"hstun/internal/config"
 	"hstun/internal/decoy"
 	"hstun/internal/entry"
@@ -192,6 +193,30 @@ func New(cfg *config.ServerFile, logger *slog.Logger) (*Server, error) {
 	return s, nil
 }
 
+// mountCFProbe serves the `hstun cfprobe` responder under http_path + "/cfprobe/".
+func (s *Server) mountCFProbe(mux *http.ServeMux) {
+	var keys [][]byte
+	if p := s.cfg.Server.CFProbeKeyFile; p != "" {
+		k, err := auth.LoadKeyFile(p)
+		if err != nil {
+			s.log.Error("cfprobe_key_file unreadable: cfprobe stays off", "err", err)
+			return
+		}
+		keys = [][]byte{k}
+	} else {
+		for _, p := range s.cfg.Server.SecretFiles {
+			if k, err := auth.LoadKeyFile(p); err == nil {
+				keys = append(keys, k)
+			}
+		}
+	}
+	prefix := s.cfg.Server.HTTPPath + "/cfprobe"
+	mux.Handle(prefix+"/", responder.New(responder.Config{
+		Prefix: prefix, Keys: keys, IP: s.clientIPOf, Allow: s.fail.allow, Fail: s.fail.fail,
+	}))
+	s.log.Info("cfprobe responder enabled", "prefix", "http_path/cfprobe")
+}
+
 func (s *Server) hasCarrier(name string) bool {
 	for _, c := range s.cfg.Server.Carriers {
 		if c == name {
@@ -288,6 +313,9 @@ func (s *Server) Serve(ctx context.Context) error {
 			Proto:     s.acc,
 		}, s.log)
 		mux.Handle(s.cfg.Server.HTTPPath+"/", http.StripPrefix(s.cfg.Server.HTTPPath, s.httpSrv.Handler()))
+	}
+	if s.cfg.Server.CFProbe {
+		s.mountCFProbe(mux)
 	}
 	site, err := decoy.New(s.cfg.Server.DecoyDir, "")
 	if err != nil {

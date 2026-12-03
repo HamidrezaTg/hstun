@@ -38,6 +38,7 @@ func usage() {
   hstun probe  -config FILE     measure the path to the exit (carrier, fingerprint, sizes, soak, UDP for calls, speed)
   hstun edges  -config FILE [ADDR|CIDR|A.B.C.D-N ...]
                                 rank edge IPs for connect: TLS handshakes with the config's name, loss and time; changes nothing
+  hstun cfprobe [flags]         measure how the path cuts connections to a Cloudflare-fronted exit (hstun cfprobe -h; report FILE summarises)
   hstun userkey -master FILE    make one per-user key (-expires 30d|2027-01-31, -mbit N); prints it: keep the output private
   hstun pair-info [-json] [CODE|LINE ...]
                                 show what a pair code or hstun:// line carries (server, carrier, paths, TLS, user id, expiry) without any secret
@@ -65,6 +66,8 @@ func main() {
 		runProbe(os.Args[2:])
 	case "edges":
 		runEdges(os.Args[2:])
+	case "cfprobe":
+		runCFProbe(os.Args[2:])
 	case "userkey":
 		userkey(os.Args[2:])
 	case "pair-info":

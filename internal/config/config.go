@@ -97,6 +97,12 @@ type ServerSection struct {
 	// DisableProbe refuses the measuring streams of `hstun probe` (exit role).
 	DisableProbe bool `toml:"disable_probe"`
 
+	// CFProbe serves the measuring endpoints of `hstun cfprobe` under
+	// http_path + "/cfprobe/" (default off). Requests need a MAC made with the
+	// first secret, or with CFProbeKeyFile when set; anything else gets the decoy 404.
+	CFProbe        bool   `toml:"cfprobe"`
+	CFProbeKeyFile string `toml:"cfprobe_key_file"`
+
 	// MinProtocol is the oldest handshake version the server accepts: 2 (the default, also
 	// 0.9.x clients) or 3 (refuse the v2 hello, which has no authentication and no forward
 	// secrecy; set it once every client is 0.10 or later). A refused hello gets the same
