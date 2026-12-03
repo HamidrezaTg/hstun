@@ -60,46 +60,63 @@ func SpeedTest(ctx context.Context, cfg *config.ClientFile, log *slog.Logger, so
 	}
 	c.SetDialer(so.Control, so.Resolver)
 	t0 := time.Now()
-	conn, err := c.dialCarrier(ctx, so.Carrier)
+	ms, done, err := openSpeedSession(ctx, c, so)
 	if err != nil {
-		res.Err = "connect: " + err.Error()
+		res.Err = err.Error()
 		return res
 	}
-	defer conn.Close()
-	var mopts []mux.Option
-	if carrierID(so.Carrier) == proto.CarrierHTTP {
-		mopts = append(mopts, mux.SlowCarrier())
-	}
-	ms, err := mux.Dialer(conn, c.ping, mopts...)
-	if err != nil {
-		res.Err = "mux: " + err.Error()
-		return res
-	}
-	defer ms.Close()
 	res.ConnectMs = float64(time.Since(t0).Microseconds()) / 1000
-	go mux.Refuse(ms, func(p string) {
-		if proto.HasCap(p, proto.CapPadding) {
-			conn.SetPeerPadding(true)
-		}
-	})
-	mux.Announce(ms)
-	// a cancelled test ends the session, which unblocks every read and write below
-	stop := context.AfterFunc(ctx, func() { _ = ms.Close() })
-	defer stop()
-
 	down, err := speedDown(ms, so)
 	if err != nil {
+		done()
 		res.Err = ctxErr(ctx, "download: ", err)
 		return res
 	}
 	res.DownMbit = down
 	up, err := speedUp(ms, so)
+	if err != nil && errors.Is(err, yamux.ErrSessionShutdown) && ctx.Err() == nil {
+		// The session ended between the two halves (a real path can drop it, and so does an occasional test
+		// run): measure the upload on a fresh session instead of failing the whole test.
+		done()
+		if ms, done, err = openSpeedSession(ctx, c, so); err != nil {
+			res.Err = "upload: " + err.Error()
+			return res
+		}
+		up, err = speedUp(ms, so)
+	}
+	done()
 	if err != nil {
 		res.Err = ctxErr(ctx, "upload: ", err)
 		return res
 	}
 	res.UpMbit = up
 	return res
+}
+
+// openSpeedSession dials the carrier and starts a mux session for a speed test; done ends both. A cancelled
+// ctx ends the session, which unblocks every read and write on it.
+func openSpeedSession(ctx context.Context, c *Client, so SpeedOptions) (*yamux.Session, func(), error) {
+	conn, err := c.dialCarrier(ctx, so.Carrier)
+	if err != nil {
+		return nil, nil, errors.New("connect: " + err.Error())
+	}
+	var mopts []mux.Option
+	if carrierID(so.Carrier) == proto.CarrierHTTP {
+		mopts = append(mopts, mux.SlowCarrier())
+	}
+	ms, err := mux.Dialer(conn, c.ping, mopts...)
+	if err != nil {
+		conn.Close()
+		return nil, nil, errors.New("mux: " + err.Error())
+	}
+	go mux.Refuse(ms, func(p string) {
+		if proto.HasCap(p, proto.CapPadding) {
+			conn.SetPeerPadding(true)
+		}
+	})
+	mux.Announce(ms)
+	stop := context.AfterFunc(ctx, func() { _ = ms.Close() })
+	return ms, func() { stop(); _ = ms.Close(); _ = conn.Close() }, nil
 }
 
 func ctxErr(ctx context.Context, prefix string, err error) string {
