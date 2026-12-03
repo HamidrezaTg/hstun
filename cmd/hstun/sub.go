@@ -92,6 +92,18 @@ type agentDoc struct {
 		Since int64  `json:"since"`
 		Why   string `json:"why"`
 	} `json:"active"`
+	Race *struct {
+		Winner  string `json:"winner"`
+		TotalMs int64  `json:"total_ms"`
+		Racers  []struct {
+			Path      string `json:"path"`
+			StartedMs int64  `json:"started_ms"`
+			ConnectMs int    `json:"connect_ms"`
+			SoakMs    int    `json:"soak_ms"`
+			Result    string `json:"result"`
+			Err       string `json:"err"`
+		} `json:"racers"`
+	} `json:"race"`
 	Events []struct {
 		At       time.Time `json:"at"`
 		From, To string
@@ -142,6 +154,10 @@ func printSub(what string, d agentDoc) {
 		if f, ok := d.Subscription["last_fetch"].(float64); ok {
 			fmt.Fprintf(tw, "last fetch\t%s\n", ago(int64(f)))
 		}
+		if src, _ := d.Subscription["source"].(string); src != "" {
+			n, _ := d.Subscription["mirrors"].(float64)
+			fmt.Fprintf(tw, "fetched from\t%s (%d mirror(s) known)\n", src, int(n))
+		}
 		if e, _ := d.Subscription["last_error"].(string); e != "" {
 			fmt.Fprintf(tw, "last error\t%s\n", e)
 		}
@@ -156,6 +172,22 @@ func printSub(what string, d agentDoc) {
 			fmt.Fprintf(tw, "last report\t%s\n", ago(int64(f)))
 		}
 		fmt.Fprintf(tw, "paths\t%d (hstun sub paths)\n", len(d.Paths))
+		if r := d.Race; r != nil {
+			w := r.Winner
+			if w == "" {
+				w = "nobody passed"
+			}
+			fmt.Fprintf(tw, "last race\t%s in %d ms\n", w, r.TotalMs)
+			for _, x := range r.Racers {
+				line := fmt.Sprintf("%s: %s", x.Path, x.Result)
+				if x.ConnectMs > 0 {
+					line += fmt.Sprintf(" (started +%d ms, connect %d ms, echo %d ms)", x.StartedMs, x.ConnectMs, x.SoakMs)
+				} else if x.Err != "" {
+					line += " (" + x.Err + ")"
+				}
+				fmt.Fprintf(tw, "\t%s\n", line)
+			}
+		}
 		for _, e := range d.Events {
 			fmt.Fprintf(tw, "switch\t%s: %s -> %s (%s)\n", e.At.Format("01-02 15:04"), e.From, e.To, e.Why)
 		}
