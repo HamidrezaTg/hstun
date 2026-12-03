@@ -296,6 +296,7 @@ SCAN_TRIES="" DOCTOR_RUNNING="" SCAN_ARGS=()
 FOLLOW=0 PURGE=0 ALL=0 IPV6="" FINISH=0 SECRET_OVERRIDE="" EDIT_MODE=0 FILE="" FILE_TEST=0 FORCE=0 RECONFIGURE=0 REINSTALL=0 NEW_CERT=0 CUSTOMIZE=0 SKIP_LOAD="" DRY_RUN=0 ADOPT_ONLY=""
 ADOPTED="" ADOPT_UNITS="" ADOPT_BIN="" UMASTER="" UREVOKED=""
 NO_WATCH=0 WATCH_ACT="" WATCH_FAILS="" QUIET=0
+ARG_CONNECT="" SHARE_PATHS="" PATH_SUB="" PATH_ID="" PATH_ADDR="" PATH_CARS="" PATH_TLS="" PATH_LABEL="" LABEL_ARG="" LINE_PATH="" LINE_CARRIER="" JSON=0 WITH_LINES=0
 CLEAN="" DECOY_KIND="" DECOY_SEED="" DECOY_SUB="" CLEAN_HTTP_PORT="${HSTUN_CLEAN_HTTP_PORT:-80}"
 
 set_paths() {
@@ -306,7 +307,7 @@ set_paths() {
 CONF_KEYS=(ROLE MODE FORWARD_TARGET PORT DOMAIN CERT KEY BACKEND_PORT ADMIN_PORT WS_PATH HTTP_PATH SERVER CARRIER TLS_VERIFY SPKI CONNECT SNI
   FORWARD_LISTEN FORWARD_NAME CONNS CHUNK_PARALLEL CHUNK_REUSE SOCKS_LISTEN ALLOW_FROM PUBLIC_ADDR FW_PORTS CONNLIMIT_PORT SELF_SIGNED
   ADOPTED ADOPT_UNITS ADOPT_BIN IPV6 MAX_MBIT MAX_NEW_STREAMS DRAIN_TIMEOUT TLS_FINGERPRINT PADDING TLS_FRAGMENT SESSION_AGE
-  SOCKS_EXIT USERS USER_TOKEN HELLO_KEY MIN_PROTOCOL UDP CLEAN)
+  SOCKS_EXIT USERS USER_TOKEN HELLO_KEY MIN_PROTOCOL UDP CLEAN SHARE_PATHS)
 FW_PORTS="" CONNLIMIT_PORT=""
 load_conf() { # saved values only fill what is still empty (flags win)
   [ -f "$ETC/install.conf" ] || return 0
@@ -471,10 +472,12 @@ user_state() { # ID EXPIRES: active, expired or revoked
   echo active
 }
 cmd_user() {
+  local argc=$ARG_CONNECT
+  CONNECT="" # on an exit --connect only goes into the code; save_conf must not keep it
   need_root; set_paths; need_installed
   [ "$ROLE" = exit ] || die "users are added on an exit"
   user_paths # an adopted exit may name other files; users.tsv, user-master and users-revoked made by hand are used as they are
-  local db="$ETC/users.tsv" line id label created exp mbit
+  local db="$ETC/users.tsv" line id label created exp mbit uid lexp
   case "$USER_SUB" in
     add)
       [ -n "$USER_LABEL" ] || die "usage: hstun-ctl user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N] [--connect IP:443,IP:443]"
@@ -493,12 +496,17 @@ cmd_user() {
       [ -f "$db" ] || { : >"$db"; chmod 0600 "$db"; }
       printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$USER_LABEL" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$exp" "${USER_MBIT:-0}" >>"$db"
       # --connect a:443,b:443 puts clean CDN edge addresses into the code (the app dials them instead of resolving the name)
-      local edges=${CONNECT//[[:space:]]/}
+      local edges=${argc//[[:space:]]/}
+      [ "$WITH_LINES" != 1 ] || [ -z "$edges" ] || die "--connect and --lines do not mix: the edges belong to a path (hstun-ctl path add ID HOST:PORT --connect IP:PORT,...)"
       if [ -n "$edges" ]; then
         local e; for e in ${edges//,/ }; do case "$e" in *:[0-9]*) ;; *) die "--connect wants ip:port[,ip:port...] (for example 104.16.0.1:443)" ;; esac; done
       fi
-      local code; code=$(USER_SECRET_HEX=$sec USER_TOKEN_OUT=$tok USER_HELLO_KEY_OUT=$hk USER_CONNECT_OUT=$edges make_join secret)
+      if [ "$WITH_LINES" = 1 ]; then # stdout carries only the lines (or the JSON), so it can be piped
+        info "user $USER_LABEL added (id $id, expires $exp${USER_MBIT:+, ${USER_MBIT} Mbit/s})" >&2
+        emit_lines "$USER_LABEL" "$tok" "$sec" "$hk"; return 0
+      fi
       info "user $USER_LABEL added (id $id, expires $exp${USER_MBIT:+, ${USER_MBIT} Mbit/s})"
+      local code; code=$(USER_SECRET_HEX=$sec USER_TOKEN_OUT=$tok USER_HELLO_KEY_OUT=$hk USER_CONNECT_OUT=$edges make_join secret)
       warn "this code contains the user's key: give it only to that person, over a private channel"
       echo; echo "$code"; echo
       if have qrencode; then qrencode -t ANSIUTF8 "$code"; else info "install qrencode to show it as a QR code for the phone app"; fi
@@ -510,6 +518,24 @@ cmd_user() {
         case "$id" in "" | \#*) continue ;; esac
         printf '%-14s %-20s %-22s %-22s %-6s %s\n' "$id" "$label" "$created" "$exp" "$mbit" "$(user_state "$id" "$exp")"
       done <"$db"
+      ;;
+    lines)
+      [ -n "$USER_LABEL" ] || die "usage: hstun-ctl user lines NAME [--path P[,P]] [--carrier ws|http|chunk] [--label TEXT] [--json]"
+      [ -s "$db" ] || die "no users"
+      local state="" st lmbit
+      id=""
+      while IFS=$'\t' read -r uid label created exp mbit; do
+        case "$uid" in "" | \#*) continue ;; esac
+        { [ "$label" = "$USER_LABEL" ] || [ "$uid" = "$USER_LABEL" ]; } || continue
+        st=$(user_state "$uid" "$exp"); state=$st
+        if [ "$st" = active ]; then id=$uid; lexp=$exp; lmbit=$mbit; break; fi
+      done <"$db"
+      [ -n "$id" ] || die "no active user named $USER_LABEL${state:+ (it is $state)}; hstun-ctl user list"
+      local lout ltok lsec lhk
+      lout=$("$(inst_bin)" userkey -master "$UMASTER" -id "$id" -expires "$lexp" -mbit "${lmbit:-0}" 2>&1) || die "could not derive the key of $USER_LABEL again (an hstun binary older than this installer cannot: run hstun-ctl update): $(printf '%s' "$lout" | tail -1)"
+      ltok=$(sed -n 's/^token=//p' <<<"$lout"); lsec=$(sed -n 's/^secret=//p' <<<"$lout"); lhk=$(sed -n 's/^hello_key=//p' <<<"$lout")
+      [ -n "$ltok" ] && [ -n "$lsec" ] || die "the hstun binary printed no key for $USER_LABEL"
+      emit_lines "$USER_LABEL" "$ltok" "$lsec" "$lhk"
       ;;
     revoke)
       [ -n "$USER_LABEL" ] || die "usage: hstun-ctl user revoke NAME|ID"
@@ -524,8 +550,151 @@ cmd_user() {
       for id in $hit; do printf '%s  # %s, revoked %s\n' "$id" "$USER_LABEL" "$(date -u +%Y-%m-%d)" >>"$UREVOKED"; done
       info "revoked $USER_LABEL ($(echo "$hit" | xargs)); the exit closes its sessions within a few seconds"
       ;;
-    *) die "usage: hstun-ctl user add NAME [--expires 30d] [--mbit N] | user list | user revoke NAME" ;;
+    *) die "usage: hstun-ctl user add NAME [--expires 30d] [--mbit N] [--lines] | user list | user lines NAME | user revoke NAME" ;;
   esac
+}
+
+# ---------- share paths: every public way to reach this exit, listed in one subscription ----------
+# SHARE_PATHS in install.conf (empty = the defaults below) holds entries "id|host:port|edges|tls|carriers|label"
+# separated by ";". edges = comma list of ip:port the app dials instead of resolving the host (CDN edges), tls =
+# system|spki, carriers = comma list of ws, http, chunk (chunk = the http carrier in chunk mode, for paths that
+# cut long connections such as a CDN). hstun-ctl user lines prints one hstun:// line per path and carrier.
+SP_LIST=() SP_SAVED=0 P_ID="" P_ADDR="" P_EDGES="" P_TLS="" P_CARS="" P_LABEL=""
+sp_fields() { IFS='|' read -r P_ID P_ADDR P_EDGES P_TLS P_CARS P_LABEL <<<"$1"; }
+sp_server_carriers() { # the carriers server.toml enables (ws, http); a hand-made file without the key counts as both
+  local c=""
+  if [ -f "$ETC/server.toml" ]; then c=$(toml_val "$ETC/server.toml" carriers server | tr -d '[]" '); fi
+  echo "${c:-ws,http}"
+}
+sp_defaults() { # one entry per line: what this install is reached by without any saved paths
+  local host tls=system c cars=""
+  if [ "$MODE" = cloudflared ]; then
+    [ -n "$DOMAIN" ] || die "this cloudflared exit has no Cloudflare hostname (--domain); add the path by hand: hstun-ctl path add cf HOST:443 --carriers chunk"
+    printf 'cf|%s:443||system|chunk|CF\n' "$(bracket "$DOMAIN")"; return 0
+  fi
+  host=${DOMAIN:-${PUBLIC_ADDR:-$(detect_addr)}}
+  if [ "$MODE" = direct ] && { [ -z "$DOMAIN" ] || [ -n "$SELF_SIGNED" ]; }; then tls=spki; fi
+  for c in ws http; do case ",$(sp_server_carriers)," in *",$c,"*) cars="$cars${cars:+,}$c" ;; esac; done
+  printf 'direct|%s:%s||%s|%s|direct\n' "$(bracket "$host")" "${PORT:-443}" "$tls" "${cars:-http}"
+}
+sp_load() {
+  SP_LIST=(); SP_SAVED=0
+  local e
+  if [ -n "$SHARE_PATHS" ]; then SP_SAVED=1; IFS=';' read -ra SP_LIST <<<"$SHARE_PATHS"
+  else while IFS= read -r e; do [ -n "$e" ] && SP_LIST+=("$e"); done < <(sp_defaults); fi
+}
+sp_save() { # SP_LIST -> install.conf (private backup of the old file first); the exit needs no restart
+  local bak IFS=';'
+  bak="$ETC/install.conf.bak-$(date +%Y%m%d-%H%M%S)"
+  cp -p "$ETC/install.conf" "$bak"
+  SHARE_PATHS="${SP_LIST[*]}"
+  IFS=$' \t\n'
+  save_conf
+  info "saved in $ETC/install.conf (backup: $bak); no restart needed" >&2
+}
+sp_check_addr() { # host:port or ip:port, IPv6 in brackets
+  [[ "$1" =~ ^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9._-]+):([0-9]{1,5})$ ]] && [ "${BASH_REMATCH[2]}" -ge 1 ] && [ "${BASH_REMATCH[2]}" -le 65535 ]
+}
+sp_check_edge() { [[ "$1" =~ ^(\[[0-9a-fA-F:.]+\]|[0-9.]+):([0-9]{1,5})$ ]] && [ "${BASH_REMATCH[2]}" -ge 1 ] && [ "${BASH_REMATCH[2]}" -le 65535 ]; }
+sp_show() {
+  local e
+  printf '%-10s %-34s %-7s %-16s %-30s %s\n' ID ADDRESS TLS CARRIERS EDGES LABEL
+  for e in "${SP_LIST[@]}"; do
+    sp_fields "$e"
+    printf '%-10s %-34s %-7s %-16s %-30s %s\n' "$P_ID" "$P_ADDR" "$P_TLS" "$P_CARS" "${P_EDGES:--}" "$P_LABEL"
+  done
+}
+cmd_path() {
+  local argc=$ARG_CONNECT
+  CONNECT="" # the edges belong to the path, not to install.conf's CONNECT (an entry setting)
+  need_root; set_paths; need_installed
+  [ "$ROLE" = exit ] || die "share paths are for an exit"
+  PATH_LABEL=${PATH_LABEL:-$LABEL_ARG}
+  sp_load
+  local e keep=() found=0 cars c edges tls label sc bak
+  case "$PATH_SUB" in
+    list | "")
+      [ "$SP_SAVED" = 1 ] || info "no saved paths: these are the defaults derived from this install (path add saves them together with the new one)"
+      sp_show ;;
+    add)
+      [ -n "$PATH_ID" ] && [ -n "$PATH_ADDR" ] || die "usage: hstun-ctl path add ID HOST:PORT [--carriers ws,http,chunk] [--connect IP:PORT,...] [--tls system|spki] [--label TEXT]"
+      [[ "$PATH_ID" =~ ^[a-z0-9_-]{1,16}$ ]] || die "a path id is 1-16 lowercase letters, digits, dash or underscore"
+      sp_check_addr "$PATH_ADDR" || die "the address must be HOST:PORT (IPv6 in brackets), got: $PATH_ADDR"
+      cars=${PATH_CARS:-chunk}; cars=${cars//[[:space:]]/}
+      sc=$(sp_server_carriers)
+      for c in ${cars//,/ }; do
+        case "$c" in
+          ws) case ",$sc," in *",ws,"*) ;; *) die "this exit's server.toml does not enable the ws carrier (carriers = $sc)" ;; esac ;;
+          http | chunk) case ",$sc," in *",http,"*) ;; *) die "this exit's server.toml does not enable the http carrier, which http and chunk need (carriers = $sc)" ;; esac ;;
+          *) die "--carriers takes ws, http and chunk (comma list), got: $c" ;;
+        esac
+      done
+      [ -n "$cars" ] || die "--carriers needs at least one carrier"
+      edges=${argc//[[:space:]]/}
+      for e in ${edges//,/ }; do sp_check_edge "$e" || die "--connect wants ip:port[,ip:port...] (for example 104.16.0.1:443), got: $e"; done
+      tls=${PATH_TLS:-system}
+      case "$tls" in
+        system) ;;
+        spki) { [ "$MODE" != cloudflared ] && [ -s "$ETC/cert.pem" ]; } || die "--tls spki needs a direct exit with its own certificate ($ETC/cert.pem)" ;;
+        *) die "--tls must be system or spki" ;;
+      esac
+      label=${PATH_LABEL:-$PATH_ID}
+      [[ "$label" =~ ^[A-Za-z0-9._+\ -]{1,24}$ ]] || die "--label is 1-24 letters, digits, space, dot, dash, plus or underscore"
+      for e in "${SP_LIST[@]}"; do sp_fields "$e"; [ "$P_ID" != "$PATH_ID" ] || die "path $PATH_ID exists (hstun-ctl path remove $PATH_ID first)"; done
+      SP_LIST+=("$PATH_ID|$PATH_ADDR|$edges|$tls|$cars|$label")
+      sp_save
+      sp_show ;;
+    remove)
+      [ -n "$PATH_ID" ] || die "usage: hstun-ctl path remove ID"
+      for e in "${SP_LIST[@]}"; do sp_fields "$e"; if [ "$P_ID" = "$PATH_ID" ]; then found=1; else keep+=("$e"); fi; done
+      [ "$found" = 1 ] || die "no path $PATH_ID (hstun-ctl path list)"
+      [ "${#keep[@]}" -gt 0 ] || die "that is the last path; an exit needs one (hstun-ctl path reset goes back to the default)"
+      SP_LIST=("${keep[@]}")
+      sp_save
+      sp_show ;;
+    reset)
+      [ "$SP_SAVED" = 1 ] || { info "no saved paths: already the defaults"; return 0; }
+      bak="$ETC/install.conf.bak-$(date +%Y%m%d-%H%M%S)"
+      cp -p "$ETC/install.conf" "$bak"; SHARE_PATHS=""; save_conf
+      info "saved paths removed; the defaults apply again (backup: $bak)"
+      sp_load; sp_show ;;
+    *) die "usage: hstun-ctl path list | add ID HOST:PORT [flags] | remove ID | reset" ;;
+  esac
+}
+urlenc() { # percent-encode like Go's url.PathEscape for the share line name
+  local LC_ALL=C s=$1 i c out=""
+  for ((i = 0; i < ${#s}; i++)); do
+    c=${s:i:1}
+    case "$c" in [A-Za-z0-9._~-]) out+=$c ;; *) out+=$(printf '%%%02X' "'$c") ;; esac
+  done
+  printf '%s' "$out"
+}
+json_esc() { local s=${1//\\/\\\\}; printf '%s' "${s//\"/\\\"}"; }
+# emit_lines NAME TOKEN SECRET HELLO_KEY: one share line per selected path and carrier for one user's key
+emit_lines() {
+  local name=$1 tok=$2 sec=$3 hk=$4 dot prefix e c code lname body n=0 first=1 line
+  dot=$(printf '\xc2\xb7'); prefix=${LABEL_ARG:-${NAME:-$(hostname -s 2>/dev/null || echo exit)}}
+  [[ "$prefix" =~ ^[A-Za-z0-9._+\ -]{1,32}$ ]] || die "--label is 1-32 letters, digits, space, dot, dash, plus or underscore"
+  sp_load
+  [ "$JSON" != 1 ] || printf '{"private":true,"user":"%s","exit":"%s","lines":[' "$(json_esc "$name")" "$(json_esc "$prefix")"
+  for e in "${SP_LIST[@]}"; do
+    sp_fields "$e"
+    if [ -n "$LINE_PATH" ]; then case ",$LINE_PATH," in *",$P_ID,"*) ;; *) continue ;; esac; fi
+    for c in ${P_CARS//,/ }; do
+      if [ -n "$LINE_CARRIER" ] && [ "$LINE_CARRIER" != "$c" ]; then continue; fi
+      code=$(PATH_SRV=$P_ADDR PATH_CAR=$c PATH_TLS=$P_TLS USER_SECRET_HEX=$sec USER_TOKEN_OUT=$tok USER_HELLO_KEY_OUT=$hk USER_CONNECT_OUT=$P_EDGES make_join secret)
+      lname="$prefix $dot $c $P_LABEL"; body=${code#hstun-pair:}
+      line="hstun://$body#$(urlenc "$lname")"
+      if [ "$JSON" = 1 ]; then
+        [ "$first" = 1 ] || printf ','
+        printf '{"name":"%s","path":"%s","carrier":"%s","server":"%s","connect":"%s","tls":"%s","line":"%s"}' "$(json_esc "$lname")" "$P_ID" "$c" "$P_ADDR" "$P_EDGES" "$P_TLS" "$line"
+      else printf '%s\n' "$line"; fi
+      first=0; n=$((n + 1))
+    done
+  done
+  [ "$JSON" != 1 ] || printf ']}\n'
+  [ "$n" -gt 0 ] || die "no path and carrier matches (hstun-ctl path list shows what is defined)"
+  warn "these lines contain ${name}'s key: private, give them only to that person (or put them in the subscription with hsub user set-hstun)"
 }
 
 # ---------- failed installs and leftovers ----------
@@ -1420,7 +1589,11 @@ make_join() { # [secret]: prints the join string (everything the entry needs, se
   local host=${DOMAIN:-${PUBLIC_ADDR:-$(detect_addr)}} srv port=$PORT tls=system spki="" car=${CARRIER:-ws}
   [ "$MODE" = cloudflared ] && { port=443; car=chunk; }
   srv="$(bracket "$host"):$port"
-  if [ "$MODE" = direct ] && [ -z "$DOMAIN" ] || { [ "$MODE" = direct ] && [ -n "$SELF_SIGNED" ]; }; then tls=spki; spki=$(spki_of "$ETC/cert.pem"); fi
+  local forced_tls=""
+  if [ -n "${PATH_SRV:-}" ]; then srv=$PATH_SRV; car=${PATH_CAR:-$car}; forced_tls=${PATH_TLS:-}; fi # share paths: one line per public path and carrier
+  if [ "$forced_tls" = system ]; then :
+  elif [ "$forced_tls" = spki ]; then tls=spki; spki=$(spki_of "$ETC/cert.pem")
+  elif [ "$MODE" = direct ] && [ -z "$DOMAIN" ] || { [ "$MODE" = direct ] && [ -n "$SELF_SIGNED" ]; }; then tls=spki; spki=$(spki_of "$ETC/cert.pem"); fi
   local text kind=join
   text=$(printf 'server=%s\ncarrier=%s\nws_path=%s\nhttp_path=%s\ntls=%s\nspki=%s\n' "$srv" "$car" "$WS_PATH" "$HTTP_PATH" "$tls" "$spki")
   if [ "${1:-}" = secret ]; then
@@ -2753,7 +2926,7 @@ hstun installer/manager $INSTALLER_VERSION
   install.sh exit  [flags]            install the server side
   install.sh entry [flags]            install the client side
   install.sh adopt [--dry-run] [--unit U]   register hand-installed hstun units (writes one small file per instance, changes nothing else)
-  hstun-ctl status|test|doctor|logs|restart|edit|update|rollback|show-join|show-secret|backup|restore|user|scan-edges|watch|decoy|uninstall|clean|forget|version   (installed by the first run)
+  hstun-ctl status|test|doctor|logs|restart|edit|update|rollback|show-join|show-secret|backup|restore|user|path|scan-edges|watch|decoy|uninstall|clean|forget|version   (installed by the first run)
     test       end-to-end check of the tunnel         doctor [--clean]   checks of this host, certificate, DNS, firewall, then test
     edit       change settings, undone if the tunnel does not come back
     clean      remove leftovers of an install that stopped half-way (backs them up first)
@@ -2765,6 +2938,10 @@ hstun installer/manager $INSTALLER_VERSION
     user add NAME [--expires 30d|YYYY-MM-DD] [--mbit N] [--connect IP:443,...] | user list | user revoke NAME
                one key and pair code (and QR) per person for the device apps; revoking takes effect in seconds
                (also on an adopted exit: its server.toml gets targeted edits, checked and undone if anything fails)
+    user add NAME --lines | user lines NAME [--path P[,P]] [--carrier ws|http|chunk] [--label TEXT] [--json]
+               one hstun:// line per public path and carrier for one user, with the user's existing key (private; docs/share-paths.md)
+    path list | add ID HOST:PORT [--carriers ws,http,chunk] [--connect IP:PORT,...] [--tls system|spki] [--label TEXT] | remove ID | reset
+               the public paths of this exit (a CDN hostname, a second port, ...) that user lines lists; saved in install.conf, no restart
     watch [--fails N] [--quiet] | watch --enable | --disable | --status
                test every instance (the timer does it every 5 min); after N (3) failures in a row one warning in the
                journal (journalctl -t hstun-watch), one line when it recovers; the first install turns it on (--no-watch)
@@ -2802,9 +2979,21 @@ if [ "${1:-}" = __verify-release ] && [ "$TEST" = 1 ]; then # staging tests only
   shift; VERIFIED=""; verify_release "$@"; echo "verified${VERIFIED:+: $VERIFIED}"; exit 0
 fi
 CMD=""
+take_word() { # a word that is not a flag: the argument of the command before it
+  if { [ "$CMD" = backup ] || [ "$CMD" = restore ] || [ "$CMD" = pin ]; } && [ -z "$FILE" ]; then FILE=$1
+  elif [ "$CMD" = user ] && [ -z "$USER_SUB" ]; then USER_SUB=$1
+  elif [ "$CMD" = user ] && [ -z "$USER_LABEL" ]; then USER_LABEL=$1
+  elif [ "$CMD" = path ] && [ -z "$PATH_SUB" ]; then PATH_SUB=$1
+  elif [ "$CMD" = path ] && [ -z "$PATH_ID" ]; then PATH_ID=$1
+  elif [ "$CMD" = path ] && [ -z "$PATH_ADDR" ]; then PATH_ADDR=$1
+  elif [ "$CMD" = scan-edges ]; then SCAN_ARGS+=("$1")
+  elif [ "$CMD" = decoy ] && [ -z "$DECOY_SUB" ]; then DECOY_SUB=$1
+  else die "unknown argument: $1 (see: install.sh help)"; fi
+}
 while [ $# -gt 0 ]; do
   case "$1" in
     exit | entry | status | logs | restart | update | show-join | show-secret | uninstall | clean | adopt | forget | test | doctor | edit | rollback | backup | restore | rotate-secret | pin | user | scan-edges | watch | decoy | version | menu | help) CMD=$1 ;;
+    path) if [ -z "$CMD" ]; then CMD=path; else take_word "$1"; fi ;;
     install) ;;
     --name) NAME=$2; shift ;;
     --yes | -y) YES=1 ;;
@@ -2828,14 +3017,14 @@ while [ $# -gt 0 ]; do
     --public-addr) PUBLIC_ADDR=$2; shift ;;
     --join) JOIN=$2; shift ;;
     --server) SERVER=$2; shift ;;
-    --carrier) CARRIER=$2; shift ;;
+    --carrier) CARRIER=$2; LINE_CARRIER=$2; shift ;;
     --ws-path) WS_PATH=$2; shift ;;
     --http-path) HTTP_PATH=$2; shift ;;
     --secret-file) SECRET_FILE=$2; shift ;;
     --secret-from) SECRET_FROM=$2; shift ;;
     --tls-verify) TLS_VERIFY=$2; shift ;;
     --spki) SPKI=$2; shift ;;
-    --connect) CONNECT=$2; shift ;;
+    --connect) CONNECT=$2; ARG_CONNECT=$2; shift ;;
     --sni) SNI=$2; shift ;;
     --forward-listen) FORWARD_LISTEN=$2; shift ;;
     --forward-name) FORWARD_NAME=$2; shift ;;
@@ -2847,6 +3036,12 @@ while [ $# -gt 0 ]; do
     --tls-fragment) case "$2" in off | tcp) ;; record | both) die "--tls-fragment $2 broke a real path (the session came up, then no data moved); use tcp or off (record and both stay accepted in config files)" ;; *) die "--tls-fragment must be off or tcp" ;; esac
       TLS_FRAGMENT=$2; shift ;;
     --tries) SCAN_TRIES=$2; shift ;;
+    --carriers) PATH_CARS=$2; shift ;;
+    --tls) PATH_TLS=$2; shift ;;
+    --label) if [ "$CMD" = path ]; then PATH_LABEL=$2; else LABEL_ARG=$2; fi; shift ;;
+    --path) LINE_PATH=$2; shift ;;
+    --json) JSON=1 ;;
+    --lines) WITH_LINES=1 ;;
     --padding) PADDING=$2; shift ;;
     --min-protocol) MIN_PROTOCOL=$2; shift ;;
     --session-age) SESSION_AGE=$2; shift ;;
@@ -2883,12 +3078,7 @@ while [ $# -gt 0 ]; do
     --quiet) QUIET=1 ;;
     -f) FOLLOW=1 ;;
     -h | --help) CMD=help ;;
-    *) if { [ "$CMD" = backup ] || [ "$CMD" = restore ] || [ "$CMD" = pin ]; } && [ -z "$FILE" ]; then FILE=$1
-       elif [ "$CMD" = user ] && [ -z "$USER_SUB" ]; then USER_SUB=$1
-       elif [ "$CMD" = user ] && [ -z "$USER_LABEL" ]; then USER_LABEL=$1
-       elif [ "$CMD" = scan-edges ]; then SCAN_ARGS+=("$1")
-       elif [ "$CMD" = decoy ] && [ -z "$DECOY_SUB" ]; then DECOY_SUB=$1
-       else die "unknown argument: $1 (see: install.sh help)"; fi ;;
+    *) take_word "$1" ;;
   esac
   shift
 done
@@ -2907,6 +3097,7 @@ case "$CMD" in
   uninstall) cmd_uninstall ;;
   clean) cmd_clean ;;
   user) cmd_user ;;
+  path) cmd_path ;;
   adopt) cmd_adopt ;;
   forget) cmd_forget ;;
   test) cmd_test ;;
