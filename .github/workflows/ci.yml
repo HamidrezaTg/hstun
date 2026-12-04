@@ -73,7 +73,7 @@ jobs:
           HSTUN_CORE_VERSION=${GITHUB_SHA::7} scripts/build-aar.sh
           unzip -l android/androidApp/libs/hstun-core.aar | grep -E 'classes.jar|libgojni.so'
           cp android/androidApp/libs/hstun-core.aar .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: hstun-core-aar
           path: hstun-core.aar
@@ -83,7 +83,7 @@ jobs:
           gradle-version: '8.11.1'
       - name: Build the PTunnel app (debug, and an unsigned release to check minification)
         run: gradle -p android --no-daemon assembleDebug assembleRelease
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ptunnel-apk
           path: |
@@ -130,12 +130,12 @@ jobs:
         env:
           PTUNNEL_NATIVE: ${{ github.workspace }}/android/desktopApp/native/windows-x64
         run: gradle -p android --no-daemon -Pptunnel.desktopOnly=true :desktopApp:test :desktopApp:packageMsi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ptunnel-msi
           path: android/desktopApp/build/compose/binaries/main/msi/*.msi
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: ptunnel-screens
