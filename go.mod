@@ -7,7 +7,7 @@ require (
 	github.com/andybalholm/brotli v1.2.7
 	github.com/coder/websocket v1.8.15
 	github.com/hashicorp/yamux v0.1.2
-	github.com/klauspost/compress v1.20.2
+	github.com/klauspost/compress v1.20.5
 	github.com/refraction-networking/utls v1.8.3-0.20260301010127-aa6edf4b11af
 	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0
