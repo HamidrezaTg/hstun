@@ -10,7 +10,7 @@ require (
 	github.com/klauspost/compress v1.20.2
 	github.com/refraction-networking/utls v1.8.3-0.20260301010127-aa6edf4b11af
 	golang.org/x/net v0.63.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	golang.zx2c4.com/wireguard v0.0.0-20250521234502-f333402bd9cb
 	gvisor.dev/gvisor v0.0.0-20260914202337-72a26d4d63f4
 )
