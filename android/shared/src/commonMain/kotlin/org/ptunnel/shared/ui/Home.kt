@@ -59,7 +59,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
@@ -320,7 +324,15 @@ private fun StatusLine(phase: Phase, switchingTo: String?, error: String?, pingM
         Phase.STOPPING -> str("state_stopping")
         Phase.FAILED -> str("state_failed")
     }
+    val sc = LocalStatusColors.current
+    val dot = when (phase) {
+        Phase.CONNECTED -> sc.connected
+        Phase.STARTING, Phase.CONNECTING, Phase.STOPPING -> sc.connecting
+        Phase.FAILED -> MaterialTheme.colorScheme.error
+        Phase.STOPPED -> MaterialTheme.colorScheme.outlineVariant
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.padding(end = Space.s).size(10.dp).clip(CircleShape).background(dot))
         Text(
             if (phase == Phase.CONNECTED && pingMs != null) ltrPing(text, pingMs) else text,
             Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -390,11 +402,15 @@ private fun ConnectButton(phase: Phase, alive: Boolean, onClick: () -> Unit) {
     val fill by animateColorAsState(if (connected) target else colors.surfaceContainerHigh, tween(400), label = "fill")
     val glyph by animateColorAsState(if (connected) Color.White else target, tween(400), label = "glyph")
     val label = str(if (alive) "disconnect" else "connect")
+    // connected: a soft glow behind the button and a fill that is a little lighter at the top (static: nothing animates while connected)
+    val face = if (connected) Brush.verticalGradient(listOf(lerpColor(accent, Color.White, 0.22f), accent)) else SolidColor(fill)
     Box(Modifier.size(176.dp), contentAlignment = Alignment.Center) {
         if (connecting) Pulse(accent)
-        if (connected) Box(Modifier.size(164.dp).clip(CircleShape).background(accent.copy(alpha = 0.12f)))
+        if (connected) Box(Modifier.size(176.dp).background(Brush.radialGradient(listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.10f), Color.Transparent)), CircleShape))
         Box(
-            Modifier.size(136.dp).clip(CircleShape).background(fill).border(4.dp, accent, CircleShape)
+            Modifier.size(136.dp)
+                .then(if (connected) Modifier.shadow(10.dp, CircleShape, ambientColor = accent, spotColor = accent) else Modifier)
+                .clip(CircleShape).background(face).border(4.dp, accent, CircleShape)
                 .clickable(onClickLabel = label, role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) { PowerGlyph(glyph, Modifier.size(66.dp)) }
