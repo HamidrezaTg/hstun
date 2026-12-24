@@ -72,21 +72,23 @@ object PathRace {
      * Remembers, for the network the phone is on, the path of a multi-path server that stayed connected for [STABLE_MS]: it is tried
      * first at the next connect. Runs while the app is open.
      */
-    suspend fun watch(pf: Platform) = coroutineScope {
-        var timing: String? = null
-        var job: Job? = null
-        CoreState.status.collect { st ->
-            val id = if (st.phase == Phase.CONNECTED) st.profileId else null
-            if (id == timing) return@collect
-            job?.cancel()
-            timing = id
-            if (id == null) return@collect
-            job = launch {
-                delay(STABLE_MS)
-                val p = Store.profiles.value.firstOrNull { it.id == id } ?: return@launch
-                if (groupServers(Store.profiles.value).firstOrNull { it.key == p.groupKey }?.multi != true) return@launch
-                val net = NetworkId.current()
-                Settings.update { it.copy(bestPaths = remember(it.bestPaths, net, id, pf.nowMs())) }
+    suspend fun watch(pf: Platform) {
+        coroutineScope {
+            var timing: String? = null
+            var job: Job? = null
+            CoreState.status.collect { st ->
+                val id = if (st.phase == Phase.CONNECTED) st.profileId else null
+                if (id == timing) return@collect
+                job?.cancel()
+                timing = id
+                if (id == null) return@collect
+                job = launch {
+                    delay(STABLE_MS)
+                    val p = Store.profiles.value.firstOrNull { it.id == id } ?: return@launch
+                    if (groupServers(Store.profiles.value).firstOrNull { it.key == p.groupKey }?.multi != true) return@launch
+                    val net = NetworkId.current()
+                    Settings.update { it.copy(bestPaths = remember(it.bestPaths, net, id, pf.nowMs())) }
+                }
             }
         }
     }
