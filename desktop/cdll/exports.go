@@ -91,6 +91,13 @@ func ptn_latency(profile *C.char) *C.char { return out(desktop.Latency(in(profil
 //export ptn_speed_test
 func ptn_speed_test(profile *C.char) *C.char { return out(desktop.SpeedTest(in(profile))) }
 
+// ptn_race_paths: races the carrier handshakes of the profiles in a JSON array (blocking, up to about 25 s): {"winner", "racers"} or {"error"}.
+//
+//export ptn_race_paths
+func ptn_race_paths(profiles *C.char, staggerMs C.int) *C.char {
+	return out(desktop.RacePaths(in(profiles), int(staggerMs)))
+}
+
 //export ptn_speed_cancel
 func ptn_speed_cancel() { desktop.SpeedCancel() }
 

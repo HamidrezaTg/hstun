@@ -86,6 +86,7 @@ import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.Features
 import org.ptunnel.shared.data.Latencies
 import org.ptunnel.shared.data.Mode
+import org.ptunnel.shared.data.PathRace
 import org.ptunnel.shared.data.PoolTarget
 import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.Settings
@@ -146,6 +147,7 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl,
     val profile = usable.firstOrNull { it.id == selectedId } ?: usable.firstOrNull()
     val scope = rememberCoroutineScope()
     var sheet by remember { mutableStateOf<HomeSheet?>(null) }
+    var racing by remember { mutableStateOf(false) }
     val probe = LocalHomeProbe.current
 
     // A service that is gone cannot be connected, whatever the last phase said (Android may have killed it).
@@ -205,7 +207,25 @@ fun HomeScreen(modifier: Modifier, go: (Screen) -> Unit, control: TunnelControl,
                             return@Column
                         }
                         if (subs.isNotEmpty()) HomeSubCard(profile, subs, onOpen = { sheet = HomeSheet.SUBS })
-                        ConnectButton(phase, alive, onClick = { if (alive) control.stop() else control.start(profile) })
+                        ConnectButton(
+                            if (racing) Phase.CONNECTING else phase, alive,
+                            onClick = {
+                                if (alive) control.stop()
+                                else if (!racing) {
+                                    // a server with several paths: race the best ones and connect to the first that works
+                                    racing = true
+                                    scope.launch {
+                                        val p = try {
+                                            PathRace.pick(pf, profile, profiles)
+                                        } finally {
+                                            racing = false
+                                        }
+                                        if (p.id != profile.id) Store.select(p.id)
+                                        control.start(p)
+                                    }
+                                }
+                            },
+                        )
                         StatusLine(phase, status.switchingTo, status.error, pingMs, onInfo = { sheet = HomeSheet.DETAILS })
                         if (connected) LiveRow(pool)
                         extras(profile)

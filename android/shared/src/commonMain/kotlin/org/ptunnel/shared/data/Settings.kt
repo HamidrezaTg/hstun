@@ -66,6 +66,8 @@ data class AppSettings(
     val speedDataMb: Int = DEFAULT_SPEED_DATA_MB,
     /** A path the user picked by hand in a server with several paths (group key to profile id): the app never switches away from it by itself. */
     val pinnedPaths: Map<String, String> = emptyMap(),
+    /** The path that worked on each network (network id to path; see PathRace). The ids carry no address, name or secret. */
+    val bestPaths: Map<String, BestPath> = emptyMap(),
     /** The Cloudflare edge check of the paths that go through Cloudflare, every [cfScanHours] hours (0 = off, 24 or 48; see EdgeScan.kt). */
     val cfScanHours: Int = DEFAULT_CF_SCAN_HOURS,
     /** What is known about each path's Cloudflare edges, per network (network id to profile id to record). */
@@ -102,6 +104,7 @@ data class AppSettings(
         if (speedServers != DEFAULT_SPEED_SERVERS) put("speedServers", speedServers)
         if (speedDataMb != DEFAULT_SPEED_DATA_MB) put("speedDataMb", speedDataMb)
         if (pinnedPaths.isNotEmpty()) put("pinnedPaths", JsonObject(pinnedPaths.mapValues { JsonPrimitive(it.value) }))
+        if (bestPaths.isNotEmpty()) put("bestPaths", JsonObject(bestPaths.mapValues { (_, b) -> buildJsonObject { put("path", b.pathId); put("at", b.atMs) } }))
         if (cfScanHours != DEFAULT_CF_SCAN_HOURS) put("cfScanHours", cfScanHours)
         diagnostics?.let { put("diagnostics", it) }
         if (diag != DiagLedger()) put("diag", diag.toJson())
@@ -160,6 +163,9 @@ data class AppSettings(
                 pinnedPaths = o.obj("pinnedPaths")?.let { m ->
                     m.entries.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }?.let { k to it } }.toMap()
                 } ?: d.pinnedPaths,
+                bestPaths = o.obj("bestPaths")?.let { m ->
+                    m.entries.mapNotNull { (k, v) -> (v as? JsonObject)?.let { b -> b.str("path").takeIf { it.isNotEmpty() }?.let { id -> k to BestPath(id, b.long("at")) } } }.toMap()
+                } ?: d.bestPaths,
                 cfScanHours = if (o.containsKey("cfScanHours")) o.int("cfScanHours").takeIf { it in CF_SCAN_CHOICES } ?: d.cfScanHours else d.cfScanHours,
                 diagnostics = if (o.containsKey("diagnostics")) o.bool("diagnostics") else null,
                 diag = o.obj("diag")?.let { DiagLedger.fromJson(it) } ?: d.diag,

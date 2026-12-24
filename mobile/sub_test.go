@@ -112,3 +112,25 @@ func TestFetchSubDirectAndThroughTunnel(t *testing.T) {
 		check(js)
 	}
 }
+
+func TestFetchSubReturnsMirrors(t *testing.T) {
+	code := "hstun://" + strings.TrimPrefix(testPairCode(t), "hstun-pair:") + "#Paris"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("PTunnel-Mirrors", "https://m1.example.org/p/t, https://m2.example.org/p/t, http://plain.example.org/x")
+		fmt.Fprint(w, code+"\n")
+	}))
+	defer srv.Close()
+	js, err := fetchSubVia(context.Background(), nil, srv.URL+"/sub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r struct {
+		Mirrors []string `json:"mirrors"`
+	}
+	if err := json.Unmarshal([]byte(js), &r); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Mirrors) != 2 || r.Mirrors[0] != "https://m1.example.org/p/t" {
+		t.Fatalf("mirrors %v (only absolute https URLs are kept) in %s", r.Mirrors, js)
+	}
+}
