@@ -67,6 +67,12 @@ interface CoreApi {
     /** Asks [url] (a subscription's /asn) which network this is, directly and outside the tunnel: {"asn", "org", "cc"} or {"error"}. */
     fun asnLookup(url: String): JsonObject = errorObject("this core cannot look up the network")
 
+    /**
+     * Races the carrier handshakes of the profiles (a JSON array, best candidate first) and says which connects first (blocking, up to
+     * about 25 s): {"winner": index or -1, "racers": [{"i", "result", "connect_ms", "soak_ms", "err"}]} or {"error"}.
+     */
+    fun racePaths(profilesJson: String, staggerMs: Int): JsonObject = errorObject("this core cannot race paths")
+
     /** Ends the speed test that is running, so [speedTest] returns an error at once. Harmless when none runs. */
     fun speedCancel()
 }

@@ -131,6 +131,11 @@ func Latency(profileJSON string) string { return mobile.Latency(profileJSON, nil
 // SpeedTest is mobile.SpeedTest without a protector: JSON {"ok", "down_mbit", "up_mbit", "ms", "carrier"} or {"error"}.
 func SpeedTest(profileJSON string) string { return mobile.SpeedTest(profileJSON, nil) }
 
+// RacePaths is mobile.RacePaths without a protector: JSON {"winner", "racers": [...]} or {"error"}.
+func RacePaths(profilesJSON string, staggerMs int) string {
+	return mobile.RacePaths(profilesJSON, staggerMs, nil)
+}
+
 // SpeedCancel is mobile.SpeedCancel: ends the speed tests that are running.
 func SpeedCancel() { mobile.SpeedCancel() }
 
