@@ -76,8 +76,22 @@ object SubRefresher {
         try {
             val answer = withContext(pf.io) { runCatching { pf.core.fetchSub(sub.url) } }
             val now = pf.nowMs()
-            val result = answer.mapCatching { parseSubResult(it) }
+            var result = answer.mapCatching { parseSubResult(it) }
             result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            // the main address did not answer: the backup addresses the provider listed are tried in order (the same subscription)
+            var viaMirror = false
+            if (result.isFailure && result.exceptionOrNull() !is ForeignSubscriptionException) {
+                for (m in sub.mirrors) {
+                    val a = withContext(pf.io) { runCatching { pf.core.fetchSub(m) } }
+                    val rr = a.mapCatching { parseSubResult(it) }
+                    rr.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+                    if (rr.isSuccess) {
+                        result = rr
+                        viaMirror = true
+                        break
+                    }
+                }
+            }
             val r = result.getOrNull()
             if (r == null) {
                 val msg = result.exceptionOrNull()?.message?.ifBlank { null } ?: S.get("sub_err_unknown")
@@ -90,7 +104,7 @@ object SubRefresher {
                 Subs.update(id) { s -> s.withError(msg, now) }
                 return msg
             }
-            Subs.update(id) { it.withResult(r, now) }
+            Subs.update(id) { it.withResult(r, now, viaMirror) }
             return null
         } finally {
             Subs.setBusy(id, false)

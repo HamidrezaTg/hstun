@@ -40,6 +40,15 @@ Cloudflare, SOCKS5) are kept.
   copy, the live speed (down and up, updated every second, with a graph of the last minute), the data moved, "Test the path"); while connected one row with the live speed and the exit ("🇩🇪 Germany", looked up on a tap, or after every
   connect if turned on); the selected server (flag, name, "hstun · ws"; for a server with several paths its name and the path in use); and "Quick settings"
   (the mode; a change reconnects a running tunnel). The pool rows and cards are hidden in this version (`Features.POOL`, see "Pool mode in this version").
+- **Connect races the paths (a server with several paths):** the connect button does not try one path and then the next. It takes the best
+  three (`PathRace.candidates`: the saved order ranked by ping and speed, the path that worked on this network first, paths whose ping
+  failed left out while others passed; a pinned path is alone), and the core's `mobile.RacePaths` starts one carrier handshake plus one
+  echo for each, 250 ms apart (the next one at once when every earlier one failed). The first that passes wins and the others are closed
+  before the tunnel starts; with no winner the first candidate is started and the path failover takes over as before. A path that stayed
+  connected for 60 s is remembered for the network (`NetworkId`), at most 8 networks for 30 days (Settings `bestPaths`: ids only).
+- **Backup subscription URLs:** a response's `PTunnel-Mirrors` header (absolute https URLs, at most 5) is kept with the subscription
+  (encrypted like its URL). When the main URL does not answer, a refresh tries the mirrors in order; the main URL's answer stays the
+  authority for the list.
 - **Add (the "+" buttons):** one sheet takes a subscription URL (a confirm step shows its title and server count first), an hstun pair code or
   `hstun://` line, several lines at once, a base64 blob, a QR scan (Android),
   the clipboard, or a file (picture of a QR code or a text file). `parseAddInput` sorts the text; `addServers` adds the servers.

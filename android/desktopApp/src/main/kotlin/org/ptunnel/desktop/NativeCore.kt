@@ -25,6 +25,7 @@ interface CoreLib : Library {
     fun ptn_exit_ip(): Pointer
     fun ptn_latency(profile: String): Pointer
     fun ptn_speed_test(profile: String): Pointer
+    fun ptn_race_paths(profiles: String, staggerMs: Int): Pointer
     fun ptn_speed_cancel()
     fun ptn_exit_info(): Pointer
     fun ptn_exit_info_for(profile: String): Pointer

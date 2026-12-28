@@ -10,7 +10,16 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 curl -fsSL -o "$tmp/wintun.zip" "https://www.wintun.net/builds/wintun-$ver.zip"
 echo "$sum  $tmp/wintun.zip" | sha256sum -c -
-(cd "$tmp" && unzip -q wintun.zip)
+# unzip is not on every runner (windows-latest's Git Bash lost it): fall back to python, 7z or Windows' own tar
+extract() {
+  if command -v unzip >/dev/null 2>&1; then unzip -q "$1"
+  elif command -v python3 >/dev/null 2>&1; then python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(".")' "$1"
+  elif command -v python >/dev/null 2>&1; then python -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(".")' "$1"
+  elif command -v 7z >/dev/null 2>&1; then 7z x -y "$1" >/dev/null
+  else tar -xf "$1"
+  fi
+}
+(cd "$tmp" && extract wintun.zip)
 mkdir -p "$dir"
 cp "$tmp/wintun/bin/amd64/wintun.dll" "$dir/wintun.dll"
 cp "$tmp/wintun/LICENSE.txt" "$dir/wintun-LICENSE.txt"

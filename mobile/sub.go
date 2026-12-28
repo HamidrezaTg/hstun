@@ -28,13 +28,15 @@ type subResultJSON struct {
 	SupportURL string         `json:"support_url"`
 	WebPageURL string         `json:"web_page_url"`
 	Report     bool           `json:"report"`
+	// Mirrors are the backup addresses the response listed (header "PTunnel-Mirrors"); they are secrets like the main URL.
+	Mirrors []string `json:"mirrors,omitempty"`
 }
 
 // FetchSub downloads a subscription (see package sub) and returns it as JSON:
 //
 //	{"entries": [{"kind": "hstun", "raw", "name", "group", "key"}], "skipped": 0,
 //	 "title": "", "interval_s": 0, "userinfo": {"upload","download","total","expire"} | null,
-//	 "support_url": "", "web_page_url": "", "report": false}   (report: the response had the header "PTunnel-Report: 1")
+//	 "support_url": "", "web_page_url": "", "report": false, "mirrors": []}   (report: the response had the header "PTunnel-Report: 1"; mirrors: its "PTunnel-Mirrors" backup addresses)
 //
 // "group" is the same for the lines that reach the same exit as the same user (paths of one server). A subscription
 // with any entry that is not an hstun line or pair code (vless://, vmess://, JSON configs, ...) is refused: the answer
@@ -80,7 +82,7 @@ func fetchSubVia(ctx context.Context, dial func(context.Context, string) (net.Co
 		return "", err
 	}
 	out := subResultJSON{Entries: make([]subEntryJSON, 0, len(r.Entries)), Skipped: r.Skipped, Foreign: r.Foreign, Title: r.Title,
-		IntervalS: int64(r.Interval.Seconds()), Userinfo: r.Userinfo, SupportURL: r.SupportURL, WebPageURL: r.WebPageURL, Report: r.Report}
+		IntervalS: int64(r.Interval.Seconds()), Userinfo: r.Userinfo, SupportURL: r.SupportURL, WebPageURL: r.WebPageURL, Report: r.Report, Mirrors: r.Mirrors}
 	for _, e := range r.Entries {
 		out.Entries = append(out.Entries, subEntryJSON(e))
 	}

@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.put
@@ -38,6 +39,8 @@ data class Subscription(
     val report: Boolean = false,
     /** The last try to send it a report (wall clock; a failed one counts: the next try is a day later). */
     val lastReportMs: Long = 0,
+    /** Backup addresses of the same subscription (header "PTunnel-Mirrors"), tried when the main URL does not answer. Secrets like [url]. */
+    val mirrors: List<String> = emptyList(),
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("id", id); put("url", url); put("title", title); put("intervalHours", intervalHours)
@@ -46,6 +49,7 @@ data class Subscription(
         put("autoUpdate", autoUpdate)
         if (report) put("report", true)
         if (lastReportMs != 0L) put("lastReportMs", lastReportMs)
+        if (mirrors.isNotEmpty()) put("mirrors", JsonArray(mirrors.map { JsonPrimitive(it) }))
     }
 
     companion object {
@@ -67,6 +71,7 @@ data class Subscription(
             autoUpdate = if (o.containsKey("autoUpdate")) o.bool("autoUpdate") else true,
             report = o.bool("report"),
             lastReportMs = o.long("lastReportMs"),
+            mirrors = o.array("mirrors")?.let { a -> List(a.size) { a.strAt(it) }.filter { it.isNotEmpty() } } ?: emptyList(),
         )
     }
 }
@@ -88,6 +93,8 @@ data class SubResult(
     val userinfo: SubUserinfo? = null,
     /** The response carried "PTunnel-Report: 1". */
     val report: Boolean = false,
+    /** The response's "PTunnel-Mirrors" backup addresses (absolute https URLs). */
+    val mirrors: List<String> = emptyList(),
 )
 
 /** A subscription with links PTunnel cannot use (vless://, vmess://, JSON configs, ...) is refused as a whole. */
@@ -110,11 +117,14 @@ fun parseSubResult(o: JsonObject): SubResult {
         intervalS = o.long("interval_s"),
         userinfo = u?.let { SubUserinfo(it.long("upload"), it.long("download"), it.long("total"), it.long("expire")) },
         report = o.bool("report"),
+        mirrors = o.array("mirrors")?.let { a -> List(a.size) { a.strAt(it) }.filter { it.isNotEmpty() } } ?: emptyList(),
     )
 }
 
 /** The subscription after a good refresh. A provider's interval replaces ours (rounded up to whole hours, 1 h to a week). */
-fun Subscription.withResult(r: SubResult, nowMs: Long): Subscription = copy(
+fun Subscription.withResult(r: SubResult, nowMs: Long, viaMirror: Boolean = false): Subscription = copy(
+    // the main URL's answer is the authority for the mirrors (no header = none); a mirror's answer only replaces them when it lists some
+    mirrors = if (viaMirror && r.mirrors.isEmpty()) mirrors else r.mirrors,
     title = r.title.ifBlank { title },
     intervalHours = if (r.intervalS > 0) ((r.intervalS + 3599) / 3600).coerceIn(1, Subscription.MAX_INTERVAL_HOURS.toLong()).toInt() else intervalHours,
     lastUpdateMs = nowMs, lastTryMs = nowMs, lastError = "", report = r.report,

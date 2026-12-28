@@ -12,9 +12,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.Gavel
-import androidx.compose.material.icons.filled.Code
+import org.ptunnel.shared.ui.icons.BugReport
+import org.ptunnel.shared.ui.icons.Gavel
+import org.ptunnel.shared.ui.icons.Code
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable

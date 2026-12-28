@@ -47,6 +47,9 @@ object DesktopCore : CoreApi {
     override fun speedTest(profileJson: String): JsonObject =
         runCatching { requireObject(s(lib.ptn_speed_test(profileJson))) }.getOrElse { errorObject(it.message) }
 
+    override fun racePaths(profilesJson: String, staggerMs: Int): JsonObject =
+        runCatching { requireObject(s(lib.ptn_race_paths(profilesJson, staggerMs))) }.getOrElse { errorObject(it.message) }
+
     override fun exitInfoFor(profileJson: String): JsonObject =
         runCatching { requireObject(s(lib.ptn_exit_info_for(profileJson))) }.getOrElse { errorObject(it.message) }
 

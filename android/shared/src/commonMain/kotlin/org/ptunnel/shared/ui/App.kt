@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Dns
+import org.ptunnel.shared.ui.icons.Dns
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
@@ -38,6 +38,7 @@ import org.ptunnel.shared.core.Switcher
 import org.ptunnel.shared.core.TunnelControl
 import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.EdgeScanner
+import org.ptunnel.shared.data.PathRace
 import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.Settings
 import org.ptunnel.shared.data.Store
@@ -144,6 +145,8 @@ fun PTunnelApp(screen: Screen, go: (Screen) -> Unit, onBack: () -> Unit, slots: 
     LaunchedEffect(Unit) { pf.updates?.let { Updates.checkIfDue(it, pf.io, pf.appVersion) } }
     // the Cloudflare edge check of the paths that go through Cloudflare (Settings > Advanced), while the app is open
     LaunchedEffect(Unit) { EdgeScanner.run(pf) }
+    // the path of a server with several paths that stayed connected is remembered for the network (see PathRace)
+    LaunchedEffect(Unit) { PathRace.watch(pf) }
     // subscriptions whose interval is over (Android also has a background job; the desktop a timer, see Main.kt)
     LaunchedEffect(Unit) { SubRefresher.refreshDue(pf) }
     // picking another profile while connected reconnects to it (Store.choose)
