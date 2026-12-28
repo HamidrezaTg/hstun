@@ -1,0 +1,1 @@
+Connect now races the best paths of a server with several paths and uses the first that works, and remembers which path worked on each network. Backup subscription URLs: if the provider's main address is blocked, the app tries the backups it listed. The QR scanner follows the phone's orientation. A smaller Windows installer and a livelier connect button.
