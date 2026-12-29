@@ -24,6 +24,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import kotlinx.coroutines.launch
 import org.ptunnel.shared.core.LocalPlatform
+import org.ptunnel.shared.core.S
 import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.data.SubRefresher
@@ -81,8 +82,8 @@ fun SubDetailsDialog(s: Subscription, onDismiss: () -> Unit) {
                 val newName = name.trim()
                 val changed = url != s.url
                 val bad = when {
-                    changed && !isSubUrl(url) -> str("sub_err_url")
-                    changed && Subs.subs.value.any { it.id != s.id && it.url == url } -> str("sub_err_duplicate")
+                    changed && !isSubUrl(url) -> S.get("sub_err_url")
+                    changed && Subs.subs.value.any { it.id != s.id && it.url == url } -> S.get("sub_err_duplicate")
                     else -> null
                 }
                 if (bad != null) {

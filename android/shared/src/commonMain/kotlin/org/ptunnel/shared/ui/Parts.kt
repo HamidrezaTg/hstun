@@ -224,6 +224,7 @@ fun PingText(r: LatencyResult?) {
 }
 
 /** Why a ping failed, in a few words: the two common causes in plain language, else the core's own text (cut short). */
+@Composable
 fun pingFailReason(error: String): String {
     val e = error.lowercase()
     return when {
