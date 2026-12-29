@@ -1,0 +1,1 @@
+Choose the country whose sites go direct (Iran, China, Russia and more), instead of an Iran-only switch. Edit a server's every field, rename a subscription and see or change its address. Servers from a subscription get their country flag after a refresh. A failed ping says why. Share uses the hstun:// line only.
