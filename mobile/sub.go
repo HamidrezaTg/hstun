@@ -28,6 +28,9 @@ type subResultJSON struct {
 	SupportURL string         `json:"support_url"`
 	WebPageURL string         `json:"web_page_url"`
 	Report     bool           `json:"report"`
+	// Announce is the provider's message (header "Announce"), AnnounceURL the page it points to.
+	Announce    string `json:"announce,omitempty"`
+	AnnounceURL string `json:"announce_url,omitempty"`
 	// Mirrors are the backup addresses the response listed (header "PTunnel-Mirrors"); they are secrets like the main URL.
 	Mirrors []string `json:"mirrors,omitempty"`
 }
@@ -82,7 +85,8 @@ func fetchSubVia(ctx context.Context, dial func(context.Context, string) (net.Co
 		return "", err
 	}
 	out := subResultJSON{Entries: make([]subEntryJSON, 0, len(r.Entries)), Skipped: r.Skipped, Foreign: r.Foreign, Title: r.Title,
-		IntervalS: int64(r.Interval.Seconds()), Userinfo: r.Userinfo, SupportURL: r.SupportURL, WebPageURL: r.WebPageURL, Report: r.Report, Mirrors: r.Mirrors}
+		IntervalS: int64(r.Interval.Seconds()), Userinfo: r.Userinfo, SupportURL: r.SupportURL, WebPageURL: r.WebPageURL, Report: r.Report, Mirrors: r.Mirrors,
+		Announce: r.Announce, AnnounceURL: r.AnnounceURL}
 	for _, e := range r.Entries {
 		out.Entries = append(out.Entries, subEntryJSON(e))
 	}

@@ -30,7 +30,7 @@ func Start(profileJSON string, tunFd int, prot Protector) error {
 	var open tunOpener
 	if tunFd >= 0 {
 		open = func(p *profile, up upstream, log *slog.Logger) (closer, func() map[string]int64, error) {
-			return startTUN(tunFd, p, up, log)
+			return startTUN(tunFd, p, up, log, prot)
 		}
 	}
 	return start(profileJSON, open, prot)

@@ -70,6 +70,14 @@ type Config struct {
 	// server first and then to the peer from the same port. Every UDP association
 	// is opened in the background, realtime or not (see udpAsync).
 	IsRealtime func(dst proto.UDPDest) bool
+	// Direct says an address is to be reached outside the tunnel (the app's "Iranian sites direct" switch); nil = none is.
+	// With DialDirect it routes TCP; with DirectName and DirectDNS it also routes the DNS queries of such names, and
+	// the addresses their answers carry are direct for a while too (a site on a CDN address is still reached direct).
+	Direct     func(ip netip.Addr) bool
+	DialDirect func(ctx context.Context, addr string) (net.Conn, error)
+	DirectName func(name string) bool
+	// DirectDNS answers one DNS query (wire format) outside the tunnel.
+	DirectDNS func(ctx context.Context, query []byte) ([]byte, error)
 	// DNSServer is the resolver ("ip:port") DNS queries go to when they go as UDP.
 	DNSServer string
 	// AllowQUIC carries UDP 443 when the exit carries UDP; false (the default)
@@ -90,6 +98,8 @@ type Stats struct {
 	DNSOverUDP, QUICBlocked, UDPFlows atomic.Int64
 	// UDPRealtime counts the UDP flows opened as realtime (calls).
 	UDPRealtime atomic.Int64
+	// TCPDirect counts the connections that went outside the tunnel; DNSDirect the queries answered outside it.
+	TCPDirect, DNSDirect atomic.Int64
 }
 
 // Stack is a running netstack bound to one TUN device.
@@ -102,6 +112,9 @@ type Stack struct {
 	Stats Stats
 
 	pending chan struct{} // one token per UDP association being opened (maxPendingUDP)
+
+	dirMu  sync.Mutex
+	dirIPs map[netip.Addr]time.Time // addresses a direct name resolved to, until
 
 	rtMu  sync.Mutex
 	rtSrc map[netip.AddrPort]time.Time // app sockets with a realtime flow, until
@@ -201,10 +214,15 @@ func (t *Stack) tcp(r *tcp.ForwarderRequest) {
 		return
 	}
 	dst := net.JoinHostPort(id.LocalAddress.String(), strconv.Itoa(int(id.LocalPort)))
+	dial := t.cfg.DialTCP
+	if t.cfg.DialDirect != nil && t.isDirect(netip.AddrFrom4(id.LocalAddress.As4())) {
+		dial = t.cfg.DialDirect
+		t.Stats.TCPDirect.Add(1)
+	}
 	// Open the tunnel stream before accepting the app's connection: a target
 	// the exit cannot reach then looks like a refused connection to the app.
 	dctx, cancel := context.WithTimeout(t.ctx, 25*time.Second)
-	up, err := t.cfg.DialTCP(dctx, dst)
+	up, err := dial(dctx, dst)
 	cancel()
 	if err != nil {
 		t.Stats.TCPFailed.Add(1)
@@ -412,6 +430,25 @@ func (t *Stack) serveDNS(c *gonet.UDPConn) {
 		}
 		q := append([]byte(nil), buf[:n]...)
 		t.Stats.DNSQueries.Add(1)
+		if t.cfg.DirectDNS != nil && t.cfg.DirectName != nil && t.cfg.DirectName(queryName(q)) {
+			inflight.Add(1)
+			go func() {
+				defer inflight.Done()
+				ctx, cancel := context.WithTimeout(t.ctx, 6*time.Second)
+				defer cancel()
+				ans, err := t.cfg.DirectDNS(ctx, q)
+				if err != nil {
+					t.Stats.DNSFailed.Add(1)
+					return
+				}
+				t.Stats.DNSDirect.Add(1)
+				t.markDirect(ans)
+				wmu.Lock()
+				_, _ = c.Write(ans)
+				wmu.Unlock()
+			}()
+			continue
+		}
 		if srv, ok := t.dnsServer(); ok && len(q) >= 12 {
 			if as == nil || isDone(as) {
 				octx, cancel := context.WithTimeout(t.ctx, 10*time.Second)
@@ -447,6 +484,54 @@ func (t *Stack) serveDNS(c *gonet.UDPConn) {
 			_, _ = c.Write(ans)
 			wmu.Unlock()
 		}()
+	}
+}
+
+// directTTL is how long the addresses a direct name resolved to stay direct (at most; the answer's own TTL if shorter).
+const directTTL, directMax = 10 * time.Minute, 2048
+
+// isDirect says whether TCP to ip goes outside the tunnel.
+func (t *Stack) isDirect(ip netip.Addr) bool {
+	if t.cfg.Direct != nil && t.cfg.Direct(ip) {
+		return true
+	}
+	t.dirMu.Lock()
+	defer t.dirMu.Unlock()
+	until, ok := t.dirIPs[ip]
+	return ok && time.Now().Before(until)
+}
+
+// markDirect remembers the IPv4 addresses a direct name's answer carries.
+func (t *Stack) markDirect(ans []byte) {
+	ips, ttl := answerIPv4s(ans)
+	if len(ips) == 0 {
+		return
+	}
+	d := time.Duration(ttl) * time.Second
+	if d <= 0 || d > directTTL {
+		d = directTTL
+	}
+	if d < time.Minute {
+		d = time.Minute
+	}
+	now := time.Now()
+	t.dirMu.Lock()
+	defer t.dirMu.Unlock()
+	if t.dirIPs == nil {
+		t.dirIPs = map[netip.Addr]time.Time{}
+	}
+	if len(t.dirIPs) >= directMax {
+		for k, u := range t.dirIPs {
+			if now.After(u) {
+				delete(t.dirIPs, k)
+			}
+		}
+		if len(t.dirIPs) >= directMax {
+			return
+		}
+	}
+	for _, ip := range ips {
+		t.dirIPs[ip] = now.Add(d)
 	}
 }
 

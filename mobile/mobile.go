@@ -72,6 +72,10 @@ type profile struct {
 	MTU          int      `json:"mtu"`
 	UDP          string   `json:"udp"`
 	QUIC         string   `json:"quic"`
+	// Bypass "ir" sends connections to Iranian addresses, and the DNS queries of .ir names, outside the tunnel (VPN mode).
+	// DirectDNS ("ip:53", optional) is the resolver for those queries; empty = the bootstrap resolvers.
+	Bypass    string `json:"bypass"`
+	DirectDNS string `json:"direct_dns"`
 	// MinProtocol (optional, 2 or 3): 3 never falls back to the legacy handshake.
 	MinProtocol int `json:"min_protocol"`
 	// SpeedBytes (SpeedTest) caps the data of the whole test, both directions together; 0 = 4 MB per direction.

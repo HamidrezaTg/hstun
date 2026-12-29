@@ -82,6 +82,9 @@ type Result struct {
 	Userinfo   *Userinfo
 	SupportURL string
 	WebPageURL string
+	// Announce is a short message from the provider (header "Announce": plain text or "base64:<utf-8>", like Hiddify's), at most
+	// MaxAnnounce characters, control characters removed; AnnounceURL ("Announce-Url", https or http) is a page it points to.
+	Announce, AnnounceURL string
 	// Report is true when the response carried the header "PTunnel-Report: 1": the subscription's server takes diagnostics reports
 	// at <subscription URL>/report and answers /asn (see the app's diagnostics).
 	Report bool
@@ -96,6 +99,8 @@ const (
 	MaxMirrors = 5
 	// MaxMirrorLen is the longest mirror URL accepted.
 	MaxMirrorLen = 2048
+	// MaxAnnounce is the longest announcement kept, in characters.
+	MaxAnnounce = 280
 )
 
 // ErrNoEntries is returned when a body holds no usable server. An app should
@@ -348,6 +353,10 @@ func applyHeaders(res *Result, h http.Header) {
 	res.Userinfo = parseUserinfo(h.Get("Subscription-Userinfo"))
 	res.SupportURL = webURL(h.Get("Support-Url"))
 	res.WebPageURL = webURL(h.Get("Profile-Web-Page-Url"))
+	res.Announce = cleanAnnounce(decodeTitle(h.Get("Announce")))
+	if res.Announce != "" {
+		res.AnnounceURL = webURL(h.Get("Announce-Url"))
+	}
 	res.Report = strings.TrimSpace(h.Get("PTunnel-Report")) == "1"
 	res.Mirrors = ParseMirrors(h.Values("PTunnel-Mirrors"))
 }
@@ -380,6 +389,25 @@ func webURL(s string) string {
 		return s
 	}
 	return ""
+}
+
+// cleanAnnounce drops control characters (a line break becomes a space) and cuts the text at MaxAnnounce characters.
+func cleanAnnounce(s string) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range s {
+		if r == '\n' || r == '\r' || r == '\t' {
+			r = ' '
+		}
+		if r < ' ' || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == 0x202e || r == 0x2066 || r == 0x2067 || r == 0x2068 || r == 0x2069 || r == 0x202a || r == 0x202b || r == 0x202c || r == 0x202d {
+			continue // control and bidi-override characters
+		}
+		if n++; n > MaxAnnounce {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func decodeTitle(s string) string {

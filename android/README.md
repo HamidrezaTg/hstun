@@ -148,6 +148,21 @@ Code: `shared/.../data/Pool.kt` (targets, groups, the pool JSON, `connectJson` w
 connect with, `ExitFinder`), `shared/.../core/PoolState.kt` (the core's pool figures), `shared/.../ui/PoolUi.kt`; tests `PoolTest`
 and `PoolRenderTest` in `desktopApp`.
 
+## Iranian sites direct, announcements, ping after refresh, share the app
+- **Iranian sites direct** (Settings > Connection, VPN mode, off by default; core profile field `bypass = "ir"`): TCP to an address
+  registered to Iran goes out of the physical network instead of the tunnel, and so do the DNS queries of `.ir` names (answered by the
+  bootstrap resolvers, or `direct_dns`); the addresses such an answer carries are direct for a few minutes too, so a site on a CDN
+  address is still reached from your own line. Banks and local services then see your real address and run at full speed. The list
+  is `internal/geo/iran_ipv4.txt` (the RIPE NCC delegation file; `scripts/gen-iran-ranges.sh` rebuilds it). UDP, IPv6 and proxy mode
+  are not covered. Turn it on while you are in Iran; abroad the Iranian sites may refuse your address.
+- **Announcement:** a subscription response may carry `Announce: base64:<text>` (or plain text, at most 280 characters) and
+  `Announce-Url`; the home screen shows it under the subscription's name and a tap opens the page. hsub sets it with `announce` and
+  `announce_url` in its config.
+- **Ping after refresh** (Settings > Advanced, on by default): when a refresh brings servers without a ping result, they are
+  pinged in the background (four at a time; no data, no tunnel) so the list can be sorted by ping at once.
+- **Share the app** (Android, About): the installed APK goes to the share sheet (Bluetooth, a messenger, nearby share) through a
+  FileProvider on `cache/apk`, for when stores and downloads do not work. A phone with another CPU needs the universal APK.
+
 ## Several paths to one server
 
 A subscription can list the same server and user several times, each line a **path**: another carrier (ws, http, chunk), another server

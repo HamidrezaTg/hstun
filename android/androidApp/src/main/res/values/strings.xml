@@ -204,6 +204,12 @@
     <string name="update_hint_page">The check asks github.com for the newest release (through the tunnel when it is connected) and sends nothing else. The browser downloads the update and Android installs it; Android refuses an update signed with another key.</string>
     <string name="allow_screenshots">Allow screenshots</string>
     <string name="allow_screenshots_hint">Off: screenshots and the Recents preview are blocked on the screens that show a pair code. On: allowed everywhere; a screenshot of those screens contains your key.</string>
+    <string name="bypass_iran">Iranian sites direct</string>
+    <string name="bypass_iran_hint">Connections to Iranian addresses and the DNS lookups of .ir names do not use the tunnel: banks and local services see your own address and run faster. Use it while you are in Iran. VPN mode only.</string>
+    <string name="auto_ping">Ping after a refresh</string>
+    <string name="auto_ping_hint">After a subscription brings new servers, ping them in the background so the list can be sorted at once. A ping uses no data and no tunnel.</string>
+    <string name="share_app">Share the app</string>
+    <string name="share_app_hint">Send this app to another phone (Bluetooth, a messenger, nearby share), for when stores and downloads do not work. It sends the installed file.</string>
     <string name="subscriptions">Subscriptions</string>
     <string name="sub_add">Add subscription</string>
     <string name="sub_add_confirm">Add</string>

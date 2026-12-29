@@ -54,6 +54,10 @@ data class AppSettings(
      */
     val mode: Mode = Mode.VPN,
     val modeChosen: Boolean = false,
+    /** VPN mode: connections to Iranian addresses and the DNS queries of .ir names go outside the tunnel (the core's `bypass = "ir"`). */
+    val bypassIran: Boolean = false,
+    /** After a subscription refresh brought servers, ping the ones without a result (cheap: no data, no tunnel), so the list can be sorted at once. */
+    val autoPing: Boolean = true,
     /** Proxy mode's SOCKS5 port; 0 = a random one at every connect. */
     val proxyPort: Int = 0,
     /** Proxy mode: ask for a username and password (new at every connect). */
@@ -94,6 +98,8 @@ data class AppSettings(
         put("speeds", JsonObject(speeds.filterValues { it.ok }.mapValues { (_, r) -> r.toJson() }))
         // only when used, so the settings of an app that never used pools stay exactly as they were
         if (poolMode) put("poolMode", true)
+        if (bypassIran) put("bypassIran", true)
+        if (!autoPing) put("autoPing", false)
         if (poolHot != 2) put("poolHot", poolHot)
         if (poolTarget.isNotEmpty()) put("poolTarget", poolTarget)
         if (exits.isNotEmpty()) put("exits", JsonObject(exits.mapValues { (_, r) -> r.toJson() }))
@@ -147,6 +153,8 @@ data class AppSettings(
                     m.entries.mapNotNull { (id, v) -> (v as? JsonObject)?.let { SpeedResult.fromJson(it) }?.takeIf { it.ok }?.let { id to it } }.toMap()
                 } ?: d.speeds,
                 poolMode = flag("poolMode", d.poolMode),
+                bypassIran = flag("bypassIran", d.bypassIran),
+                autoPing = flag("autoPing", d.autoPing),
                 poolHot = if (o.containsKey("poolHot")) o.int("poolHot").coerceIn(1, 4) else d.poolHot,
                 poolTarget = o.str("poolTarget"),
                 exits = o.obj("exits")?.let { m ->

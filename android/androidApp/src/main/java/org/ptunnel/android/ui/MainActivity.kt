@@ -132,6 +132,18 @@ class MainActivity : ComponentActivity() {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
                 startActivity(Intent.createChooser(send, null))
             },
+            shareApp = {
+                runCatching {
+                    // the installed APK itself: a copy in the cache, handed out through the app's FileProvider for the share sheet
+                    val dir = java.io.File(cacheDir, "apk").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+                    val out = java.io.File(dir, "PTunnel.apk")
+                    java.io.File(applicationInfo.sourceDir).copyTo(out, overwrite = true)
+                    val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.share", out)
+                    val send = Intent(Intent.ACTION_SEND).setType("application/vnd.android.package-archive")
+                        .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    startActivity(Intent.createChooser(send, null))
+                }
+            },
             openUrl = { url -> runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } },
             // F-Droid forbids self-updating apps: no updater in that build
             updates = if (AndroidUpdates.enabled(this)) AndroidUpdates(this) else null,

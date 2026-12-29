@@ -41,6 +41,9 @@ data class Subscription(
     val lastReportMs: Long = 0,
     /** Backup addresses of the same subscription (header "PTunnel-Mirrors"), tried when the main URL does not answer. Secrets like [url]. */
     val mirrors: List<String> = emptyList(),
+    /** The provider's message (header "Announce") and the page it points to ("Announce-Url"); empty = none. Shown on the home screen. */
+    val announce: String = "",
+    val announceUrl: String = "",
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("id", id); put("url", url); put("title", title); put("intervalHours", intervalHours)
@@ -50,6 +53,8 @@ data class Subscription(
         if (report) put("report", true)
         if (lastReportMs != 0L) put("lastReportMs", lastReportMs)
         if (mirrors.isNotEmpty()) put("mirrors", JsonArray(mirrors.map { JsonPrimitive(it) }))
+        if (announce.isNotEmpty()) put("announce", announce)
+        if (announceUrl.isNotEmpty()) put("announceUrl", announceUrl)
     }
 
     companion object {
@@ -72,6 +77,8 @@ data class Subscription(
             report = o.bool("report"),
             lastReportMs = o.long("lastReportMs"),
             mirrors = o.array("mirrors")?.let { a -> List(a.size) { a.strAt(it) }.filter { it.isNotEmpty() } } ?: emptyList(),
+            announce = o.str("announce"),
+            announceUrl = o.str("announceUrl"),
         )
     }
 }
@@ -95,6 +102,9 @@ data class SubResult(
     val report: Boolean = false,
     /** The response's "PTunnel-Mirrors" backup addresses (absolute https URLs). */
     val mirrors: List<String> = emptyList(),
+    /** The response's "Announce" message and "Announce-Url" page. */
+    val announce: String = "",
+    val announceUrl: String = "",
 )
 
 /** A subscription with links PTunnel cannot use (vless://, vmess://, JSON configs, ...) is refused as a whole. */
@@ -118,6 +128,8 @@ fun parseSubResult(o: JsonObject): SubResult {
         userinfo = u?.let { SubUserinfo(it.long("upload"), it.long("download"), it.long("total"), it.long("expire")) },
         report = o.bool("report"),
         mirrors = o.array("mirrors")?.let { a -> List(a.size) { a.strAt(it) }.filter { it.isNotEmpty() } } ?: emptyList(),
+        announce = o.str("announce"),
+        announceUrl = o.str("announce_url"),
     )
 }
 
@@ -126,6 +138,8 @@ fun Subscription.withResult(r: SubResult, nowMs: Long, viaMirror: Boolean = fals
     // the main URL's answer is the authority for the mirrors (no header = none); a mirror's answer only replaces them when it lists some
     mirrors = if (viaMirror && r.mirrors.isEmpty()) mirrors else r.mirrors,
     title = r.title.ifBlank { title },
+    // no header = no message: the provider took it down
+    announce = r.announce, announceUrl = r.announceUrl,
     intervalHours = if (r.intervalS > 0) ((r.intervalS + 3599) / 3600).coerceIn(1, Subscription.MAX_INTERVAL_HOURS.toLong()).toInt() else intervalHours,
     lastUpdateMs = nowMs, lastTryMs = nowMs, lastError = "", report = r.report,
     upload = r.userinfo?.upload ?: 0, download = r.userinfo?.download ?: 0, total = r.userinfo?.total ?: 0, expire = r.userinfo?.expire ?: 0,

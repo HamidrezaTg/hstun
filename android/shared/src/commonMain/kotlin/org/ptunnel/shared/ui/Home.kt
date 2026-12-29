@@ -66,6 +66,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -302,6 +303,15 @@ private fun HomeSubCard(profile: Profile, subs: List<Subscription>, onOpen: () -
                         Text(str("pool_servers_count", n), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         if (sub != null) subExpiry(sub)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
                     }
+                }
+                if (sub != null && sub.announce.isNotEmpty()) {
+                    val uri = LocalUriHandler.current
+                    val link = sub.announceUrl.takeIf { it.isNotEmpty() }
+                    Text(
+                        sub.announce, Modifier.fillMaxWidth().then(if (link != null) Modifier.clickable(role = Role.Button) { runCatching { uri.openUri(link) } } else Modifier),
+                        style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        color = if (link != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
                 }
             }
             if (sub != null) {
