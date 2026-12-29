@@ -347,4 +347,9 @@
     <string name="details_raw_locked">أظهر المفاتيح أولاً: الملف الخام يحتوي المفتاح.</string>
     <string name="ping_err_timeout">لا رد في الوقت المحدد. قد تحظر هذه الشبكة المنفذ.</string>
     <string name="ping_err_refused">رفض الخادم الاتصال.</string>
+    <string name="lang_tag">ar</string>
+    <string name="speed_upload">قياس الرفع أيضًا</string>
+    <string name="speed_upload_hint">يقيس اختبار السرعة التنزيل ثم الرفع. أوقفه لقياس التنزيل فقط: يذهب كامل حد البيانات إلى التنزيل ويصبح الاختبار أقصر.</string>
+    <string name="direct_region_proxy">مواقع بلد واحد مباشرة (وضع VPN فقط)</string>
+    <string name="direct_region_proxy_note">أنت في وضع البروكسي حيث لا يمكن لهذا أن يعمل. انتقل إلى وضع VPN (الإعدادات السريعة، أو الإعدادات > الاتصال > الوضع) لاستخدامه.</string>
 </resources>

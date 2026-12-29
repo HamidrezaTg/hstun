@@ -347,4 +347,9 @@
     <string name="details_raw_locked">Сначала покажите ключи: в профиле есть ключ.</string>
     <string name="ping_err_timeout">Нет ответа вовремя. Возможно, эта сеть блокирует порт.</string>
     <string name="ping_err_refused">Сервер отклонил соединение.</string>
+    <string name="lang_tag">ru</string>
+    <string name="speed_upload">Измерять и отдачу</string>
+    <string name="speed_upload_hint">Тест скорости измеряет загрузку, затем отдачу. Выключите, чтобы измерять только загрузку: весь лимит данных пойдёт на неё, а тест станет короче.</string>
+    <string name="direct_region_proxy">Сайты одной страны напрямую (только режим VPN)</string>
+    <string name="direct_region_proxy_note">Сейчас включён режим прокси, и это не работает. Для использования перейдите в режим VPN (Быстрые настройки или Настройки > Соединение > Режим).</string>
 </resources>

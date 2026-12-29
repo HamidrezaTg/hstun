@@ -81,6 +81,8 @@ type profile struct {
 	MinProtocol int `json:"min_protocol"`
 	// SpeedBytes (SpeedTest) caps the data of the whole test, both directions together; 0 = 4 MB per direction.
 	SpeedBytes int `json:"speed_bytes"`
+	// SpeedDir "down" makes the speed test measure the download only (the data cap then goes to it alone); anything else tests both.
+	SpeedDir string `json:"speed_dir"`
 	// Pool makes the profile a pool of servers (see pool.go): "code" of the outer profile is then ignored.
 	Pool *poolSpec `json:"pool"`
 	// PingURL (pool members) is the page the pool's health probe fetches through the member; "" = pingPageURL.

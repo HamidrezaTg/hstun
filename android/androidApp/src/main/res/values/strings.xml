@@ -347,4 +347,9 @@
     <string name="details_raw_locked">Show the keys first: the raw profile contains the key.</string>
     <string name="ping_err_timeout">No answer in time. This network may block the port.</string>
     <string name="ping_err_refused">The server refused the connection.</string>
+    <string name="lang_tag">en</string>
+    <string name="speed_upload">Test upload too</string>
+    <string name="speed_upload_hint">The speed test measures the download and then the upload. Turn it off to measure the download only: the whole data limit goes to the download and the test is shorter.</string>
+    <string name="direct_region_proxy">Sites of one country direct (VPN mode only)</string>
+    <string name="direct_region_proxy_note">You are in proxy mode, where this cannot work. Switch to VPN mode (Quick settings, or Settings > Connection > Mode) to use it.</string>
 </resources>

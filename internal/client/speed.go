@@ -22,6 +22,7 @@ import (
 // SpeedOptions bound a speed test: each direction stops at Bytes or after Window, whichever comes first.
 type SpeedOptions struct {
 	Carrier  string        // ws, http or chunk
+	NoUpload bool          // download only: the upload half is skipped (UpMbit stays 0)
 	Bytes    int           // per direction (0 = 4 MB)
 	Window   time.Duration // per direction (0 = 6 s)
 	Control  func(network, address string, rc syscall.RawConn) error
@@ -73,6 +74,10 @@ func SpeedTest(ctx context.Context, cfg *config.ClientFile, log *slog.Logger, so
 		return res
 	}
 	res.DownMbit = down
+	if so.NoUpload {
+		done()
+		return res
+	}
 	up, err := speedUp(ms, so)
 	if err != nil && errors.Is(err, yamux.ErrSessionShutdown) && ctx.Err() == nil {
 		// The session ended between the two halves (a real path can drop it, and so does an occasional test

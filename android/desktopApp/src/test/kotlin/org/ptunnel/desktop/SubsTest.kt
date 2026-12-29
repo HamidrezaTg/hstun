@@ -366,7 +366,7 @@ class SubRefresherTest {
 
         core.answer = answer(hstun("a.example:443", "A"), hstun("x.example:443", "X"))
         assertNull(SubRefresher.add(pf, url))
-        assertEquals(url, core.asked)
+        assertEquals("$url#ptunnel-lang=en", core.asked) // the app's language goes along as a fragment; the core turns it into Accept-Language
         val sub = Subs.subs.value.single { it.url == url }
         assertEquals("Panel", sub.title)
         assertEquals(6, sub.intervalHours)
@@ -415,7 +415,7 @@ class SubRefresherTest {
         assertEquals("", core.asked)
         Subs.update(sub.id) { it.copy(lastUpdateMs = 1, lastTryMs = 1) }
         assertTrue(SubRefresher.refreshDue(pf) >= 1)
-        assertEquals(url, core.asked)
+        assertEquals("$url#ptunnel-lang=en", core.asked) // the app's language goes along as a fragment; the core turns it into Accept-Language
 
         SubRefresher.delete(sub.id)
         assertTrue(Subs.subs.value.none { it.id == sub.id })

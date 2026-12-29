@@ -347,4 +347,9 @@
     <string name="details_raw_locked">请先显示密钥：原始配置包含密钥。</string>
     <string name="ping_err_timeout">超时无响应。此网络可能封锁了该端口。</string>
     <string name="ping_err_refused">服务器拒绝了连接。</string>
+    <string name="lang_tag">zh-CN</string>
+    <string name="speed_upload">同时测试上传</string>
+    <string name="speed_upload_hint">速度测试先测下载再测上传。关闭后只测下载：全部数据额度用于下载，测试也更短。</string>
+    <string name="direct_region_proxy">某国网站直连（仅 VPN 模式）</string>
+    <string name="direct_region_proxy_note">当前是代理模式，此项无法使用。请切换到 VPN 模式（快捷设置，或 设置 > 连接 > 模式）。</string>
 </resources>

@@ -88,7 +88,10 @@ data class Profile(
         if (padding.isNotEmpty()) put("padding", padding)
         val edges = connectOverride ?: (if (storedEdges) Settings.current().storedEdges(NetworkId.current(), id).joinToString(",") else "").ifEmpty { connect }
         if (edges.isNotEmpty()) put("connect", edges)
-        if (speedBytes > 0) put("speed_bytes", speedBytes)
+        if (speedBytes > 0) {
+            put("speed_bytes", speedBytes)
+            if (!Settings.current().speedUpload) put("speed_dir", "down")
+        }
         if (dns.isNotEmpty()) put("dns", dns)
         if (mode == Mode.PROXY) put("proxy_listen", "127.0.0.1:$proxyPort")
         else if (creds != null) put("proxy_listen", "127.0.0.1:0")

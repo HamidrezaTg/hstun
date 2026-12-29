@@ -371,6 +371,33 @@ func TestCaps(t *testing.T) {
 	}
 }
 
+// The app's language travels in the URL fragment and leaves as Accept-Language; a fragment that is not ours is left alone.
+func TestFetchSendsTheAppLanguage(t *testing.T) {
+	body := base64.StdEncoding.EncodeToString([]byte(strings.Join(hstunLines(t), "\n")))
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Accept-Language")
+		fmt.Fprint(w, body)
+	}))
+	defer srv.Close()
+	for fragment, want := range map[string]string{
+		"#ptunnel-lang=fa":       "fa",
+		"#ptunnel-lang=zh-CN":    "zh-CN",
+		"#ptunnel-lang=bad lang": "",
+		"#ptunnel-lang=":         "",
+		"#something":             "",
+		"":                       "",
+	} {
+		got = "unset"
+		if _, err := Fetch(context.Background(), srv.Client(), srv.URL+"/sub/token"+fragment); err != nil {
+			t.Fatalf("%q: %v", fragment, err)
+		}
+		if got != want {
+			t.Errorf("%q: Accept-Language %q, want %q", fragment, got, want)
+		}
+	}
+}
+
 func TestFetch(t *testing.T) {
 	body := base64.StdEncoding.EncodeToString([]byte(strings.Join(hstunLines(t), "\n")))
 	var gotUA string

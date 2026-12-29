@@ -580,7 +580,7 @@ private fun ServerRow(
         Column(horizontalAlignment = Alignment.End) {
             PingText(latency)
             if (speed != null && speed.ok) {
-                Text(ltr("↓ ${formatMbit(speed.downMbit)} Mbps"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
+                Text(ltr("↓ ${formatMbit(speed.downMbit)}" + (if (speed.upMbit > 0) "  ↑ ${formatMbit(speed.upMbit)}" else "") + " Mbps"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
             }
         }
         Box {
@@ -631,7 +631,7 @@ private fun GroupRow(
         Column(horizontalAlignment = Alignment.End) {
             PingText(latency)
             if (speed != null && speed.ok) {
-                Text(ltr("↓ ${formatMbit(speed.downMbit)} Mbps"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
+                Text(ltr("↓ ${formatMbit(speed.downMbit)}" + (if (speed.upMbit > 0) "  ↑ ${formatMbit(speed.upMbit)}" else "") + " Mbps"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
             }
         }
         IconButton(onClick = onToggle) {

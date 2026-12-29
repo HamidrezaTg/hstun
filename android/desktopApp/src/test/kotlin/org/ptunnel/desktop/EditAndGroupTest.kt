@@ -1,5 +1,6 @@
 package org.ptunnel.desktop
 
+import org.ptunnel.shared.data.AppSettings
 import org.ptunnel.shared.data.SubResult
 import org.ptunnel.shared.data.Subscription
 import org.ptunnel.shared.data.buildCode
@@ -51,5 +52,13 @@ class EditAndGroupTest {
         assertEquals("Home", subLabel(refreshed))
         assertEquals("Home", Subscription.fromJson(own.toJson()).customTitle)
         assertEquals("", Subscription.fromJson(s.toJson()).customTitle)
+    }
+
+    @Test
+    fun theSpeedTestUploadSwitchIsOnByDefaultAndSavedOnlyWhenOff() {
+        assertEquals(true, AppSettings().speedUpload)
+        assertEquals(false, "speedUpload" in AppSettings().toJson()) // untouched settings stay as they were
+        assertEquals(false, AppSettings.parse(AppSettings(speedUpload = false).toJson()).speedUpload)
+        assertEquals(true, AppSettings.parse("{}").speedUpload)
     }
 }

@@ -347,4 +347,9 @@
     <string name="details_raw_locked">ابتدا کلیدها را نمایش دهید: پروفایل خام کلید را دارد.</string>
     <string name="ping_err_timeout">پاسخی در زمان مقرر نیامد. شاید این شبکه پورت را مسدود کرده باشد.</string>
     <string name="ping_err_refused">سرور اتصال را رد کرد.</string>
+    <string name="lang_tag">fa</string>
+    <string name="speed_upload">آپلود را هم بسنج</string>
+    <string name="speed_upload_hint">تست سرعت اول دانلود و بعد آپلود را می‌سنجد. خاموشش کنید تا فقط دانلود سنجیده شود: کل سقف داده به دانلود می‌رسد و تست کوتاه‌تر است.</string>
+    <string name="direct_region_proxy">سایت‌های یک کشور مستقیم (فقط حالت VPN)</string>
+    <string name="direct_region_proxy_note">اکنون در حالت پروکسی هستید و این گزینه کار نمی‌کند. برای استفاده به حالت VPN بروید (تنظیمات سریع، یا تنظیمات > اتصال > حالت).</string>
 </resources>

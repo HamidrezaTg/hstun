@@ -22,6 +22,12 @@ import org.ptunnel.shared.core.isActive
 object SubRefresher {
     private val gate = Mutex()
 
+    /**
+     * The address to fetch: the stored one plus the app's language as a fragment. A fragment never leaves the device as such: the core
+     * sends it as "Accept-Language", so a provider (hsub) can answer its announcement in that language. The stored address is untouched.
+     */
+    private fun withLang(url: String): String = if ('#' in url) url else url + "#ptunnel-lang=" + S.get("lang_tag")
+
     /** The profile the tunnel is using right now, or null: a subscription never removes it while it is in use. */
     fun connectedProfileId(): String? {
         val st = CoreState.status.value
@@ -90,7 +96,7 @@ object SubRefresher {
         val u = url.trim()
         if (!isSubUrl(u)) return Result.failure(IllegalArgumentException(S.get("sub_err_url")))
         if (Subs.subs.value.any { it.url == u }) return Result.failure(IllegalStateException(S.get("sub_err_duplicate")))
-        val r = withContext(pf.io) { runCatching { parseSubResult(pf.core.fetchSub(u)) } }
+        val r = withContext(pf.io) { runCatching { parseSubResult(pf.core.fetchSub(withLang(u))) } }
         r.exceptionOrNull()?.let { if (it is CancellationException) throw it }
         // keep the foreign-links error's type: the add sheet shows its own text for it
         return r.recoverCatching { if (it is ForeignSubscriptionException) throw it; throw IllegalStateException(it.message?.ifBlank { null } ?: S.get("sub_err_unknown")) }
@@ -109,7 +115,7 @@ object SubRefresher {
         val sub = Subs.get(id) ?: return null
         Subs.setBusy(id, true)
         try {
-            val answer = withContext(pf.io) { runCatching { pf.core.fetchSub(sub.url) } }
+            val answer = withContext(pf.io) { runCatching { pf.core.fetchSub(withLang(sub.url)) } }
             val now = pf.nowMs()
             var result = answer.mapCatching { parseSubResult(it) }
             result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
@@ -117,7 +123,7 @@ object SubRefresher {
             var viaMirror = false
             if (result.isFailure && result.exceptionOrNull() !is ForeignSubscriptionException) {
                 for (m in sub.mirrors) {
-                    val a = withContext(pf.io) { runCatching { pf.core.fetchSub(m) } }
+                    val a = withContext(pf.io) { runCatching { pf.core.fetchSub(withLang(m)) } }
                     val rr = a.mapCatching { parseSubResult(it) }
                     rr.exceptionOrNull()?.let { if (it is CancellationException) throw it }
                     if (rr.isSuccess) {
