@@ -1,0 +1,1 @@
+The announcement on Home shows in full and comes in your language. The speed test can skip the upload (Advanced > Test upload too). The country direct option is listed in proxy mode too, with the reason it needs VPN mode. Speeds in the list show download and upload.
