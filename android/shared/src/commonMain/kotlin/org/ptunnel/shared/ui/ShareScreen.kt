@@ -37,7 +37,7 @@ import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.Store
 import org.ptunnel.shared.data.shareLine
 
-/** Share a profile: its pair code as a QR code and as text. The code is the profile's key, so it stays hidden until asked for. */
+/** Share a profile: its hstun:// line as a QR code and as text. The line holds the profile's key, so it stays hidden until asked for. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ShareProfileScreen(modifier: Modifier, id: String) {
@@ -45,7 +45,8 @@ fun ShareProfileScreen(modifier: Modifier, id: String) {
     val p = Store.profiles.collectAsState().value.firstOrNull { it.id == id } ?: return
     var shown by remember(id) { mutableStateOf(false) }
     var copied by remember(id) { mutableStateOf(false) }
-    val qr = remember(p.code, shown) { if (shown) pf.qr?.invoke(p.code) else null }
+    val line = remember(p.code, p.name) { shareLine(p.code, p.name) }
+    val qr = remember(line, shown) { if (shown) pf.qr?.invoke(line) else null }
     Column(
         modifier.verticalScroll(rememberScrollState()).padding(Space.l),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -63,9 +64,8 @@ fun ShareProfileScreen(modifier: Modifier, id: String) {
             OutlinedButton(onClick = { shown = false }) { Text(str("share_hide")) }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-            OutlinedButton(onClick = { pf.copyText("pair code", p.code); copied = true }) { Text(str("share_copy")) }
-            OutlinedButton(onClick = { pf.copyText("hstun line", shareLine(p.code, p.name)); copied = true }) { Text(str("share_copy_line")) }
-            pf.shareText?.let { share -> OutlinedButton(onClick = { share(p.code) }) { Text(str("share_text")) } }
+            OutlinedButton(onClick = { pf.copyText("hstun line", line); copied = true }) { Text(str("share_copy_line")) }
+            pf.shareText?.let { share -> OutlinedButton(onClick = { share(line) }) { Text(str("share_text")) } }
         }
         Text(str("share_line_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (copied) Text(str("share_copied"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

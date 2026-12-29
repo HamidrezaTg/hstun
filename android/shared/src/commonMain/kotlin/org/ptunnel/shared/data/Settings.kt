@@ -54,8 +54,11 @@ data class AppSettings(
      */
     val mode: Mode = Mode.VPN,
     val modeChosen: Boolean = false,
-    /** VPN mode: connections to Iranian addresses and the DNS queries of .ir names go outside the tunnel (the core's `bypass = "ir"`). */
-    val bypassIran: Boolean = false,
+    /**
+     * VPN mode: the country whose addresses and names go outside the tunnel (the core's `bypass`, a code from [DIRECT_REGIONS]);
+     * empty = everything goes through the tunnel.
+     */
+    val directRegion: String = "",
     /** After a subscription refresh brought servers, ping the ones without a result (cheap: no data, no tunnel), so the list can be sorted at once. */
     val autoPing: Boolean = true,
     /** Proxy mode's SOCKS5 port; 0 = a random one at every connect. */
@@ -98,7 +101,7 @@ data class AppSettings(
         put("speeds", JsonObject(speeds.filterValues { it.ok }.mapValues { (_, r) -> r.toJson() }))
         // only when used, so the settings of an app that never used pools stay exactly as they were
         if (poolMode) put("poolMode", true)
-        if (bypassIran) put("bypassIran", true)
+        if (directRegion.isNotEmpty()) put("directRegion", directRegion)
         if (!autoPing) put("autoPing", false)
         if (poolHot != 2) put("poolHot", poolHot)
         if (poolTarget.isNotEmpty()) put("poolTarget", poolTarget)
@@ -122,6 +125,9 @@ data class AppSettings(
         const val DEFAULT_SPEED_DATA_MB = 5
         const val MAX_SPEED_SERVERS = 20
         const val DEFAULT_CF_SCAN_HOURS = 24
+
+        /** The countries "Sites of this country direct" offers (the core's internal/geo lists, in this order). */
+        val DIRECT_REGIONS = listOf("ir", "cn", "ru", "by", "tr", "pk", "sa", "ae", "eg")
 
         /** The choices of "Cloudflare IP scan": off, every 24 h, every 48 h. */
         val CF_SCAN_CHOICES = listOf(0, 24, 48)
@@ -153,7 +159,8 @@ data class AppSettings(
                     m.entries.mapNotNull { (id, v) -> (v as? JsonObject)?.let { SpeedResult.fromJson(it) }?.takeIf { it.ok }?.let { id to it } }.toMap()
                 } ?: d.speeds,
                 poolMode = flag("poolMode", d.poolMode),
-                bypassIran = flag("bypassIran", d.bypassIran),
+                // 0.12.0 had only an on/off switch for Iran
+                directRegion = o.str("directRegion").lowercase().takeIf { it in DIRECT_REGIONS } ?: if (flag("bypassIran", false)) "ir" else "",
                 autoPing = flag("autoPing", d.autoPing),
                 poolHot = if (o.containsKey("poolHot")) o.int("poolHot").coerceIn(1, 4) else d.poolHot,
                 poolTarget = o.str("poolTarget"),

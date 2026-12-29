@@ -149,17 +149,21 @@ connect with, `ExitFinder`), `shared/.../core/PoolState.kt` (the core's pool fig
 and `PoolRenderTest` in `desktopApp`.
 
 ## Iranian sites direct, announcements, ping after refresh, share the app
-- **Iranian sites direct** (Settings > Connection, VPN mode, off by default; core profile field `bypass = "ir"`): TCP to an address
-  registered to Iran goes out of the physical network instead of the tunnel, and so do the DNS queries of `.ir` names (answered by the
-  bootstrap resolvers, or `direct_dns`); the addresses such an answer carries are direct for a few minutes too, so a site on a CDN
-  address is still reached from your own line. Banks and local services then see your real address and run at full speed. The list
-  is `internal/geo/iran_ipv4.txt` (the RIPE NCC delegation file; `scripts/gen-iran-ranges.sh` rebuilds it). UDP, IPv6 and proxy mode
-  are not covered. Turn it on while you are in Iran; abroad the Iranian sites may refuse your address.
+- **Sites of one country direct** (Settings > Connection, VPN mode, off by default; core profile field `bypass = "<code>"`, the code is
+  one of `internal/geo` Codes: ir, cn, ru, by, tr, pk, sa, ae, eg): TCP to an address registered to the chosen country goes out of the
+  physical network instead of the tunnel, and so do the DNS queries of the country's names (its top-level domains plus a short list of
+  well-known domestic sites, `internal/geo/data/<cc>.names`), answered by the profile's `direct_dns` or bootstrap resolvers, else the
+  country's own (`regions.go`: AliDNS for China, Yandex for Russia); the addresses such an answer carries are direct for a few minutes
+  too, so a site on a CDN address is still reached from your own line. Banks and local services then see your real address and run at
+  full speed. The address lists are `internal/geo/data/<cc>.txt` (the five registries' delegation files, shipped in the app;
+  `scripts/gen-geo-ranges.sh` rebuilds them, add a country there and in `regions.go`). Off = everything goes through the tunnel. UDP, IPv6
+  and proxy mode are not covered. Choose the country you are in. The 0.12.0 switch becomes "Iran" when the settings are read.
 - **Announcement:** a subscription response may carry `Announce: base64:<text>` (or plain text, at most 280 characters) and
   `Announce-Url`; the home screen shows it under the subscription's name and a tap opens the page. hsub sets it with `announce` and
   `announce_url` in its config.
-- **Ping after refresh** (Settings > Advanced, on by default): when a refresh brings servers without a ping result, they are
-  pinged in the background (four at a time; no data, no tunnel) so the list can be sorted by ping at once.
+- **Ping and country after refresh** (Settings > Advanced, on by default): when a refresh brings servers without a ping result, they are
+  pinged in the background (four at a time; no data, no tunnel) so the list can be sorted by ping at once; then the ones with no known
+  exit country are looked up (`ExitFinder`, one short connection through each) so their flag shows without connecting.
 - **Share the app** (Android, About): the installed APK goes to the share sheet (Bluetooth, a messenger, nearby share) through a
   FileProvider on `cache/apk`, for when stores and downloads do not work. A phone with another CPU needs the universal APK.
 
@@ -303,3 +307,12 @@ desktop app runs for development (proxy mode only, profiles in `~/.config/PTunne
 go build -buildmode=c-shared -o android/desktopApp/native/linux-x64/libptunnel-core.so ./desktop/cdll
 PTUNNEL_NATIVE=$PWD/android/desktopApp/native/linux-x64 gradle -p android -Pptunnel.desktopOnly=true :desktopApp:test :desktopApp:run
 ```
+
+## Edit screen, subscription details, share
+- **Edit** shows every field of the profile's code (server, carrier, ws_path, http_path, tls, spki, user, secret, hello_key, connect; the keys are
+  hidden until "Show keys") and a raw profile view; a change builds a new `hstun-pair:` code (`data/CodeFields.kt`) that the core must still
+  parse before it is saved. A subscription's server gets its values back at the next refresh.
+- **Subscription details** (Servers > a subscription's menu): rename it (`customTitle`, kept through refreshes) and show, copy or change its
+  address (hidden by default; a new address is fetched first and kept only when it works).
+- **Share** gives the `hstun://` line only (QR, copy, share as text); the app has read these lines since 0.7.0.
+- A failed ping says why under the server's name (timed out, refused, or the core's text).

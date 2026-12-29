@@ -14,10 +14,12 @@ import (
 	"hstun/internal/tun"
 )
 
-// directRoute turns on the "Iranian sites direct" route of VPN mode (profile bypass = "ir"): TCP to addresses registered to Iran
-// and the DNS queries of .ir names do not enter the tunnel. Their sockets are protected, so they leave by the physical network.
+// directRoute turns on the "own country direct" route of VPN mode (profile bypass = a country code the geo package lists, "ir",
+// "cn", "ru", ...): TCP to addresses registered to that country and the DNS queries of its names do not enter the tunnel. Their
+// sockets are protected, so they leave by the physical network. Any other value (or none) leaves everything to the tunnel.
 func directRoute(p *profile, prot Protector, cfg *tun.Config) {
-	if p.Bypass != "ir" {
+	region := geo.Lookup(p.Bypass)
+	if region == nil {
 		return
 	}
 	control, _ := dialHooks(p, prot)
@@ -26,10 +28,10 @@ func directRoute(p *profile, prot Protector, cfg *tun.Config) {
 		servers = []string{p.DirectDNS}
 	}
 	if len(servers) == 0 {
-		servers = []string{"8.8.8.8:53", "1.1.1.1:53", "9.9.9.9:53"}
+		servers = region.DNS
 	}
-	cfg.Direct = geo.IsIranIP
-	cfg.DirectName = geo.IsIranName
+	cfg.Direct = region.IsIP
+	cfg.DirectName = region.IsName
 	cfg.DialDirect = func(ctx context.Context, addr string) (net.Conn, error) {
 		d := net.Dialer{Timeout: 15 * time.Second, Control: control}
 		return d.DialContext(ctx, "tcp", addr)

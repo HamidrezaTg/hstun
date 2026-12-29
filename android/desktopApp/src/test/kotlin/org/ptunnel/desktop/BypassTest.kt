@@ -7,11 +7,9 @@ import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.Profile
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
-/** "Iranian sites direct": the setting reaches the profile and the core's JSON only in VPN mode, and survives saving. */
+/** "Sites of this country direct": the setting reaches the profile and the core's JSON only in VPN mode, and survives saving. */
 class BypassTest {
     private val p = Profile(id = "a", name = "A", code = "hstun-pair:x")
 
@@ -20,22 +18,29 @@ class BypassTest {
     @Test
     fun offByDefaultAndOnlyInVpnMode() {
         assertNull(bypass(p))
-        assertEquals("\"ir\"", bypass(p.copy(bypassIran = true)))
-        assertNull(bypass(p.copy(bypassIran = true, mode = Mode.PROXY)))
+        assertEquals("\"ir\"", bypass(p.copy(directRegion = "ir")))
+        assertEquals("\"cn\"", bypass(p.copy(directRegion = "cn")))
+        assertNull(bypass(p.copy(directRegion = "ir", mode = Mode.PROXY)))
     }
 
     @Test
     fun globalsCopyItIntoTheProfile() {
-        val on = AppSettings(bypassIran = true)
-        assertTrue(p.withGlobals(on).bypassIran)
-        assertFalse(p.copy(bypassIran = true).withGlobals(AppSettings()).bypassIran)
+        assertEquals("ru", p.withGlobals(AppSettings(directRegion = "ru")).directRegion)
+        assertEquals("", p.copy(directRegion = "ir").withGlobals(AppSettings()).directRegion)
     }
 
     @Test
     fun savedAndLoadedAgain() {
-        assertTrue(Profile.fromJson(p.copy(bypassIran = true).toJson()).bypassIran)
-        assertFalse(Profile.fromJson(p.toJson()).bypassIran)
-        assertTrue(AppSettings.parse(AppSettings(bypassIran = true).toJson()).bypassIran)
-        assertFalse("bypassIran" in AppSettings().toJson()) // untouched settings stay as they were
+        assertEquals("cn", Profile.fromJson(p.copy(directRegion = "cn").toJson()).directRegion)
+        assertEquals("", Profile.fromJson(p.toJson()).directRegion)
+        assertEquals("ru", AppSettings.parse(AppSettings(directRegion = "ru").toJson()).directRegion)
+        assertEquals(false, "directRegion" in AppSettings().toJson()) // untouched settings stay as they were
+    }
+
+    @Test
+    fun theIranSwitchOf0120BecomesTheIranRegion() {
+        assertEquals("ir", AppSettings.parse("""{"bypassIran":true}""").directRegion)
+        assertEquals("ir", Profile.fromJson(Json.parseToJsonElement("""{"id":"a","name":"A","code":"x","bypassIran":true}""").jsonObject).directRegion)
+        assertEquals("", AppSettings.parse("""{"directRegion":"zz"}""").directRegion) // a code the app does not list is dropped
     }
 }

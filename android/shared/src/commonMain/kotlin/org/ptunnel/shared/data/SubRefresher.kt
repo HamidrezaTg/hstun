@@ -36,20 +36,25 @@ object SubRefresher {
     private var pinging: Job? = null
 
     /**
-     * "Ping after refresh" (Settings > Advanced): the servers of [id] that have no ping result yet are pinged in the background, four at a
-     * time (a ping is a few TLS handshakes: no data, no tunnel), so the list can be sorted by ping without a tap. A refresh that brings
-     * nothing new pings nothing. One batch at a time.
+     * "Ping after a refresh" (Settings > Advanced): the servers of [id] that have no ping result yet are pinged in the background, four at a
+     * time (a ping is a few TLS handshakes: no data, no tunnel), so the list can be sorted by ping without a tap; then the ones with no known
+     * exit country are looked up (see [ExitFinder]), so their flag shows without connecting. A refresh that brings nothing new does nothing.
+     * One batch at a time.
      */
     private fun pingNew(pf: Platform, id: String) {
-        if (!Settings.current().autoPing || pinging?.isActive == true) return
-        val todo = Store.profiles.value.filter { it.subId == id && !it.stale && Latencies.results.value[it.id] == null }
-        if (todo.isEmpty()) return
+        val s = Settings.current()
+        if (!s.autoPing || pinging?.isActive == true) return
+        val mine = Store.profiles.value.filter { it.subId == id && !it.stale }
+        val todo = mine.filter { Latencies.results.value[it.id] == null }
+        val noExit = mine.filter { s.exits[it.id] == null }
+        if (todo.isEmpty() && noExit.isEmpty()) return
         pinging = background.launch {
             runCatching {
-                Latencies.testAll(todo, 4) { p ->
+                if (todo.isNotEmpty()) Latencies.testAll(todo, 4) { p ->
                     withContext(pf.io) { parseLatency(runCatching { pf.core.latency(p.coreJson()) }.getOrElse { errorObject(it.message) }) }
                 }
             }
+            runCatching { if (noExit.isNotEmpty()) ExitFinder.findAll(pf, noExit) }
         }
     }
 
@@ -90,6 +95,9 @@ object SubRefresher {
         // keep the foreign-links error's type: the add sheet shows its own text for it
         return r.recoverCatching { if (it is ForeignSubscriptionException) throw it; throw IllegalStateException(it.message?.ifBlank { null } ?: S.get("sub_err_unknown")) }
     }
+
+    /** Downloads a subscription at a new address only to see that it works (the same checks as [add]): the error's text, or null. */
+    suspend fun fetchOnly(pf: Platform, url: String): String? = preview(pf, url).exceptionOrNull()?.message
 
     /** Deletes a subscription and its profiles (the one in use stays as a profile added by hand). */
     fun delete(id: String) {

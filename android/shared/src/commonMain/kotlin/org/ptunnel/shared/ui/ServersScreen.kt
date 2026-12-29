@@ -152,6 +152,7 @@ fun ProfilesScreen(
     var sortMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
     var deletingSub by remember { mutableStateOf<Subscription?>(null) }
+    var detailsSub by remember { mutableStateOf<Subscription?>(null) }
     /** "2 of 5" while a speed test of all runs (also the one "connect to the fastest" starts); null otherwise. */
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var speedJob by remember { mutableStateOf<Job?>(null) }
@@ -391,6 +392,7 @@ fun ProfilesScreen(
                 activeSub, refreshing = activeSub.id in busySubs,
                 onRefresh = { scope.launch { SubRefresher.refresh(pf, activeSub.id) } },
                 onAuto = { on -> Subs.update(activeSub.id) { it.copy(autoUpdate = on) } },
+                onDetails = { detailsSub = activeSub },
                 onDelete = { deletingSub = activeSub },
             )
             val p = progress
@@ -483,6 +485,7 @@ fun ProfilesScreen(
         }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
     }
+    detailsSub?.let { s -> SubDetailsDialog(Subs.get(s.id) ?: s, onDismiss = { detailsSub = null }) }
     deletingSub?.let { s ->
         AlertDialog(
             onDismissRequest = { deletingSub = null },
@@ -496,7 +499,7 @@ fun ProfilesScreen(
 
 /** A subscription tab's slim header: usage bar and figures, the expiry date, refresh, and a menu (auto update, delete). */
 @Composable
-private fun SubHeader(s: Subscription, refreshing: Boolean, onRefresh: () -> Unit, onAuto: (Boolean) -> Unit, onDelete: () -> Unit) {
+private fun SubHeader(s: Subscription, refreshing: Boolean, onRefresh: () -> Unit, onAuto: (Boolean) -> Unit, onDetails: () -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val frac = usageFraction(s)
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
@@ -529,6 +532,7 @@ private fun SubHeader(s: Subscription, refreshing: Boolean, onRefresh: () -> Uni
                     leadingIcon = if (s.autoUpdate) ({ Icon(Icons.Filled.Check, null) }) else null,
                     onClick = { menu = false; onAuto(!s.autoUpdate) },
                 )
+                DropdownMenuItem(text = { Text(str("sub_details")) }, onClick = { menu = false; onDetails() })
                 DropdownMenuItem(text = { Text(str("sub_delete")) }, onClick = { menu = false; onDelete() })
             }
         }
@@ -568,6 +572,9 @@ private fun ServerRow(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
                 if (waiting) MoonGlyph(dim)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (latency != null && !latency.testing && latency.error != null) {
+                Text(pingFailReason(latency.error), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Column(horizontalAlignment = Alignment.End) {

@@ -44,6 +44,8 @@ data class Subscription(
     /** The provider's message (header "Announce") and the page it points to ("Announce-Url"); empty = none. Shown on the home screen. */
     val announce: String = "",
     val announceUrl: String = "",
+    /** The name the user gave it; empty = the provider's [title]. A refresh never changes it. */
+    val customTitle: String = "",
 ) {
     fun toJson(): JsonObject = buildJsonObject {
         put("id", id); put("url", url); put("title", title); put("intervalHours", intervalHours)
@@ -55,6 +57,7 @@ data class Subscription(
         if (mirrors.isNotEmpty()) put("mirrors", JsonArray(mirrors.map { JsonPrimitive(it) }))
         if (announce.isNotEmpty()) put("announce", announce)
         if (announceUrl.isNotEmpty()) put("announceUrl", announceUrl)
+        if (customTitle.isNotEmpty()) put("customTitle", customTitle)
     }
 
     companion object {
@@ -79,6 +82,7 @@ data class Subscription(
             mirrors = o.array("mirrors")?.let { a -> List(a.size) { a.strAt(it) }.filter { it.isNotEmpty() } } ?: emptyList(),
             announce = o.str("announce"),
             announceUrl = o.str("announceUrl"),
+            customTitle = o.str("customTitle"),
         )
     }
 }
@@ -162,7 +166,7 @@ fun isDue(s: Subscription, nowMs: Long): Boolean {
 fun minIntervalHours(subs: List<Subscription>): Int? = subs.filter { it.autoUpdate }.minOfOrNull { it.intervalHours }?.coerceAtLeast(1)
 
 /** What the screens call a subscription: its title, else the host of its URL (never the path, which can be a token). */
-fun subLabel(s: Subscription): String = s.title.ifBlank { urlHost(s.url) }
+fun subLabel(s: Subscription): String = s.customTitle.ifBlank { s.title.ifBlank { urlHost(s.url) } }
 
 fun urlHost(url: String): String =
     url.substringAfter("://", url).substringBefore('/').substringBefore('?').substringBefore('#').substringAfterLast('@')

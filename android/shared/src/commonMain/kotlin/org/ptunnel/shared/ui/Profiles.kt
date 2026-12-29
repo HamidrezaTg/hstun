@@ -30,6 +30,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.font.FontFamily
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -64,6 +70,10 @@ import org.ptunnel.shared.data.double
 import org.ptunnel.shared.data.int
 import org.ptunnel.shared.data.isSubUrl
 import org.ptunnel.shared.data.toPairCode
+import org.ptunnel.shared.data.CODE_FIELDS
+import org.ptunnel.shared.data.SECRET_CODE_FIELDS
+import org.ptunnel.shared.data.codeFields
+import org.ptunnel.shared.data.withCodeField
 import org.ptunnel.shared.data.objAt
 import org.ptunnel.shared.data.str
 
@@ -126,6 +136,47 @@ private fun EdgeInfo(p: Profile) {
 }
 
 /**
+ * Every field of the profile's code, like a v2ray config: the server, the carrier, the paths, the TLS mode and its pinned key, the
+ * user token and the keys (hidden until asked for), the edge addresses, and the raw profile. A change builds a new code. A profile
+ * that comes from a subscription gets these fields back at the next refresh, so a hand edit there lasts until then.
+ */
+@Composable
+private fun CodeDetails(p: Profile, onChange: (Profile) -> Unit) {
+    val pf = LocalPlatform.current
+    var secrets by remember(p.id) { mutableStateOf(false) }
+    var raw by remember(p.id) { mutableStateOf(false) }
+    val fields = codeFields(p.code)
+    fun set(key: String, value: String) {
+        val code = withCodeField(p.code, key, value)
+        onChange(p.copy(code = code, server = if (key == "server") value else p.server))
+    }
+    Text(str("details_title"), style = MaterialTheme.typography.titleSmall)
+    if (p.subId.isNotEmpty()) Text(str("details_sub_hint"), style = MaterialTheme.typography.bodySmall)
+    for (k in CODE_FIELDS) {
+        val v = fields[k].orEmpty()
+        when (k) {
+            "carrier" -> Choice(k, v, listOf("" to "-", "auto" to "auto", "ws" to "ws", "http" to "http", "chunk" to "chunk")) { set(k, it) }
+            "tls" -> Choice(k, v, listOf("" to "-", "system" to "system", "spki" to "spki")) { set(k, it) }
+            else -> OutlinedTextField(
+                value = v, onValueChange = { set(k, it.trim()) }, label = { Text(k) },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                visualTransformation = if (k in SECRET_CODE_FIELDS && !secrets) PasswordVisualTransformation() else VisualTransformation.None,
+            )
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = { secrets = !secrets }) { Text(str(if (secrets) "details_secrets_hide" else "details_secrets_show")) }
+        TextButton(onClick = { raw = !raw }) { Text(str(if (raw) "details_raw_hide" else "details_raw_show")) }
+    }
+    if (raw) {
+        val pretty = remember { Json { prettyPrint = true } }
+        val text = if (secrets) pretty.encodeToString(JsonElement.serializer(), p.toJson()) else str("details_raw_locked")
+        Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+        if (secrets) TextButton(onClick = { pf.copyText("profile", text) }) { Text(str("sub_url_copy")) }
+    }
+}
+
+/**
  * Edit one profile. The mode, the proxy's port and password and the apps that use the tunnel are app-wide settings now (see
  * Settings). [modeExtras] adds what only one app has, after the server line: the desktop's system proxy switch.
  */
@@ -143,11 +194,13 @@ fun EditScreen(
     var scanning by remember { mutableStateOf(false) }
     var scanText by remember { mutableStateOf<String?>(null) }
     var suggested by remember { mutableStateOf("") }
+    var saveError by remember { mutableStateOf<String?>(null) }
     val def = str("default_value")
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(value = p.name, onValueChange = { p = p.copy(name = it) }, label = { Text(str("profile_name")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Text(str("server_is", p.server), style = MaterialTheme.typography.bodySmall)
         EdgeInfo(p)
+        CodeDetails(p) { p = it }
         modeExtras(p) { p = it }
         // in proxy mode the core does not read "udp" (SOCKS5 UDP ASSOCIATE follows the server), so the choice is VPN only
         if (p.mode == Mode.VPN) {
@@ -213,7 +266,16 @@ fun EditScreen(
         Choice(str("fingerprint"), p.fingerprint, listOf("" to def, "chrome" to "Chrome", "chrome_nopq" to "Chrome (small hello)", "firefox" to "Firefox", "safari" to "Safari", "android" to "Android", "ios" to "iOS")) { p = p.copy(fingerprint = it) }
         Choice(str("padding"), p.padding, listOf("" to def, "off" to "off", "light" to "light", "strong" to "strong")) { p = p.copy(padding = it) }
         OutlinedTextField(value = p.dns, onValueChange = { p = p.copy(dns = it.trim()) }, label = { Text(str("dns_server")) }, placeholder = { Text("1.1.1.1:53") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        Button(onClick = { Store.upsert(p); go(Screen.Profiles) }, modifier = Modifier.fillMaxWidth()) { Text(str("save")) }
+        saveError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        Button(onClick = {
+            // a hand-edited code must still be one the core reads; its server and group are taken from it again
+            val parsed: Result<JsonObject?> = (if (p.code == original.code) Result.success(null) else runCatching<JsonObject?> { pf.core.parsePair(p.code) })
+                .mapCatching { info -> if (info != null && info.str("error").isNotEmpty()) throw IllegalStateException(info.str("error")); info }
+            parsed.onSuccess { info ->
+                Store.upsert(if (info == null) p else p.copy(server = info.str("server").ifEmpty { p.server }, group = info.str("group")))
+                go(Screen.Profiles)
+            }.onFailure { e -> saveError = e.message ?: S.get("err_bad_code") }
+        }, modifier = Modifier.fillMaxWidth()) { Text(str("save")) }
         Text(str("restart_note"), style = MaterialTheme.typography.bodySmall)
     }
 }

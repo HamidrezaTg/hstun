@@ -560,7 +560,7 @@ fun DetailsContent(profile: Profile, running: Boolean) {
             }
             Text(str("usage_session", ltr(formatBytes(session.first)), ltr(formatBytes(session.second))))
             Text(str("usage_total", ltr(formatBytes(settings.usageDown)), ltr(formatBytes(settings.usageUp))), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            exit?.let { Text(str("exit_ip_is", ltr(it.ip))) }
+            exit?.let { e -> Text(flagEmoji(e.code).let { if (it.isEmpty()) "" else "$it " } + str("exit_ip_is", ltr(e.ip))) }
         } else {
             Text(str("state_stopped"), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

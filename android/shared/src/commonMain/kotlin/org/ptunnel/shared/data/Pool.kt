@@ -118,7 +118,7 @@ object PoolProfiles {
             if (creds != null) { put("proxy_user", creds.user); put("proxy_pass", creds.pass) }
             if (p.udp != Profile.UDP_AUTO) put("udp", p.udp)
             if (p.quic != Profile.QUIC_BLOCK) put("quic", p.quic)
-            if (p.bypassIran && p.mode == Mode.VPN) put("bypass", "ir")
+            if (p.directRegion.isNotEmpty() && p.mode == Mode.VPN) put("bypass", p.directRegion)
             put("pool", buildJsonObject {
                 put("hot", settings.poolHot.coerceIn(1, 4))
                 if (target is PoolTarget.Country) put("exit_country", target.code)

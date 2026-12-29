@@ -223,6 +223,17 @@ fun PingText(r: LatencyResult?) {
     }
 }
 
+/** Why a ping failed, in a few words: the two common causes in plain language, else the core's own text (cut short). */
+@Composable
+fun pingFailReason(error: String): String {
+    val e = error.lowercase()
+    return when {
+        "timeout" in e || "timed out" in e || "deadline" in e || e == "no answer" -> str("ping_err_timeout")
+        "refused" in e -> str("ping_err_refused")
+        else -> error.take(80)
+    }
+}
+
 /** A switch row for a setting only one platform has (the platform's code has no icon set of its own). */
 @Composable
 fun ExtraSwitch(title: String, checked: Boolean, info: String? = null, onChange: (Boolean) -> Unit) {

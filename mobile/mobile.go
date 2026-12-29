@@ -72,7 +72,8 @@ type profile struct {
 	MTU          int      `json:"mtu"`
 	UDP          string   `json:"udp"`
 	QUIC         string   `json:"quic"`
-	// Bypass "ir" sends connections to Iranian addresses, and the DNS queries of .ir names, outside the tunnel (VPN mode).
+	// Bypass is a country code ("ir", "cn", "ru", ...; see internal/geo): connections to that country's addresses, and the DNS queries of its
+	// names, go outside the tunnel (VPN mode). Empty or unknown: everything goes through the tunnel.
 	// DirectDNS ("ip:53", optional) is the resolver for those queries; empty = the bootstrap resolvers.
 	Bypass    string `json:"bypass"`
 	DirectDNS string `json:"direct_dns"`
