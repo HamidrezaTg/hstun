@@ -7,8 +7,8 @@ import kotlin.math.roundToInt
 // the Servers screen shows them as one row that expands, a connect picks the best path, and a path that stops working is replaced
 // by the next best one (see [PathFailover]).
 
-/** The profiles with the same group and subscription are paths of one server; one without a group is a server of its own. */
-val Profile.groupKey: String get() = if (group.isEmpty()) "p:$id" else "g:$group:$subId"
+/** The profiles with the same group (the same exit and user, whether added by hand or from a subscription) are paths of one server; one without a group is a server of its own. */
+val Profile.groupKey: String get() = if (group.isEmpty()) "p:$id" else "g:$group"
 
 /** One server of the list: its [paths] (one or more, in the saved order). */
 data class ServerGroup(val key: String, val name: String, val paths: List<Profile>) {

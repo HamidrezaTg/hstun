@@ -54,8 +54,8 @@ data class Profile(
     val udp: String = UDP_AUTO,
     /** "block": refuse UDP 443 so browsers use TCP; "allow": carry QUIC. */
     val quic: String = QUIC_BLOCK,
-    /** VPN mode: Iranian addresses and .ir names go outside the tunnel (app-wide, see [AppSettings.bypassIran]). */
-    val bypassIran: Boolean = false,
+    /** VPN mode: this country's addresses and names go outside the tunnel (app-wide, see [AppSettings.directRegion]); empty = none. */
+    val directRegion: String = "",
     /** Desktop, proxy mode: point the Windows system proxy at this profile's proxies while connected. */
     val systemProxy: Boolean = false,
     /** The subscription this profile came from (empty for one added by hand) and its key in that subscription (see [mergeSub]). */
@@ -95,13 +95,13 @@ data class Profile(
         if (creds != null) { put("proxy_user", creds.user); put("proxy_pass", creds.pass) }
         if (udp != UDP_AUTO) put("udp", udp)
         if (quic != QUIC_BLOCK) put("quic", quic)
-        if (bypassIran && mode == Mode.VPN) put("bypass", "ir")
+        if (directRegion.isNotEmpty() && mode == Mode.VPN) put("bypass", directRegion)
     }.toString()
 
     /** This profile with the app-wide connection options of [s] (mode, proxy port and password, split tunnelling). */
     fun withGlobals(s: AppSettings): Profile =
-        if (mode == s.mode && proxyPort == s.proxyPort && proxyAuth == s.proxyAuth && split == s.split && apps == s.apps && bypassIran == s.bypassIran) this
-        else copy(mode = s.mode, proxyPort = s.proxyPort, proxyAuth = s.proxyAuth, split = s.split, apps = s.apps, bypassIran = s.bypassIran)
+        if (mode == s.mode && proxyPort == s.proxyPort && proxyAuth == s.proxyAuth && split == s.split && apps == s.apps && directRegion == s.directRegion) this
+        else copy(mode = s.mode, proxyPort = s.proxyPort, proxyAuth = s.proxyAuth, split = s.split, apps = s.apps, directRegion = s.directRegion)
 
     fun toJson(): JsonObject = buildJsonObject {
         put("id", id); put("name", name); put("code", code); put("server", server)
@@ -112,7 +112,7 @@ data class Profile(
         // only when set, so profiles saved by the Android app stay exactly as they were
         if (systemProxy) put("systemProxy", true)
         if (!proxyAuth) put("proxyAuth", false)
-        if (bypassIran) put("bypassIran", true)
+        if (directRegion.isNotEmpty()) put("directRegion", directRegion)
         if (subId.isNotEmpty()) put("subId", subId)
         if (subKey.isNotEmpty()) put("subKey", subKey)
         if (subName.isNotEmpty()) put("subName", subName)
@@ -147,7 +147,7 @@ data class Profile(
                 udp = if (o.str("udp") == UDP_OFF) UDP_OFF else UDP_AUTO,
                 quic = if (o.str("quic") == QUIC_ALLOW) QUIC_ALLOW else QUIC_BLOCK,
                 systemProxy = o.bool("systemProxy"),
-                bypassIran = o.bool("bypassIran"),
+                directRegion = o.str("directRegion").ifEmpty { if (o.bool("bypassIran")) "ir" else "" },
                 // older profiles have no key: authentication on, as for new ones
                 proxyAuth = if (o.containsKey("proxyAuth")) o.bool("proxyAuth") else true,
                 subId = o.str("subId"),

@@ -13,7 +13,7 @@ func TestDirectRouteOffByDefault(t *testing.T) {
 	var cfg tun.Config
 	directRoute(&profile{}, nil, &cfg)
 	if cfg.Direct != nil || cfg.DialDirect != nil || cfg.DirectDNS != nil {
-		t.Fatal("the direct route is on without bypass = ir")
+		t.Fatal("the direct route is on without a bypass country")
 	}
 }
 
@@ -54,5 +54,26 @@ func TestProfileBypassParses(t *testing.T) {
 	p, err := parseProfile(`{"code":"x","bypass":"ir","direct_dns":"1.2.3.4:53"}`)
 	if err != nil || p.Bypass != "ir" || p.DirectDNS != "1.2.3.4:53" {
 		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+func TestDirectRouteCountries(t *testing.T) {
+	for code, name := range map[string]string{"ir": "shop.ir", "cn": "shop.cn", "ru": "shop.ru"} {
+		var cfg tun.Config
+		directRoute(&profile{Bypass: code}, nil, &cfg)
+		if cfg.Direct == nil || !cfg.DirectName(name) || cfg.DirectName("shop.example") {
+			t.Errorf("%s: the route is not on or the name rule is wrong", code)
+		}
+	}
+	var cfg tun.Config
+	directRoute(&profile{Bypass: "xx"}, nil, &cfg)
+	if cfg.Direct != nil || cfg.DirectDNS != nil {
+		t.Error("an unknown country must leave the route off")
+	}
+	// the resolvers are the country's own unless the profile names some
+	var cn tun.Config
+	directRoute(&profile{Bypass: "cn"}, nil, &cn)
+	if cn.DirectDNS == nil {
+		t.Fatal("no direct dns for cn")
 	}
 }

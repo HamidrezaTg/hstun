@@ -6,7 +6,7 @@ import (
 )
 
 func TestIsIranIP(t *testing.T) {
-	if n := Ranges(); n < 500 {
+	if n := Lookup("ir").Ranges(); n < 500 {
 		t.Fatalf("only %d ranges loaded", n)
 	}
 	cases := map[string]bool{
@@ -36,6 +36,49 @@ func TestIsIranName(t *testing.T) {
 	} {
 		if got := IsIranName(s); got != want {
 			t.Errorf("IsIranName(%q) = %v, want %v", s, got, want)
+		}
+	}
+}
+
+func TestRegions(t *testing.T) {
+	if Lookup("xx") != nil {
+		t.Error("an unknown code has no region")
+	}
+	if Lookup(" CN ") == nil || Lookup("Ru") == nil {
+		t.Error("codes are case-insensitive and trimmed")
+	}
+	for _, c := range Codes() {
+		r := Lookup(c)
+		if r == nil || r.Ranges() < 50 || len(r.DNS) == 0 {
+			t.Errorf("region %q is incomplete", c)
+		}
+	}
+	ip := func(s string) netip.Addr { return netip.MustParseAddr(s) }
+	for _, tc := range []struct {
+		code, addr string
+		want       bool
+	}{
+		{"cn", "114.114.114.114", true}, // 114DNS
+		{"cn", "223.5.5.5", true},       // AliDNS
+		{"cn", "8.8.8.8", false},
+		{"ru", "77.88.8.8", true}, // Yandex DNS
+		{"ru", "114.114.114.114", false},
+		{"ir", "114.114.114.114", false},
+	} {
+		if got := Lookup(tc.code).IsIP(ip(tc.addr)); got != tc.want {
+			t.Errorf("%s.IsIP(%s) = %v, want %v", tc.code, tc.addr, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		code, name string
+		want       bool
+	}{
+		{"cn", "www.baidu.com", true}, {"cn", "shop.example.cn", true}, {"cn", "www.google.com", false}, {"cn", "notbaidu.com", false},
+		{"ru", "mail.yandex.ru", true}, {"ru", "vk.com", true}, {"ru", "example.su", true}, {"ru", "example.com", false},
+		{"ir", "www.digikala.com", true}, {"ir", "bank.ir", true},
+	} {
+		if got := Lookup(tc.code).IsName(tc.name); got != tc.want {
+			t.Errorf("%s.IsName(%q) = %v, want %v", tc.code, tc.name, got, tc.want)
 		}
 	}
 }

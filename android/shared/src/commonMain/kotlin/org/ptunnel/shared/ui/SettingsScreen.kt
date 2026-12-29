@@ -45,6 +45,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import org.ptunnel.shared.core.S
+import org.ptunnel.shared.core.flagEmoji
 import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.AppSettings
 import org.ptunnel.shared.data.DiagSender
@@ -163,7 +164,11 @@ fun ConnectionSettings(modifier: Modifier, autoConnectHint: String, modeInfo: St
             }
         }
         if (s.mode == Mode.VPN) {
-            SwitchSetting(Icons.Filled.Public, str("bypass_iran"), s.bypassIran, info = str("bypass_iran_hint")) { v -> Store.changeGlobals { it.copy(bypassIran = v) } }
+            ChoiceSetting(
+                Icons.Filled.Public, str("direct_region"), s.directRegion,
+                listOf("" to str("region_off")) + AppSettings.DIRECT_REGIONS.map { it to flagEmoji(it) + " " + str("region_$it") },
+                info = str("direct_region_hint"),
+            ) { v -> Store.changeGlobals { it.copy(directRegion = v) } }
         }
         SwitchSetting(Icons.Filled.PowerSettingsNew, str("auto_connect"), s.autoConnect, info = autoConnectHint) { v -> Settings.update { it.copy(autoConnect = v) } }
         SwitchSetting(Icons.Filled.Autorenew, str("auto_reconnect"), s.autoReconnect, info = str("auto_reconnect_hint")) { v -> Settings.update { it.copy(autoReconnect = v) } }
