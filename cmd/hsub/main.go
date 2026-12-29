@@ -22,7 +22,7 @@ import (
 	"hsub/internal/xui"
 )
 
-var version = "0.2.1"
+var version = "0.2.2"
 
 const defaultConfig = "/etc/hsub/hsub.toml"
 
