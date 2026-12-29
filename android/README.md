@@ -171,8 +171,8 @@ and `PoolRenderTest` in `desktopApp`.
 
 A subscription can list the same server and user several times, each line a **path**: another carrier (ws, http, chunk), another server
 address (direct or a Cloudflare hostname) or other edge addresses. The core gives every line a `group` (`pair.Code.GroupID`: a hash of the
-secret and the user token), the profile keeps it, and `groupServers` (`shared/.../data/Paths.kt`) groups the profiles with the same group (hand-added
-lines and subscription lines of one exit and user are one server).
+secret and the user token), the profile keeps it, and `groupServers` (`shared/.../data/Paths.kt`) groups the profiles with the same group and
+subscription.
 
 - **List:** a group with several paths is one row, "Helsinki · 3 paths" (the name is what the paths' names share), with the path a connect would
   use under it and that path's ping and speed; the arrow expands the paths (carrier and host, ping, speed). A group with one path looks like

@@ -1,21 +1,17 @@
 package org.ptunnel.desktop
 
-import org.ptunnel.shared.data.Profile
 import org.ptunnel.shared.data.SubResult
 import org.ptunnel.shared.data.Subscription
 import org.ptunnel.shared.data.buildCode
 import org.ptunnel.shared.data.codeFields
-import org.ptunnel.shared.data.groupKey
-import org.ptunnel.shared.data.groupServers
 import org.ptunnel.shared.data.subLabel
 import org.ptunnel.shared.data.withCodeField
 import org.ptunnel.shared.data.withResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
-/** The edit screen's code fields, a renamed subscription, and one row for the same server added by hand and by a subscription. */
+/** The edit screen's code fields and a renamed subscription. */
 class EditAndGroupTest {
     private val fields = linkedMapOf("server" to "example.org:443", "carrier" to "ws", "ws_path" to "/p", "tls" to "system", "secret" to "ab".repeat(32))
 
@@ -55,19 +51,5 @@ class EditAndGroupTest {
         assertEquals("Home", subLabel(refreshed))
         assertEquals("Home", Subscription.fromJson(own.toJson()).customTitle)
         assertEquals("", Subscription.fromJson(s.toJson()).customTitle)
-    }
-
-    @Test
-    fun sameExitAndUserIsOneServerWhereverItCameFrom() {
-        val byHand = Profile(id = "a", name = "jery", code = "hstun-pair:x", group = "g1")
-        val fromSub = Profile(id = "b", name = "Jery · chunk CF", code = "hstun-pair:y", group = "g1", subId = "s1")
-        val other = Profile(id = "c", name = "Other", code = "hstun-pair:z", group = "g2", subId = "s1")
-        assertEquals(byHand.groupKey, fromSub.groupKey)
-        assertNotEquals(byHand.groupKey, other.groupKey)
-        val groups = groupServers(listOf(byHand, fromSub, other))
-        assertEquals(2, groups.size)
-        assertEquals(2, groups.first().paths.size)
-        // no group: a server of its own
-        assertNotEquals(Profile(id = "d", name = "d", code = "x").groupKey, Profile(id = "e", name = "e", code = "x").groupKey)
     }
 }
