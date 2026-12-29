@@ -1,0 +1,1 @@
+Quick settings on Home now has the country whose sites go direct (Iran, China, Russia and more), so you can switch it when you travel. In proxy mode it says why it needs VPN mode.

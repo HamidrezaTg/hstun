@@ -90,6 +90,7 @@ import org.ptunnel.shared.core.ltr
 import org.ptunnel.shared.core.str
 import org.ptunnel.shared.data.Features
 import org.ptunnel.shared.data.Latencies
+import org.ptunnel.shared.data.AppSettings
 import org.ptunnel.shared.data.Mode
 import org.ptunnel.shared.data.PathRace
 import org.ptunnel.shared.data.PoolTarget
@@ -485,13 +486,22 @@ fun poolTargetLabel(target: PoolTarget, subs: List<Subscription>, exits: Map<Str
     is PoolTarget.Country -> exits.values.firstOrNull { it.code.equals(target.code, true) && it.country.isNotEmpty() }?.country ?: target.code
 }
 
-/** Quick settings (a bottom sheet): mode, and (when the pool is on in this version) pool mode and its size and source. Short rows, no explanations. */
+/** Quick settings (a bottom sheet): mode, the country whose sites go direct, and (when the pool is on in this version) pool mode and its size and source. Short rows, no explanations. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickSettingsContent(usable: List<Profile>) {
     val s by Settings.state.collectAsState()
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Space.l, end = Space.l, bottom = Space.xl), verticalArrangement = Arrangement.spacedBy(Space.m)) {
         ModeSelector()
+        // the country whose sites skip the tunnel: the VPN's packet stack does it, so in proxy mode only the reason is shown
+        if (s.mode == Mode.VPN) {
+            Choice(
+                str("direct_region"), s.directRegion,
+                listOf("" to str("region_off")) + AppSettings.DIRECT_REGIONS.map { it to flagEmoji(it) + " " + str("region_$it") },
+            ) { v -> Store.changeGlobals { it.copy(directRegion = v) } }
+        } else {
+            Text(str("direct_region_proxy_note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (Features.POOL) {
             QuickSwitch(str("pool_mode"), s.poolMode) { v -> applyPool { it.copy(poolMode = v) } }
             if (s.poolMode) {
