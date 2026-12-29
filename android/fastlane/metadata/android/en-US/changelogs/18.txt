@@ -1,0 +1,1 @@
+New switch "Iranian sites direct" (VPN mode): connections to Iranian addresses and .ir names skip the tunnel, so banks and local services see your own address and run at full speed. The home screen shows the provider's announcement. New servers from a subscription are pinged in the background. Android: share the app with another phone (Bluetooth, messenger, nearby share).
