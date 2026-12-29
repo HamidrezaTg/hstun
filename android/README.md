@@ -149,7 +149,7 @@ connect with, `ExitFinder`), `shared/.../core/PoolState.kt` (the core's pool fig
 and `PoolRenderTest` in `desktopApp`.
 
 ## Iranian sites direct, announcements, ping after refresh, share the app
-- **Sites of one country direct** (Settings > Connection, VPN mode, off by default; core profile field `bypass = "<code>"`, the code is
+- **Sites of one country direct** (Settings > Connection and Quick settings on Home, VPN mode, off by default; core profile field `bypass = "<code>"`, the code is
   one of `internal/geo` Codes: ir, cn, ru, by, tr, pk, sa, ae, eg): TCP to an address registered to the chosen country goes out of the
   physical network instead of the tunnel, and so do the DNS queries of the country's names (its top-level domains plus a short list of
   well-known domestic sites, `internal/geo/data/<cc>.names`), answered by the profile's `direct_dns` or bootstrap resolvers, else the
