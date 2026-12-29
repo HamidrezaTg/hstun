@@ -125,6 +125,11 @@ func (e *ForeignError) Error() string {
 // Is makes errors.Is(err, ErrForeign) true.
 func (e *ForeignError) Is(target error) bool { return target == ErrForeign }
 
+// LangFragment is how the app tells Fetch its language: a URL ending in "#ptunnel-lang=fa" is fetched with "Accept-Language: fa".
+const LangFragment = "ptunnel-lang="
+
+var langTagRe = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$`)
+
 var commentHeader = regexp.MustCompile(`^#\s*([A-Za-z][A-Za-z-]*)\s*:\s*(.*)$`)
 
 // Parse reads a subscription body; headers may be nil.
@@ -462,6 +467,12 @@ func Fetch(ctx context.Context, client *http.Client, rawURL string) (Result, err
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return Result{}, errors.New("sub: the address must be an http or https URL")
 	}
+	// the app puts its language in the fragment ("#ptunnel-lang=fa"); a fragment is never sent, so it becomes Accept-Language
+	lang := ""
+	if v, ok := strings.CutPrefix(u.Fragment, LangFragment); ok && langTagRe.MatchString(v) {
+		lang = v
+		u.Fragment = ""
+	}
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
 	c := http.Client{}
@@ -487,6 +498,9 @@ func Fetch(ctx context.Context, client *http.Client, rawURL string) (Result, err
 	}
 	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("Accept", "*/*")
+	if lang != "" {
+		req.Header.Set("Accept-Language", lang)
+	}
 	resp, err := c.Do(req)
 	if err != nil {
 		return Result{}, fmt.Errorf("sub: %w", urlErrorWithoutURL(err))

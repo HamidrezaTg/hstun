@@ -71,6 +71,8 @@ data class AppSettings(
     /** The speed test measures the [speedServers] lowest-ping paths that answered (1..20), each with [speedDataMb] MB at most (both directions together). */
     val speedServers: Int = DEFAULT_SPEED_SERVERS,
     val speedDataMb: Int = DEFAULT_SPEED_DATA_MB,
+    /** The speed test also measures the upload (on by default); off: download only, and the whole data cap goes to the download. */
+    val speedUpload: Boolean = true,
     /** A path the user picked by hand in a server with several paths (group key to profile id): the app never switches away from it by itself. */
     val pinnedPaths: Map<String, String> = emptyMap(),
     /** The path that worked on each network (network id to path; see PathRace). The ids carry no address, name or secret. */
@@ -112,6 +114,7 @@ data class AppSettings(
         }
         if (speedServers != DEFAULT_SPEED_SERVERS) put("speedServers", speedServers)
         if (speedDataMb != DEFAULT_SPEED_DATA_MB) put("speedDataMb", speedDataMb)
+        if (!speedUpload) put("speedUpload", false)
         if (pinnedPaths.isNotEmpty()) put("pinnedPaths", JsonObject(pinnedPaths.mapValues { JsonPrimitive(it.value) }))
         if (bestPaths.isNotEmpty()) put("bestPaths", JsonObject(bestPaths.mapValues { (_, b) -> buildJsonObject { put("path", b.pathId); put("at", b.atMs) } }))
         if (cfScanHours != DEFAULT_CF_SCAN_HOURS) put("cfScanHours", cfScanHours)
@@ -175,6 +178,7 @@ data class AppSettings(
                 apps = buildSet { if (appList != null) for (i in 0 until appList.size) add(appList.strAt(i)) },
                 speedServers = if (o.containsKey("speedServers")) o.int("speedServers").coerceIn(1, MAX_SPEED_SERVERS) else d.speedServers,
                 speedDataMb = o.int("speedDataMb").takeIf { it in SPEED_DATA_CHOICES } ?: d.speedDataMb,
+                speedUpload = flag("speedUpload", d.speedUpload),
                 pinnedPaths = o.obj("pinnedPaths")?.let { m ->
                     m.entries.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }?.let { k to it } }.toMap()
                 } ?: d.pinnedPaths,

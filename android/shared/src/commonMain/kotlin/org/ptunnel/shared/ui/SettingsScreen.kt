@@ -163,13 +163,13 @@ fun ConnectionSettings(modifier: Modifier, autoConnectHint: String, modeInfo: St
                 ) { v -> applyPool { it.copy(poolHot = v.toInt()) } }
             }
         }
-        if (s.mode == Mode.VPN) {
-            ChoiceSetting(
-                Icons.Filled.Public, str("direct_region"), s.directRegion,
-                listOf("" to str("region_off")) + AppSettings.DIRECT_REGIONS.map { it to flagEmoji(it) + " " + str("region_$it") },
-                info = str("direct_region_hint"),
-            ) { v -> Store.changeGlobals { it.copy(directRegion = v) } }
-        }
+        // always listed, so it can be found; in proxy mode it is greyed out (the direct route lives in the VPN's packet stack)
+        val vpn = s.mode == Mode.VPN
+        ChoiceSetting(
+            Icons.Filled.Public, str(if (vpn) "direct_region" else "direct_region_proxy"), s.directRegion,
+            listOf("" to str("region_off")) + AppSettings.DIRECT_REGIONS.map { it to flagEmoji(it) + " " + str("region_$it") },
+            info = str("direct_region_hint") + if (vpn) "" else "\n\n" + str("direct_region_proxy_note"), enabled = vpn,
+        ) { v -> Store.changeGlobals { it.copy(directRegion = v) } }
         SwitchSetting(Icons.Filled.PowerSettingsNew, str("auto_connect"), s.autoConnect, info = autoConnectHint) { v -> Settings.update { it.copy(autoConnect = v) } }
         SwitchSetting(Icons.Filled.Autorenew, str("auto_reconnect"), s.autoReconnect, info = str("auto_reconnect_hint")) { v -> Settings.update { it.copy(autoReconnect = v) } }
         if (killSwitch != null) {
@@ -201,6 +201,7 @@ fun AdvancedSettings(modifier: Modifier) {
             Icons.Filled.DataUsage, str("speed_data"), s.speedDataMb.toString(), AppSettings.SPEED_DATA_CHOICES.map { it.toString() to str("speed_data_mb", it) },
             info = str("speed_data_hint"),
         ) { v -> Settings.update { it.copy(speedDataMb = v.toIntOrNull() ?: it.speedDataMb) } }
+        SwitchSetting(Icons.Filled.Speed, str("speed_upload"), s.speedUpload, info = str("speed_upload_hint")) { v -> Settings.update { it.copy(speedUpload = v) } }
         TextSetting(
             Icons.Filled.Router, str("proxy_port"), value = if (s.proxyPort == 0) "" else s.proxyPort.toString(),
             shown = if (s.proxyPort == 0) str("proxy_port_random") else s.proxyPort.toString(),

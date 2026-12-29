@@ -72,13 +72,18 @@ func SpeedTest(profileJSON string, prot Protector) string {
 		carriers = []string{"ws", "http", "chunk"}
 	}
 	perDir := speedBytes
+	downOnly := p.SpeedDir == "down"
 	if p.SpeedBytes > 0 {
-		perDir = max(p.SpeedBytes/2, 64<<10)
+		if downOnly {
+			perDir = max(p.SpeedBytes, 64<<10)
+		} else {
+			perDir = max(p.SpeedBytes/2, 64<<10)
+		}
 	}
 	var res client.SpeedResult
 	for _, c := range carriers {
 		res = client.SpeedTest(ctx, cfg, logger(), client.SpeedOptions{
-			Carrier: c, Bytes: perDir, Window: speedWindow, Control: control, Resolver: resolver,
+			Carrier: c, NoUpload: downOnly, Bytes: perDir, Window: speedWindow, Control: control, Resolver: resolver,
 		})
 		if res.Err == "" || ctx.Err() != nil || res.ConnectMs > 0 {
 			break // worked, cancelled, or connected and failed later (another carrier would not help)

@@ -347,4 +347,9 @@
     <string name="details_raw_locked">Önce anahtarları gösterin: ham profil anahtarı içerir.</string>
     <string name="ping_err_timeout">Zamanında yanıt yok. Bu ağ bağlantı noktasını engelliyor olabilir.</string>
     <string name="ping_err_refused">Sunucu bağlantıyı reddetti.</string>
+    <string name="lang_tag">tr</string>
+    <string name="speed_upload">Yüklemeyi de ölç</string>
+    <string name="speed_upload_hint">Hız testi önce indirmeyi, sonra yüklemeyi ölçer. Yalnızca indirmeyi ölçmek için kapatın: veri sınırının tamamı indirmeye gider ve test kısalır.</string>
+    <string name="direct_region_proxy">Bir ülkenin siteleri doğrudan (yalnızca VPN modu)</string>
+    <string name="direct_region_proxy_note">Şu an proxy modundasınız ve bu çalışamaz. Kullanmak için VPN moduna geçin (Hızlı ayarlar veya Ayarlar > Bağlantı > Mod).</string>
 </resources>

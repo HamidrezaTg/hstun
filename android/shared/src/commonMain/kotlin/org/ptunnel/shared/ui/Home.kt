@@ -309,7 +309,7 @@ private fun HomeSubCard(profile: Profile, subs: List<Subscription>, onOpen: () -
                     val link = sub.announceUrl.takeIf { it.isNotEmpty() }
                     Text(
                         sub.announce, Modifier.fillMaxWidth().then(if (link != null) Modifier.clickable(role = Role.Button) { runCatching { uri.openUri(link) } } else Modifier),
-                        style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall, maxLines = 8, overflow = TextOverflow.Ellipsis, // the whole message (at most 280 characters)
                         color = if (link != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     )
                 }
