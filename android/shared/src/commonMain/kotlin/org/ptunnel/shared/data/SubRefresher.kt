@@ -1,6 +1,11 @@
 package org.ptunnel.shared.data
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -24,7 +29,29 @@ object SubRefresher {
     }
 
     /** Refreshes one subscription. Returns the error's text, or null when it worked. */
-    suspend fun refresh(pf: Platform, id: String): String? = gate.withLock { refreshLocked(pf, id) }
+    suspend fun refresh(pf: Platform, id: String): String? =
+        gate.withLock { refreshLocked(pf, id) }.also { if (it == null) pingNew(pf, id) }
+
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var pinging: Job? = null
+
+    /**
+     * "Ping after refresh" (Settings > Advanced): the servers of [id] that have no ping result yet are pinged in the background, four at a
+     * time (a ping is a few TLS handshakes: no data, no tunnel), so the list can be sorted by ping without a tap. A refresh that brings
+     * nothing new pings nothing. One batch at a time.
+     */
+    private fun pingNew(pf: Platform, id: String) {
+        if (!Settings.current().autoPing || pinging?.isActive == true) return
+        val todo = Store.profiles.value.filter { it.subId == id && !it.stale && Latencies.results.value[it.id] == null }
+        if (todo.isEmpty()) return
+        pinging = background.launch {
+            runCatching {
+                Latencies.testAll(todo, 4) { p ->
+                    withContext(pf.io) { parseLatency(runCatching { pf.core.latency(p.coreJson()) }.getOrElse { errorObject(it.message) }) }
+                }
+            }
+        }
+    }
 
     /** Refreshes the subscriptions that are [isDue] (the app's start, its timer, the background job). Returns how many were refreshed. */
     suspend fun refreshDue(pf: Platform): Int {

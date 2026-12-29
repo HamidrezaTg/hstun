@@ -44,6 +44,7 @@ func StartVPN(profileJSON, optionsJSON string) error {
 	if err := wintun.LoadDLL(o.Wintun); err != nil {
 		return err
 	}
+	prot := winProtector{idx: idx}
 	open := func(p *profile, up upstream, log *slog.Logger) (closer, func() map[string]int64, error) {
 		mtu := p.MTU
 		if mtu == 0 {
@@ -53,7 +54,7 @@ func StartVPN(profileJSON, optionsJSON string) error {
 		if err != nil {
 			return nil, nil, err
 		}
-		cfg := tunConfig(p, up, log)
+		cfg := tunConfig(p, up, log, prot)
 		cfg.MTU = uint32(mtu)
 		st, err := tun.NewWithDevice(a, cfg)
 		if err != nil {
@@ -63,5 +64,5 @@ func StartVPN(profileJSON, optionsJSON string) error {
 		log.Info("wintun adapter up", "name", a.Name, "physical_if", idx)
 		return st, tunStats(st.Stack), nil
 	}
-	return start(profileJSON, open, winProtector{idx: idx})
+	return start(profileJSON, open, prot)
 }

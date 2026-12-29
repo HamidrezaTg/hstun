@@ -109,6 +109,8 @@ class Platform(
     val qr: ((String) -> QrMatrix?)? = null,
     /** Hands a text to the system's share sheet (Android); null where there is none. */
     val shareText: ((String) -> Unit)? = null,
+    /** Hands this app's own installer file to the share sheet (Android: Bluetooth, a messenger, nearby share), for when stores are unreachable; null elsewhere. */
+    val shareApp: (() -> Unit)? = null,
     /**
      * The clipboard's text only when it changed since the last call (Android: without touching the content otherwise, which
      * would show the "pasted from clipboard" notice each time); null = use [pasteText].

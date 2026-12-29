@@ -204,6 +204,12 @@
     <string name="update_hint_page">检查只向 github.com 查询最新版本（连接时通过隧道），不发送其他任何内容。由浏览器下载更新，Android 负责安装；Android 会拒绝使用其他密钥签名的更新。</string>
     <string name="allow_screenshots">允许截屏</string>
     <string name="allow_screenshots_hint">关闭：在显示配对码的界面上禁止截屏和最近任务预览。开启：所有界面都允许；这些界面的截图包含你的密钥。</string>
+    <string name="bypass_iran">伊朗网站直连</string>
+    <string name="bypass_iran_hint">访问伊朗地址的连接和 .ir 域名的 DNS 查询不经过隧道：银行和本地服务看到你自己的地址，速度更快。人在伊朗时开启。仅限 VPN 模式。</string>
+    <string name="auto_ping">刷新后测延迟</string>
+    <string name="auto_ping_hint">订阅带来新服务器后，在后台测一次延迟，列表可立即按延迟排序。测延迟不耗流量，也不经过隧道。</string>
+    <string name="share_app">分享本应用</string>
+    <string name="share_app_hint">把本应用发送到另一部手机（蓝牙、聊天软件、附近分享），应用商店和下载不可用时很有用。发送的是已安装的安装包。</string>
     <string name="subscriptions">订阅</string>
     <string name="sub_add">添加订阅</string>
     <string name="sub_add_confirm">添加</string>

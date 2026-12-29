@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import org.ptunnel.shared.ui.icons.BugReport
 import org.ptunnel.shared.ui.icons.Gavel
 import org.ptunnel.shared.ui.icons.Code
+import org.ptunnel.shared.ui.icons.SystemUpdate
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,6 +54,7 @@ fun AboutScreen(modifier: Modifier, go: (Screen) -> Unit) {
         )
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             UpdateRows()
+            pf.shareApp?.let { share -> SettingRow(Icons.Filled.SystemUpdate, str("share_app"), str("share_app_hint"), onClick = { share() }) }
             SettingRow(Icons.Filled.Code, str("source_code"), onClick = { pf.openUrl?.invoke(SOURCE_URL) ?: pf.copyText("url", SOURCE_URL) })
             CategoryRow(Icons.Filled.Gavel, str("licenses_title")) { go(Screen.Licenses) }
             SettingRow(

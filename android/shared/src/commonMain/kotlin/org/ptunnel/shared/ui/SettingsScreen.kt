@@ -162,6 +162,9 @@ fun ConnectionSettings(modifier: Modifier, autoConnectHint: String, modeInfo: St
                 ) { v -> applyPool { it.copy(poolHot = v.toInt()) } }
             }
         }
+        if (s.mode == Mode.VPN) {
+            SwitchSetting(Icons.Filled.Public, str("bypass_iran"), s.bypassIran, info = str("bypass_iran_hint")) { v -> Store.changeGlobals { it.copy(bypassIran = v) } }
+        }
         SwitchSetting(Icons.Filled.PowerSettingsNew, str("auto_connect"), s.autoConnect, info = autoConnectHint) { v -> Settings.update { it.copy(autoConnect = v) } }
         SwitchSetting(Icons.Filled.Autorenew, str("auto_reconnect"), s.autoReconnect, info = str("auto_reconnect_hint")) { v -> Settings.update { it.copy(autoReconnect = v) } }
         if (killSwitch != null) {
@@ -183,6 +186,7 @@ fun AdvancedSettings(modifier: Modifier) {
             Icons.Filled.Cloud, str("cf_scan"), s.cfScanHours.toString(),
             AppSettings.CF_SCAN_CHOICES.map { it.toString() to str(if (it == 0) "cf_scan_off" else "cf_scan_hours", it) }, info = str("cf_scan_hint"),
         ) { v -> Settings.update { it.copy(cfScanHours = v.toIntOrNull() ?: it.cfScanHours) } }
+        SwitchSetting(Icons.Filled.Speed, str("auto_ping"), s.autoPing, info = str("auto_ping_hint")) { v -> Settings.update { it.copy(autoPing = v) } }
         TextSetting(
             Icons.Filled.Speed, str("speed_servers"), value = s.speedServers.toString(), shown = s.speedServers.toString(),
             info = str("speed_servers_hint"), placeholder = AppSettings.DEFAULT_SPEED_SERVERS.toString(), numeric = true,
