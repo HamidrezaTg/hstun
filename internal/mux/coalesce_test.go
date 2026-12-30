@@ -102,9 +102,10 @@ func pct(d []time.Duration, p float64) time.Duration {
 }
 
 // TestCoalescerVoiceLoad: 3 flows at 50 datagrams/s of 160 bytes. Without a window
-// every datagram costs two records (yamux header, then body); with the 3 ms window
-// the records per datagram drop well under one, and the delay added stays within
-// the window (plus scheduling slack).
+// every datagram costs one record (yamux sends a frame's header and body in one
+// write; before that patch it was two); with the 3 ms window the records per
+// datagram drop under one, and the delay added stays within the window (plus
+// scheduling slack).
 func TestCoalescerVoiceLoad(t *testing.T) {
 	const flows, pps, size = 3, 50, 160
 	d := 1500 * time.Millisecond
@@ -117,10 +118,10 @@ func TestCoalescerVoiceLoad(t *testing.T) {
 	rpd0, rpd1 := float64(r0)/n0, float64(r1)/n1
 	t.Logf("records per datagram: %.2f without coalescing, %.2f with a %v window", rpd0, rpd1, CoalesceWindow)
 	t.Logf("delay p50/p99: %v/%v without, %v/%v with", pct(d0, .5), pct(d0, .99), pct(d1, .5), pct(d1, .99))
-	if rpd0 < 1.8 {
-		t.Fatalf("expected about 2 records per datagram without coalescing, got %.2f", rpd0)
+	if rpd0 < 0.9 || rpd0 > 1.3 {
+		t.Fatalf("expected about 1 record per datagram without coalescing, got %.2f", rpd0)
 	}
-	if rpd1 > 1.0 || rpd1 > rpd0/2 {
+	if rpd1 > 0.9*rpd0 {
 		t.Fatalf("coalescing did not cut records: %.2f -> %.2f per datagram", rpd0, rpd1)
 	}
 	if added := pct(d1, .5) - pct(d0, .5); added > CoalesceWindow+5*time.Millisecond {

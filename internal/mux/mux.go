@@ -83,12 +83,17 @@ func NextPing(base time.Duration) time.Duration {
 
 type padWriter interface{ WritePad(n int) error }
 
+// padQueuer is a conn that can add the padding of a keepalive to the next record
+// (seal.Conn.QueuePad), so the ping and its padding are one packet.
+type padQueuer interface{ QueuePad(n int) }
+
 // keepalive pings the peer at jittered intervals until the session ends. A ping
 // that gets no answer closes the session. When the connection can send padding
 // frames, each ping travels with a random-size one, so even an idle tunnel has no
 // constant record size.
 func keepalive(s *yamux.Session, c net.Conn, base time.Duration) {
 	pw, _ := c.(padWriter)
+	pq, _ := c.(padQueuer)
 	for {
 		t := time.NewTimer(NextPing(base))
 		select {
@@ -97,7 +102,9 @@ func keepalive(s *yamux.Session, c net.Conn, base time.Duration) {
 			return
 		case <-t.C:
 		}
-		if pw != nil {
+		if pq != nil {
+			pq.QueuePad(rand.IntN(600)) // rides on the ping's own record
+		} else if pw != nil {
 			_ = pw.WritePad(rand.IntN(600))
 		}
 		if _, err := s.Ping(); err != nil {

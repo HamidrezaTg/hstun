@@ -161,3 +161,31 @@ func TestForgedPadFrameFails(t *testing.T) {
 		t.Fatalf("got %v, want ErrAuth", err)
 	}
 }
+
+// A keepalive's padding must ride on the ping's own record: one carrier write, not two.
+func TestQueuedPadRidesOnTheNextWrite(t *testing.T) {
+	a, b, ca := padPair(t)
+	a.QueuePad(300) // the peer has not announced padding: nothing is queued
+	sendAll(t, a, b, [][]byte{[]byte("one")})
+	if want := hdrLen + 3 + tagLen; ca.n != want {
+		t.Fatalf("wrote %d bytes before the peer announced padding, want %d", ca.n, want)
+	}
+
+	a.SetPeerPadding(true)
+	before := len(ca.sizes)
+	a.QueuePad(300)
+	sendAll(t, a, b, [][]byte{[]byte("ping")})
+	if got := len(ca.sizes) - before; got != 1 {
+		t.Fatalf("%d carrier writes for a ping with queued padding, want 1", got)
+	}
+	if want := hdrLen + 4 + tagLen + hdrLen + 300 + tagLen; ca.sizes[len(ca.sizes)-1] != want {
+		t.Fatalf("record is %d bytes, want %d", ca.sizes[len(ca.sizes)-1], want)
+	}
+
+	// used once: the next write is not padded again
+	before = len(ca.sizes)
+	sendAll(t, a, b, [][]byte{[]byte("next")})
+	if got := ca.sizes[before]; got != hdrLen+4+tagLen || len(ca.sizes)-before != 1 {
+		t.Fatalf("queued padding was used twice or split the record: %v", ca.sizes[before:])
+	}
+}

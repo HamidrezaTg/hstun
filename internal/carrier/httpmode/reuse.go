@@ -65,6 +65,16 @@ const (
 	respOverhead = 1024
 )
 
+// The filter on Iranian paths counts the client's data packets per flow and cuts the flow
+// at 20-35 (DPI report 2026-12). The byte budget does not see that: small requests spend the
+// packets long before they spend 16 KB. A connection therefore also retires after this many
+// client writes (the TLS handshake counts three or four), picked per connection so that
+// the cut is not a constant.
+const (
+	reuseWritesMin = 12
+	reuseWritesMax = 20
+)
+
 type ctxKey struct{}
 
 // pconn is one pooled connection: a transport that holds at most one TCP/TLS
@@ -76,6 +86,8 @@ type pconn struct {
 	life     time.Duration
 	maxReqs  int          // requests this connection may carry (picked at random)
 	reqs     atomic.Int64 // requests sent on it so far
+	maxWrite int64        // client writes (one TLS record, at least one packet each) it may make (picked at random)
+	writes   atomic.Int64 // writes made on it so far, the handshake included
 	scale    float64      // this connection's share of the budget (0.85..1)
 	dialed   atomic.Bool
 	paid     atomic.Bool     // the new-connection token was taken in acquire (the dial does not wait again)
@@ -119,6 +131,7 @@ func (c countConn) Read(b []byte) (int, error) {
 func (c countConn) Write(b []byte) (int, error) {
 	n, err := c.Conn.Write(b)
 	c.p.up.Add(int64(n))
+	c.p.writes.Add(1)
 	return n, err
 }
 
@@ -276,7 +289,8 @@ func (p *connPool) warmOne() {
 }
 
 func (p *connPool) newConn() *pconn {
-	pc := &pconn{life: p.ages.Pick(), maxReqs: p.reqs.Pick(), scale: 0.85 + 0.15*rand.Float64()}
+	pc := &pconn{life: p.ages.Pick(), maxReqs: p.reqs.Pick(), scale: 0.85 + 0.15*rand.Float64(),
+		maxWrite: reuseWritesMin + rand.Int64N(reuseWritesMax-reuseWritesMin+1)}
 	pc.born.Store(time.Now().UnixNano())
 	pc.tr = &http.Transport{
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -415,6 +429,9 @@ func (p *connPool) retire(pc *pconn) {
 // for an HTTP/2 connection that is closed or going away.
 func (pc *pconn) usable() bool {
 	if pc.maxReqs > 0 && pc.reqs.Load() >= int64(pc.maxReqs) {
+		return false
+	}
+	if pc.maxWrite > 0 && pc.writes.Load() >= pc.maxWrite {
 		return false
 	}
 	h := pc.h2c.Load()

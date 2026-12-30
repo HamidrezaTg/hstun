@@ -145,6 +145,14 @@ func (k *Coalescer) WritePad(n int) error {
 	return pw.WritePad(n)
 }
 
+// QueuePad passes the request on: the padding rides on the next record, whatever
+// it is (the coalescer flushes it, a keepalive ping, within the window).
+func (k *Coalescer) QueuePad(n int) {
+	if pq, ok := k.Conn.(padQueuer); ok {
+		pq.QueuePad(n)
+	}
+}
+
 // Close closes the conn at once (without taking the lock, so a flush blocked on a
 // stalled peer cannot hold it up); what was still waiting, at most one window's
 // worth, is lost with the session.
