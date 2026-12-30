@@ -147,3 +147,30 @@ func TestRevokeQueueAndUsedBytes(t *testing.T) {
 		t.Error(up, down)
 	}
 }
+
+func TestCheckNewNameRefusesWhatHstunCtlWouldReadAsACommand(t *testing.T) {
+	for _, bad := range []string{"version", "restart", "Update", "uninstall", "exit", "help", "status", "list", "add", "-foo", "--help", ".hidden", "_x", "@bob", "a b", "", "+x"} {
+		if err := CheckNewName(bad); err == nil {
+			t.Errorf("%q must be refused", bad)
+		}
+	}
+	for _, good := range []string{"alice", "hamid", "momo", "a1", "x.y_z-1", "bob@example", "user2", "versions", "restart2"} {
+		if err := CheckNewName(good); err != nil {
+			t.Errorf("%q must be accepted: %v", good, err)
+		}
+	}
+	// the key name is checked as well: "ver+sion" is fine, but a name that becomes a command word is not
+	if err := CheckNewName("List"); err == nil {
+		t.Error("the check is case-insensitive")
+	}
+	for _, bad := range []string{"version", "-x", ".x", "a b", "", strings.Repeat("a", 33), "a/b", "a@b"} {
+		if SafeKeyName(bad) {
+			t.Errorf("key name %q must be refused", bad)
+		}
+	}
+	for _, good := range []string{"hamid", "momo", "a-b.c_d", strings.Repeat("a", 32)} {
+		if !SafeKeyName(good) {
+			t.Errorf("key name %q must be accepted", good)
+		}
+	}
+}

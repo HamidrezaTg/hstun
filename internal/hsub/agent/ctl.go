@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"hstun/internal/hsub/users"
 )
 
 // Runner runs a command and returns its standard output and error. Tests replace it.
@@ -64,7 +66,6 @@ func NewCtl() *Ctl {
 
 var (
 	idRe       = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
-	userRe     = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
 	pathIDRe   = regexp.MustCompile(`^[a-z0-9_-]{1,16}$`)
 	expiresRe  = regexp.MustCompile(`^(\d{1,5}[dh]|\d{4}-\d{2}-\d{2}|never)$`)
 	addrRe     = regexp.MustCompile(`^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9._-]+):\d{1,5}$`)
@@ -400,7 +401,7 @@ func (c *Ctl) AddUser(ctx context.Context, id string, n NewUser) (User, error) {
 	if err := c.check(id); err != nil {
 		return User{}, err
 	}
-	if !userRe.MatchString(n.Name) {
+	if !users.SafeKeyName(n.Name) {
 		return User{}, bad("a user name is 1-32 letters, digits, dot, dash or underscore")
 	}
 	if n.Expires != "" && !expiresRe.MatchString(n.Expires) {
@@ -491,7 +492,7 @@ func (c *Ctl) PatchUser(ctx context.Context, id, name string, p UserPatch) (User
 	if err := c.check(id); err != nil {
 		return User{}, err
 	}
-	if !userRe.MatchString(name) {
+	if !users.SafeKeyName(name) {
 		return User{}, ErrNotFound
 	}
 	c.mu.Lock()
@@ -548,7 +549,7 @@ func (c *Ctl) RevokeUser(ctx context.Context, id, name string) error {
 	if err := c.check(id); err != nil {
 		return err
 	}
-	if !userRe.MatchString(name) {
+	if !users.SafeKeyName(name) {
 		return ErrNotFound
 	}
 	c.mu.Lock()
@@ -570,7 +571,7 @@ func (c *Ctl) UserLines(ctx context.Context, id, name string, paths []string, la
 	if err := c.check(id); err != nil {
 		return Lines{}, err
 	}
-	if !userRe.MatchString(name) {
+	if !users.SafeKeyName(name) {
 		return Lines{}, ErrNotFound
 	}
 	args := []string{"user", "lines", name, "--json"}

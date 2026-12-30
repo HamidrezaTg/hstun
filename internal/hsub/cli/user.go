@@ -356,8 +356,8 @@ func cmdUser(args []string, out io.Writer) error {
 
 	switch sub {
 	case "add":
-		if !users.ValidName(name) {
-			return errors.New("the name must be 1-64 of A-Z a-z 0-9 . _ @ + -")
+		if err := users.CheckNewName(name); err != nil {
+			return err
 		}
 		lines, err := hf.build(name)
 		if err != nil {

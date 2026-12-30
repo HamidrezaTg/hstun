@@ -284,6 +284,11 @@ ucode2=$(grep -o 'hstun-pair:[A-Za-z0-9+/=]*' "$T/uadd2.log" | head -1)
 echo "${ucode2#hstun-pair:}" | base64 -d | grep -qx 'connect=104.16.0.1:443,104.21.43.22:443' || fail "user add --connect did not put the edges into the code"
 if "$T/bin/hstun-ctl" user add phone3 --connect 104.16.0.1 --yes >/dev/null 2>&1; then fail "user add accepted an edge without a port"; fi
 ok "user add --connect puts clean edge addresses into the code"
+# a user may be named like a command: the word after `user` is an argument, not a command
+"$T/bin/hstun-ctl" user add version --yes >"$T/uadd3.log" 2>&1 || { cat "$T/uadd3.log"; fail "user add version"; }
+grep -Eq '^[0-9a-f]{12} +version ' <("$T/bin/hstun-ctl" user list 2>&1) || fail "a user named version is not in the list (the word was read as a command)"
+"$T/bin/hstun-ctl" user revoke version >/dev/null 2>&1 || fail "user revoke version"
+ok "a user named like a command (version) is added, listed and revoked as a user"
 "$T/bin/hstun-ctl" user revoke phone1 >"$T/urev.log" 2>&1 || { cat "$T/urev.log"; fail "user revoke"; }
 for _ in $(seq 1 30); do [ "$(usess)" -eq 0 ] && break; sleep 0.5; done
 [ "$(usess)" -eq 0 ] || fail "the revoked user still has a session"

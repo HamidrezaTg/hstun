@@ -111,6 +111,50 @@ var pathRe = regexp.MustCompile(`^[a-z0-9_-]{1,16}$`)
 // ValidName reports whether s is an acceptable user name.
 func ValidName(s string) bool { return nameRe.MatchString(s) }
 
+// Reserved are the words hstun-ctl reads as commands: a user (and so a key) named like one would make hstun-ctl run that command.
+var Reserved = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`exit entry status test logs restart update show-join show-secret uninstall clean adopt forget doctor edit rollback
+		backup restore rotate-secret pin user scan-edges watch decoy notify version sub menu help path install panel node-agent add list revoke set lines usage reset-usage`) {
+		Reserved[w] = true
+	}
+}
+
+// CheckNewName is the check for a name that is about to be created: ValidName, a letter or digit first (a leading dash or dot would be read
+// as a flag by hstun-ctl), and not a word hstun-ctl treats as a command. Names already in a users file only have to pass ValidName.
+func CheckNewName(s string) error {
+	if !ValidName(s) {
+		return errors.New("the name must be 1-64 of A-Z a-z 0-9 . _ @ + -")
+	}
+	c := s[0]
+	if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+		return errors.New("the name must start with a letter or a digit")
+	}
+	if Reserved[strings.ToLower(s)] || Reserved[strings.ToLower(KeyName(s))] {
+		return fmt.Errorf("%q is a word hstun-ctl reads as a command: pick another name", s)
+	}
+	return nil
+}
+
+// SafeKeyName reports whether name is safe to hand to hstun-ctl as the name of a key.
+func SafeKeyName(name string) bool {
+	if name == "" || len(name) > 32 || Reserved[strings.ToLower(name)] {
+		return false
+	}
+	c := name[0]
+	if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 // ValidNodeName reports whether s is an acceptable node name.
 func ValidNodeName(s string) bool { return nodeRe.MatchString(s) }
 

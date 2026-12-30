@@ -4027,6 +4027,8 @@ take_word() { # a word that is not a flag: the argument of the command before it
   else die "unknown argument: $1 (see: install.sh help)"; fi
 }
 while [ $# -gt 0 ]; do
+  # after `user` or `path`, a word that is not a flag is an argument (a user can be named "version" or "restart"), never a command
+  if { [ "$CMD" = user ] || [ "$CMD" = path ]; } && [ "${1#-}" = "$1" ]; then take_word "$1"; shift; continue; fi
   case "$1" in
     status | test) if [ "$CMD" = notify ]; then take_word "$1"; else CMD=$1; fi ;;
     exit | entry | logs | restart | update | show-join | show-secret | uninstall | clean | adopt | forget | doctor | edit | rollback | backup | restore | rotate-secret | pin | user | scan-edges | watch | decoy | notify | version | sub | menu | help) CMD=$1 ;;

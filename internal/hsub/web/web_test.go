@@ -297,6 +297,11 @@ func TestUserLifecycle(t *testing.T) {
 	if code, _, raw := e.do("POST", "users", map[string]any{"name": "bad name"}); code != 400 {
 		t.Fatalf("bad name: %d %s", code, raw)
 	}
+	for _, n := range []string{"version", "restart", "-x", ".x"} {
+		if code, _, raw := e.do("POST", "users", map[string]any{"name": n}); code != 400 || !strings.Contains(raw, "error") {
+			t.Fatalf("name %q must be refused: %d %s", n, code, raw)
+		}
+	}
 	body := map[string]any{"name": "ali", "title": "Ali", "total": 200_000_000_000, "expire": 1900000000, "reset": "monthly", "reset_day": 5, "mbit": 10,
 		"attach": []map[string]any{{"node": "Jery", "inbound": "cf"}}}
 	code, m, raw := e.do("POST", "users", body)
