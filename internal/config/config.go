@@ -95,6 +95,19 @@ type XUI struct {
 	DisableMissing  bool   `toml:"disable_missing"`  // disable users whose subId vanished from the panel
 }
 
+// Panel is the web panel's own listener (see docs/panel.md). It is off until enabled, and it is a different listener from the one that
+// serves subscriptions, so the two can be published separately (the panel only over a private network, the subscriptions publicly).
+type Panel struct {
+	Enabled      bool   `toml:"enabled"`
+	Listen       string `toml:"listen"`        // default 127.0.0.1:18481
+	BasePath     string `toml:"base_path"`     // secret path prefix of the page and its API
+	AuthFile     string `toml:"auth_file"`     // admin user name and password hash (hsub panel set-password)
+	TLSCert      string `toml:"tls_cert"`      // optional: serve HTTPS directly
+	TLSKey       string `toml:"tls_key"`       //
+	SessionHours int    `toml:"session_hours"` // idle time before a login ends
+	TrustProxy   Trust  `toml:"trust_proxy"`   // read the client address from a loopback proxy, as the top-level key does
+}
+
 type Config struct {
 	Listen      string `toml:"listen"`
 	BasePath    string `toml:"base_path"`
@@ -124,8 +137,11 @@ type Config struct {
 	Decoy       Decoy    `toml:"decoy"`
 	Cache       Cache    `toml:"cache"`
 	Rate        Rate     `toml:"rate"`
-	Static      Static   `toml:"static"`
-	XUI         XUI      `toml:"xui"`
+	Panel       Panel    `toml:"panel"`
+	// SettingsFile holds the settings the web panel can change (see Overlay); it wins over this file for those keys.
+	SettingsFile string `toml:"settings_file"`
+	Static       Static `toml:"static"`
+	XUI          XUI    `toml:"xui"`
 }
 
 var basePathRe = regexp.MustCompile(`^[A-Za-z0-9_-]{6,64}$`)
@@ -160,7 +176,9 @@ func Defaults() Config {
 		Decoy:          Decoy{MinDelayMS: 20, MaxDelayMS: 200},
 		Cache: Cache{TTL: Duration(5 * time.Minute), StaleMax: Duration(24 * time.Hour),
 			Timeout: Duration(10 * time.Second), MaxBody: 1 << 20},
-		Rate: Rate{PerMinute: 60, Burst: 20},
+		Rate:         Rate{PerMinute: 60, Burst: 20},
+		SettingsFile: "/etc/hsub/settings.json",
+		Panel:        Panel{Listen: "127.0.0.1:18481", AuthFile: "/etc/hsub/panel-auth.json", SessionHours: 12},
 	}
 }
 
@@ -199,14 +217,77 @@ func (c *Config) Validate() error {
 	if c.Decoy.MinDelayMS < 0 || c.Decoy.MaxDelayMS < c.Decoy.MinDelayMS {
 		return errors.New("decoy delay: 0 <= min_delay_ms <= max_delay_ms")
 	}
-	if c.DefaultPeriod < 1 {
-		return errors.New("default_interval must be at least 1 (hours)")
-	}
 	if c.UsageMaxAge.D() < 0 {
 		return errors.New("usage_max_age must not be negative (0 = never ignore stored usage)")
 	}
 	if c.ReloadPoll.D() < time.Second {
 		return errors.New("reload_poll must be at least 1s")
+	}
+	if err := c.validateServing(); err != nil {
+		return err
+	}
+	if c.ReportDays < 1 || c.ReportDays > 3650 {
+		return errors.New("report_days must be between 1 and 3650")
+	}
+	if c.ReportMaxMB < 1 || c.ReportMaxMB > 100000 {
+		return errors.New("report_max_mb must be between 1 and 100000")
+	}
+	if c.Reports && !filepath.IsAbs(c.DataDir) {
+		return errors.New("data_dir must be an absolute path when reports are enabled")
+	}
+	if c.Panel.Enabled {
+		p := c.Panel
+		if _, _, err := net.SplitHostPort(p.Listen); err != nil {
+			return fmt.Errorf("panel.listen %q: %w", p.Listen, err)
+		}
+		if !basePathRe.MatchString(p.BasePath) {
+			return errors.New("panel.base_path must be 6-64 characters of A-Z a-z 0-9 _ - (a secret prefix: hsub-ctl panel init makes one)")
+		}
+		if p.BasePath == c.BasePath {
+			return errors.New("panel.base_path must differ from base_path")
+		}
+		if p.AuthFile == "" {
+			return errors.New("panel.auth_file is required")
+		}
+		if (p.TLSCert == "") != (p.TLSKey == "") {
+			return errors.New("panel.tls_cert and panel.tls_key go together")
+		}
+		if p.SessionHours < 1 || p.SessionHours > 24*30 {
+			return errors.New("panel.session_hours must be between 1 and 720")
+		}
+	}
+	if c.ReconcileEvery.D() < 5*time.Second {
+		return errors.New("reconcile_interval must be at least 5s")
+	}
+	return nil
+}
+
+// Deprecated lists the keys of a 0.2 config that 0.3 reads but ignores, so the operator can remove them.
+func (c *Config) Deprecated() []string {
+	var out []string
+	if c.XUI.Enabled || c.XUI.PanelURL != "" {
+		out = append(out, "[xui] (3x-ui sync was removed)")
+	}
+	if len(c.Static.Prepend)+len(c.Static.Append) > 0 {
+		out = append(out, "[static] (lines of other kinds are not served)")
+	}
+	d := Defaults()
+	if c.Cache != d.Cache {
+		out = append(out, "[cache] (there are no upstream subscriptions any more)")
+	}
+	if c.UserAgent != d.UserAgent {
+		out = append(out, "user_agent")
+	}
+	if c.UsageMaxAge != d.UsageMaxAge {
+		out = append(out, "usage_max_age")
+	}
+	return out
+}
+
+// validateServing checks the settings that shape the subscription answer (the ones the web panel can change).
+func (c *Config) validateServing() error {
+	if c.DefaultPeriod < 1 {
+		return errors.New("default_interval must be at least 1 (hours)")
 	}
 	if c.PublicBase != "" && !strings.HasPrefix(c.PublicBase, "https://") && !strings.HasPrefix(c.PublicBase, "http://") {
 		return errors.New("public_base must start with https:// (or http://)")
@@ -237,39 +318,5 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("mirrors: %q must be an https:// base URL (no credentials, query or fragment)", m)
 		}
 	}
-	if c.ReportDays < 1 || c.ReportDays > 3650 {
-		return errors.New("report_days must be between 1 and 3650")
-	}
-	if c.ReportMaxMB < 1 || c.ReportMaxMB > 100000 {
-		return errors.New("report_max_mb must be between 1 and 100000")
-	}
-	if c.Reports && !filepath.IsAbs(c.DataDir) {
-		return errors.New("data_dir must be an absolute path when reports are enabled")
-	}
-	if c.ReconcileEvery.D() < 5*time.Second {
-		return errors.New("reconcile_interval must be at least 5s")
-	}
 	return nil
-}
-
-// Deprecated lists the keys of a 0.2 config that 0.3 reads but ignores, so the operator can remove them.
-func (c *Config) Deprecated() []string {
-	var out []string
-	if c.XUI.Enabled || c.XUI.PanelURL != "" {
-		out = append(out, "[xui] (3x-ui sync was removed)")
-	}
-	if len(c.Static.Prepend)+len(c.Static.Append) > 0 {
-		out = append(out, "[static] (lines of other kinds are not served)")
-	}
-	d := Defaults()
-	if c.Cache != d.Cache {
-		out = append(out, "[cache] (there are no upstream subscriptions any more)")
-	}
-	if c.UserAgent != d.UserAgent {
-		out = append(out, "user_agent")
-	}
-	if c.UsageMaxAge != d.UsageMaxAge {
-		out = append(out, "usage_max_age")
-	}
-	return out
 }

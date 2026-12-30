@@ -107,6 +107,31 @@ ctl agent uninstall --purge --yes >/dev/null 2>&1 || true
 rm -rf "$tmp/agent"
 ctl install >/dev/null 2>&1 || fail "reinstall after the agent test"
 
+echo "7c. web panel: enable, account, disable"
+grep -q '^enabled = false' "$tmp/etc/hsub.toml" || fail "the panel must be off after install"
+grep -Eq '^base_path = "[0-9a-f]{16}"' <(sed -n '/^\[panel\]/,$p' "$tmp/etc/hsub.toml") || fail "panel base_path"
+ctl panel show | grep -q 'panel:    off' || fail "panel show (off)"
+if ctl panel enable --tls-cert /x/c.pem >/dev/null 2>&1; then fail "panel enable with a certificate but no key"; fi
+ctl panel enable --listen 127.0.0.1:18999 >"$tmp/out" 2>&1 || { cat "$tmp/out"; fail "panel enable"; }
+grep -q '^enabled = true' "$tmp/etc/hsub.toml" && grep -q '^listen = "127.0.0.1:18999"' <(sed -n '/^\[panel\]/,$p' "$tmp/etc/hsub.toml") || fail "panel keys not set"
+[ "$(grep -c '^\[panel\]' "$tmp/etc/hsub.toml")" = 1 ] || fail "[panel] must exist once"
+grep -q 'no admin account yet' "$tmp/out" || fail "no hint about the account"
+ctl panel set-password --random >"$tmp/out" || fail "set-password"
+grep -q '^password: ' "$tmp/out" || fail "random password not shown"
+[ "$(stat -c %a "$tmp/etc/panel-auth.json")" = 600 ] || fail "panel-auth.json mode"
+if grep -q "$(sed -n 's/^password: //p' "$tmp/out")" "$tmp/etc/panel-auth.json"; then fail "the password is stored in clear text"; fi
+ctl panel show | grep -q 'account:  set' || fail "panel show (account)"
+ctl check >/dev/null || fail "check with the panel on"
+ctl panel enable --tls-cert /x/c.pem --tls-key /x/k.pem >/dev/null 2>&1 || fail "panel enable with tls"
+grep -q '^tls_cert = "/x/c.pem"' "$tmp/etc/hsub.toml" || fail "tls_cert"
+ctl panel disable >/dev/null || fail "panel disable"
+grep -q '^enabled = false' "$tmp/etc/hsub.toml" || fail "panel not disabled"
+# an old config without a [panel] table gets one
+sed -i '/^\[panel\]/,$d' "$tmp/etc/hsub.toml"
+ctl panel enable >/dev/null 2>&1 || fail "panel enable on a 0.2 config"
+grep -q '^\[panel\]' "$tmp/etc/hsub.toml" && grep -Eq '^base_path = "[0-9a-f]{16}"' <(sed -n '/^\[panel\]/,$p' "$tmp/etc/hsub.toml") || fail "the table was not added"
+ctl panel disable >/dev/null
+
 echo "8. uninstall keeps data, --purge removes it"
 ctl uninstall --yes >/dev/null
 [ ! -e "$tmp/bin/hsub" ] && [ -f "$tmp/etc/users.json" ] || fail "uninstall"

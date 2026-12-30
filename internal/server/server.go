@@ -44,6 +44,10 @@ type Server struct {
 	mu    sync.Mutex // guards stamp
 	stamp users.Stamp
 
+	// live is the config with the web panel's settings (settings_file) on top: announcement, mirrors, title, interval.
+	live     atomic.Pointer[config.Config]
+	setStamp users.Stamp
+
 	store    *reports.Store
 	onChange func()
 
@@ -95,6 +99,9 @@ func New(cfg *config.Config, log *slog.Logger, o Options) (*Server, error) {
 		}
 		s.decoy = b
 	}
+	if err := s.ReloadSettings(); err != nil {
+		return nil, err
+	}
 	if err := s.Reload(); err != nil {
 		return nil, err
 	}
@@ -105,6 +112,27 @@ func New(cfg *config.Config, log *slog.Logger, o Options) (*Server, error) {
 	}
 	return s, nil
 }
+
+// ReloadSettings re-reads the settings the web panel changed (settings_file). A broken file keeps the previous ones.
+func (s *Server) ReloadSettings() error {
+	st := users.StatStamp(s.cfg.SettingsFile)
+	o, err := config.ReadOverlay(s.cfg.SettingsFile)
+	if err != nil {
+		return err
+	}
+	c, err := o.Apply(s.cfg)
+	if err != nil {
+		return err
+	}
+	s.live.Store(c)
+	s.mu.Lock()
+	s.setStamp = st
+	s.mu.Unlock()
+	return nil
+}
+
+// Settings is the config as it applies now, including the settings made in the panel.
+func (s *Server) Settings() *config.Config { return s.live.Load() }
 
 // Reload re-reads the users file. On an error the previous users stay active.
 func (s *Server) Reload() error {
@@ -143,7 +171,16 @@ func (s *Server) Watch(ctx context.Context) {
 		case <-t.C:
 			s.mu.Lock()
 			same := s.stamp == users.StatStamp(s.cfg.UsersFile)
+			setSame := s.setStamp == users.StatStamp(s.cfg.SettingsFile)
 			s.mu.Unlock()
+			if !setSame {
+				if err := s.ReloadSettings(); err != nil {
+					s.mu.Lock()
+					s.setStamp = users.StatStamp(s.cfg.SettingsFile)
+					s.mu.Unlock()
+					s.log.Error("settings reload failed, keeping the previous settings", "err", err)
+				}
+			}
 			if !same {
 				s.reloadLogged("file changed")
 				if s.onChange != nil {
@@ -321,25 +358,26 @@ func (s *Server) respond(w http.ResponseWriter, r *http.Request, u *users.User, 
 	default:
 		body = subs.Encode(texts)
 	}
-	s.headers(w, u)
-	if s.cfg.Announce != "" {
-		text := announceFor(s.cfg.Announce, s.cfg.AnnounceLang, r.Header.Get("Accept-Language"))
-		if len(s.cfg.AnnounceLang) > 0 {
+	live := s.live.Load()
+	s.headers(w, u, live)
+	if live.Announce != "" {
+		text := announceFor(live.Announce, live.AnnounceLang, r.Header.Get("Accept-Language"))
+		if len(live.AnnounceLang) > 0 {
 			w.Header().Add("Vary", "Accept-Language")
 		}
 		// base64 keeps any language and the header ASCII; Hiddify and PTunnel read the same "base64:" form
 		w.Header().Set("Announce", "base64:"+base64.StdEncoding.EncodeToString([]byte(text)))
-		if s.cfg.AnnounceURL != "" {
-			w.Header().Set("Announce-Url", s.cfg.AnnounceURL)
+		if live.AnnounceURL != "" {
+			w.Header().Set("Announce-Url", live.AnnounceURL)
 		}
 	}
 	if s.cfg.Reports {
 		w.Header().Set("PTunnel-Report", "1") // this server takes diagnostics reports at <url>/report
 	}
-	if len(s.cfg.Mirrors) > 0 {
+	if len(live.Mirrors) > 0 {
 		// the same path and token on every other public base; the header is never logged (it holds the token)
 		var m []string
-		for _, b := range s.cfg.Mirrors {
+		for _, b := range live.Mirrors {
 			m = append(m, strings.TrimRight(b, "/")+"/"+s.cfg.BasePath+"/"+u.Token)
 		}
 		w.Header().Set("PTunnel-Mirrors", strings.Join(m, ", "))
@@ -371,19 +409,19 @@ func UserInfo(u *users.User) string {
 	return v
 }
 
-func (s *Server) headers(w http.ResponseWriter, u *users.User) {
+func (s *Server) headers(w http.ResponseWriter, u *users.User, live *config.Config) {
 	h := w.Header()
 	if v := UserInfo(u); v != "" {
 		h.Set("Subscription-Userinfo", v)
 	}
 	iv := u.Interval
 	if iv < 1 {
-		iv = s.cfg.DefaultPeriod
+		iv = live.DefaultPeriod
 	}
 	h.Set("Profile-Update-Interval", strconv.Itoa(iv))
 	title := u.Title
 	if title == "" {
-		title = s.cfg.DefaultTitle
+		title = live.DefaultTitle
 	}
 	if safeHeader(title) {
 		h.Set("Profile-Title", subs.TitleHeader(title))

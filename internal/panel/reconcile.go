@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,8 +31,36 @@ type Reconciler struct {
 
 	kick    chan struct{}
 	clients map[string]NodeAPI // by address, token and pin: one HTTP client (and its connection) per node, not one per pass
+	cmu     sync.Mutex         // guards clients
 	mu      sync.Mutex         // one tick at a time
 	own     atomic.Pointer[users.Stamp]
+	snap    atomic.Pointer[[]NodeState]
+}
+
+// NodeState is what the last pass saw of one node: the web panel shows it.
+type NodeState struct {
+	Name     string          `json:"name"`
+	OK       bool            `json:"ok"`
+	Err      string          `json:"error,omitempty"`
+	Checked  int64           `json:"checked,omitempty"` // Unix seconds of the pass
+	Agent    string          `json:"agent,omitempty"`
+	Host     string          `json:"host,omitempty"`
+	Inbounds []agent.Inbound `json:"inbounds,omitempty"`
+}
+
+// Snapshot returns what the last pass saw of every node (empty before the first pass).
+func (r *Reconciler) Snapshot() []NodeState {
+	if p := r.snap.Load(); p != nil {
+		return append([]NodeState(nil), *p...)
+	}
+	return nil
+}
+
+// Node returns the client of a node (one per address, token and pin).
+func (r *Reconciler) Node(n users.Node) NodeAPI {
+	r.cmu.Lock()
+	defer r.cmu.Unlock()
+	return r.api(n)
 }
 
 // OwnStamp is the stamp of the users file right after this reconciler wrote it (zero before the first write). The server uses it to tell its
@@ -88,6 +117,8 @@ func (r *Reconciler) tickLogged(ctx context.Context) {
 type view struct {
 	api      NodeAPI
 	err      error
+	info     Info
+	ibs      []agent.Inbound
 	inbounds map[string]agent.Inbound
 	users    map[string][]agent.User
 }
@@ -110,10 +141,12 @@ func (r *Reconciler) Tick(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	now := r.Now()
 	if len(f.Nodes) == 0 {
+		empty := []NodeState{}
+		r.snap.Store(&empty)
 		return nil
 	}
-	now := r.Now()
 	need := map[string]map[string]bool{}
 	want := func(node, inbound string) {
 		if need[node] == nil {
@@ -131,7 +164,11 @@ func (r *Reconciler) Tick(ctx context.Context) error {
 	for _, rv := range f.Revoke {
 		want(rv.Node, rv.Inbound)
 	}
+	for _, n := range f.Nodes {
+		want(n.Name, "") // every enabled node is read, so the panel can show its inbounds
+	}
 	views := r.fetch(ctx, f, need)
+	r.snapshot(f, views, now)
 
 	var results []result
 	for i := range f.Users {
@@ -158,6 +195,30 @@ func (r *Reconciler) Tick(ctx context.Context) error {
 	return r.store(f, results, done, now)
 }
 
+func (r *Reconciler) snapshot(f *users.File, views map[string]*view, now time.Time) {
+	out := make([]NodeState, 0, len(f.Nodes))
+	for _, n := range f.Nodes {
+		st := NodeState{Name: n.Name, Checked: now.Unix()}
+		v := views[n.Name]
+		switch {
+		case !n.Enabled:
+			st.Err = "disabled"
+		case v == nil:
+			st.Err = "not read"
+		case v.err != nil:
+			st.Err = trim(v.err.Error())
+		default:
+			st.OK, st.Agent, st.Host = true, v.info.Agent, v.info.Host
+			for _, ib := range v.ibs {
+				st.Inbounds = append(st.Inbounds, ib)
+			}
+			sort.Slice(st.Inbounds, func(i, j int) bool { return st.Inbounds[i].ID < st.Inbounds[j].ID })
+		}
+		out = append(out, st)
+	}
+	r.snap.Store(&out)
+}
+
 // fetch reads every needed node in parallel.
 func (r *Reconciler) fetch(ctx context.Context, f *users.File, need map[string]map[string]bool) map[string]*view {
 	out := map[string]*view{}
@@ -168,7 +229,7 @@ func (r *Reconciler) fetch(ctx context.Context, f *users.File, need map[string]m
 		if n == nil || !n.Enabled {
 			continue
 		}
-		api := r.api(*n)
+		api := r.Node(*n)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -179,6 +240,10 @@ func (r *Reconciler) fetch(ctx context.Context, f *users.File, need map[string]m
 			if err != nil {
 				v.err = err
 			} else {
+				v.ibs = ibs
+				if inf, err := v.api.Info(cctx); err == nil {
+					v.info = inf
+				}
 				for _, ib := range ibs {
 					v.inbounds[ib.ID] = ib
 				}

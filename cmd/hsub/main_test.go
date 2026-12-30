@@ -22,6 +22,7 @@ import (
 	"hsub/internal/panel"
 	"hsub/internal/server"
 	"hsub/internal/users"
+	"hsub/internal/web"
 )
 
 const pairSecret = "deadbeefcafe0011"
@@ -409,5 +410,53 @@ func TestCheckReportsOldConfigKeys(t *testing.T) {
 	out := e.hsub("check")
 	if !strings.Contains(out, "ignored since 0.3.0: user_agent") || !strings.Contains(out, "0 users and 0 nodes") {
 		t.Fatal(out)
+	}
+}
+
+func TestPanelPasswordAndShow(t *testing.T) {
+	dir := t.TempDir()
+	auth := filepath.Join(dir, "auth.json")
+	e := newTenv(t, "[panel]\nenabled = true\nbase_path = \"panelbase1\"\nlisten = \"127.0.0.1:18481\"\nauth_file = "+fmt.Sprintf("%q", auth)+"\n")
+	if out := e.hsub("panel", "show"); !strings.Contains(out, "panel:    on") || !strings.Contains(out, "http://127.0.0.1:18481/panelbase1/") || !strings.Contains(out, "not set yet") {
+		t.Fatal(out)
+	}
+	stdin = strings.NewReader("short\n")
+	defer func() { stdin = os.Stdin }()
+	if _, err := e.try("panel", "set-password", "--password-file", "-"); err == nil {
+		t.Fatal("a short password was accepted")
+	}
+	stdin = strings.NewReader("a long enough password\n")
+	out := e.hsub("panel", "set-password", "--password-file", "-", "--user", "boss")
+	if strings.Contains(out, "long enough") || !strings.Contains(out, "boss is set") {
+		t.Fatal(out)
+	}
+	a, err := web.ReadAuth(auth)
+	if err != nil || a.User != "boss" || !a.Check("boss", "a long enough password") {
+		t.Fatalf("auth file: %v %+v", err, a)
+	}
+	out = e.hsub("panel", "set-password", "--random")
+	m := regexp.MustCompile(`password: (\S{20})\n`).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no random password shown: %q", out)
+	}
+	if a, _ := web.ReadAuth(auth); !a.Check("admin", m[1]) {
+		t.Fatal("the random password does not work")
+	}
+	if !strings.Contains(e.hsub("panel", "show"), "account:  set") {
+		t.Fatal("show after the password")
+	}
+}
+
+func TestPanelConfigIsChecked(t *testing.T) {
+	for _, extra := range []string{
+		"[panel]\nenabled = true\nbase_path = \"x\"\n",                            // too short
+		"[panel]\nenabled = true\nbase_path = \"basepath1\"\n",                    // the same as the subscription path
+		"[panel]\nenabled = true\nbase_path = \"panelbase1\"\ntls_cert = \"c\"\n", // a certificate without a key
+		"[panel]\nenabled = true\nbase_path = \"panelbase1\"\nlisten = \"nope\"\n",
+	} {
+		e := newTenv(t, extra)
+		if _, err := e.try("check"); err == nil {
+			t.Errorf("accepted:\n%s", extra)
+		}
 	}
 }

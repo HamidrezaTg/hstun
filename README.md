@@ -26,6 +26,8 @@ Version 0.3.0. Pre-release, not independently audited. Design notes: [docs/panel
 - **The subscription.** Base64 `hstun://` lines (also `?format=plain` and `?format=json`), with `Subscription-Userinfo` (used, total,
   expiry), `Profile-Title`, `Profile-Update-Interval`, the announcement, and a decoy 404 for every other URL, method and wrong
   token. Per-IP rate limit.
+- **A web panel** (off until you enable it): dashboard, nodes, inbounds, users with quota bars and QR codes, settings, activity log, backups,
+  in English and Persian. [docs/panel.md](docs/panel.md)
 - **Diagnostics reports** from PTunnel, Telegram alerts for them, and an IP-to-ASN table (below).
 
 ## Quick start
@@ -57,6 +59,9 @@ It creates the `hsub` system user, `/etc/hsub/hsub.toml` (random `base_path`), a
    hsub-ctl user add alice --attach Jery/cf --attach Helsinki/app --total 200GB --reset monthly --expire 2027-12-31
    hsub-ctl user show alice --url        # the URL is the user's secret: send it privately
    ```
+
+Prefer a web page? `hsub-ctl panel enable --listen <private address>:18481`, then `hsub-ctl panel set-password --random`
+([docs/panel.md](docs/panel.md)).
 
 The panel talks to the agents every 30 seconds (`reconcile_interval`) and right after you change the users file. `hsub-ctl user show
 alice` shows, for each inbound, its state (`ok`, `cut`, `error` with the reason) and the usage.

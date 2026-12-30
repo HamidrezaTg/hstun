@@ -88,7 +88,7 @@ panel matches their name on every discovered inbound and attaches them.
 
 ## Status (2026-12-30)
 
-Phase 1 (agent) and phase 2 (panel core) are built on branch `panel`: nodes, attachments, reconciler, one total quota, the new subscription, the CLI. The web panel (phase 3) and the 0.3.0 release (phase 4) are open.
+Phase 1 (agent) and phase 2 (panel core) are built on branch `panel`: nodes, attachments, reconciler, one total quota, the new subscription, the CLI. The web panel (phase 3, docs/panel.md) is built too. The 0.3.0 release (phase 4) and the migration of the real hosts are open.
 
 ## Order of work
 

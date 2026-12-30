@@ -15,6 +15,8 @@
 #   agent install --listen HOST:PORT [--advertise HOST:PORT] [--allow IP|CIDR]... [--version X.Y.Z]
 #                                 on a host that runs hstun exits: install the node agent and print the join string for the panel
 #   agent update | status | logs [-f] | join | rotate-token | uninstall [--purge] [--yes]
+#   panel enable [--listen HOST:PORT] [--tls-cert FILE --tls-key FILE] | disable | set-password [--random] | show
+#                                 the web panel (login page, nodes, inbounds, users); off until you enable it
 set -Eeuo pipefail
 pwd >/dev/null 2>&1 || cd / 2>/dev/null || true
 
@@ -175,6 +177,13 @@ burst = 20
 [decoy]
 min_delay_ms = 20
 max_delay_ms = 200
+
+# The web panel (hsub-ctl panel enable). It has its own listener and a secret path prefix.
+[panel]
+enabled = false
+listen = "127.0.0.1:18481"
+base_path = "$(rand_hex 8)"
+auth_file = "$ETC/panel-auth.json"
 EOT
   own "root:$SVC_USER" "$ETC/hsub.toml"; chmod 0640 "$ETC/hsub.toml"
 }
@@ -546,8 +555,67 @@ cmd_agent() {
       if [ ! -f "$ETC/hsub.toml" ]; then rm -f "$BIN_DIR/hsub" "$BIN_DIR/hsub.prev" "$BIN_DIR/hsub-ctl"; rm -rf "${SHARE_DIR:?}"; fi
       info "agent removed$([ "$purge" = 1 ] && echo ", with $AGENT_ETC")"
       ;;
-    help | -h | --help) sed -n '14,16p' "$0" | sed 's/^# \{0,1\}//' ;;
+    help | -h | --help) sed -n '15,17p' "$0" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown agent command $sub (install, update, status, logs, join, rotate-token, uninstall)" ;;
+  esac
+}
+
+# ---------- web panel ----------
+# set_panel_key KEY VALUE: set a key in the [panel] table of hsub.toml (the table is added when missing)
+set_panel_key() {
+  local key=$1 val=$2 tmp
+  tmp=$(mktemp)
+  awk -v key="$key" -v val="$val" '
+    /^\[/ { if (inpanel && !done) { print key " = " val; done = 1 } inpanel = ($0 == "[panel]"); seen = seen || inpanel }
+    inpanel && $0 ~ "^" key "[ \t]*=" { print key " = " val; done = 1; next }
+    { print }
+    END { if (!seen) { print ""; print "[panel]"; print key " = " val } else if (inpanel && !done) print key " = " val }
+  ' "$ETC/hsub.toml" >"$tmp"
+  cat "$tmp" >"$ETC/hsub.toml"; rm -f "$tmp"
+}
+
+panel_has_key() { awk -v key="$1" '/^\[/ { inp = ($0 == "[panel]") } inp && $0 ~ "^" key "[ \t]*=" { f = 1 } END { exit f ? 0 : 1 }' "$ETC/hsub.toml"; }
+
+cmd_panel() {
+  local sub=${1:-help}
+  [ $# -eq 0 ] || shift
+  case "$sub" in
+    enable)
+      local listen="" cert="" key=""
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --listen) listen=${2:?--listen needs HOST:PORT}; shift 2 ;;
+          --tls-cert) cert=${2:?--tls-cert needs a file}; shift 2 ;;
+          --tls-key) key=${2:?--tls-key needs a file}; shift 2 ;;
+          *) die "panel enable: unknown flag $1" ;;
+        esac
+      done
+      need_root
+      [ -f "$ETC/hsub.toml" ] || die "hsub is not installed (no $ETC/hsub.toml)"
+      [ -z "$cert$key" ] || { [ -n "$cert" ] && [ -n "$key" ]; } || die "--tls-cert and --tls-key go together"
+      panel_has_key base_path || set_panel_key base_path "\"$(rand_hex 8)\""
+      panel_has_key auth_file || set_panel_key auth_file "\"$ETC/panel-auth.json\""
+      [ -z "$listen" ] || set_panel_key listen "\"$listen\""
+      if [ -n "$cert" ]; then set_panel_key tls_cert "\"$cert\""; set_panel_key tls_key "\"$key\""; fi
+      set_panel_key enabled true
+      "$BIN_DIR/hsub" check -config "$ETC/hsub.toml" >/dev/null || die "the config does not pass: hsub check -config $ETC/hsub.toml"
+      sysd restart "$UNIT"
+      info "the web panel is on"
+      run_hsub panel show
+      if ! [ -f "$(toml_get auth_file)" ]; then
+        info "no admin account yet. Make one: hsub-ctl panel set-password --random   (or without --random to type a password)"
+      fi
+      ;;
+    disable)
+      need_root
+      [ -f "$ETC/hsub.toml" ] || die "hsub is not installed (no $ETC/hsub.toml)"
+      set_panel_key enabled false
+      sysd restart "$UNIT"
+      info "the web panel is off"
+      ;;
+    set-password | show) run_hsub panel "$sub" "$@" ;;
+    help | -h | --help) sed -n '18,19p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) die "unknown panel command $sub (enable, disable, set-password, show)" ;;
   esac
 }
 
@@ -577,9 +645,10 @@ main() {
     reload) need_root; sysd kill -s HUP "$UNIT"; info "sent SIGHUP (users are re-read; the server also polls every few seconds)" ;;
     uninstall) cmd_uninstall "$@" ;;
     agent) cmd_agent "$@" ;;
+    panel) cmd_panel "$@" ;;
     user | node | inbound | check | report | notify | asn-update) run_hsub "$cmd" "$@" ;;
     version) printf 'hsub-ctl %s\n' "$INSTALLER_VERSION" ;;
-    help | -h | --help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
+    help | -h | --help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown command $cmd (try: hsub-ctl help)" ;;
   esac
 }
