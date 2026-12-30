@@ -81,3 +81,35 @@ func TestParseImportLinesAndJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestAOneLineHstunLineCannotCarryMore(t *testing.T) {
+	good := FromPairOrFatal(t)
+	for _, bad := range []string{
+		good + "\nvless://evil@h:1#y",
+		good + "\r\nvless://evil@h:1#y",
+		good + "#x\nvless://evil@h:1#y",
+		good + "#a b",
+		good + "\x00",
+		strings.Replace(good, "hstun://", "hstun://\n", 1),
+	} {
+		if _, err := Parse(bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+		if _, err := Normalize(bad, ""); err == nil {
+			t.Errorf("normalized %q", bad)
+		}
+	}
+	if _, err := Parse(good + "#Jery%20%C2%B7%20ws"); err != nil {
+		t.Errorf("a percent-encoded name must pass: %v", err)
+	}
+}
+
+func FromPairOrFatal(t *testing.T) string {
+	t.Helper()
+	body := base64.StdEncoding.EncodeToString([]byte("server=h.example.org:443\ncarrier=ws\nsecret=00ff00ff\nuser=0123456789abcdef\n"))
+	l, err := FromPair("hstun-pair:"+body, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.SplitN(l, "#", 2)[0]
+}

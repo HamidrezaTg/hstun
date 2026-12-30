@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -613,5 +614,138 @@ func TestAuthRecord(t *testing.T) {
 	}
 	if pw, err := RandomPassword(); err != nil || len(pw) != 20 {
 		t.Errorf("random password: %q %v", pw, err)
+	}
+}
+
+// ---- batch 1: findings of the review ----
+
+func (e *env) doBG(method, path string) int {
+	e.t.Helper()
+	req, _ := http.NewRequest(method, e.ts.URL+"/"+base+"/api/"+path, nil)
+	req.Header.Set("X-Hsub-Background", "1")
+	resp, err := e.cl.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestOpenTabDoesNotKeepALoginAliveForEver(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	// the page's refresh timer asks every 15 s: it must not extend the idle time
+	for i := 0; i < 3; i++ {
+		e.now = e.now.Add(15 * time.Minute)
+		if code := e.doBG("GET", "dashboard"); code != 200 {
+			t.Fatalf("after %d refreshes: %d", i+1, code)
+		}
+	}
+	e.now = e.now.Add(30 * time.Minute) // 75 minutes in, the idle time is 1 hour and only refreshes happened
+	if code, _, _ := e.do("GET", "users", nil); code != 401 {
+		t.Errorf("refreshes alone must not keep the login: %d", code)
+	}
+	// real use does extend it, up to an absolute limit
+	e.now = e.now.Add(2 * time.Minute)
+	e.login()
+	for i := 0; i < 300; i++ {
+		e.now = e.now.Add(50 * time.Minute)
+		if code, _, _ := e.do("GET", "users", nil); code != 200 {
+			if e.now.Sub(time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)) < maxSessionAge {
+				t.Fatalf("ended too early at %v: %d", e.now, code)
+			}
+			return
+		}
+	}
+	t.Error("a session must end after the absolute limit even when it is used all the time")
+}
+
+func TestPasswordResetFromTheCommandLineEndsWebSessions(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	if code, _, _ := e.do("GET", "users", nil); code != 200 {
+		t.Fatal(code)
+	}
+	// hstun panel web set-password runs in another process and writes the file
+	e.now = e.now.Add(time.Minute)
+	a, err := NewAuth("admin", "another long password", e.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteAuth(e.cfg.Panel.AuthFile, a); err != nil {
+		t.Fatal(err)
+	}
+	e.now = e.now.Add(10 * time.Second) // past the 5 s the file's time is cached
+	if code, _, _ := e.do("GET", "users", nil); code != 401 {
+		t.Errorf("a login made before the password changed must end: %d", code)
+	}
+}
+
+func TestLoginLimitCountsAnIPv6NetworkOnceAndEveryoneTogether(t *testing.T) {
+	e := newEnv(t)
+	for i, ip := range []string{"2001:db8:1:2::1", "2001:db8:1:2::2", "2001:db8:1:2:aaaa::3", "2001:db8:1:2::4", "2001:db8:1:2::5"} {
+		if !e.w.allowLogin(ip) {
+			t.Fatalf("attempt %d refused too early", i+1)
+		}
+	}
+	if e.w.allowLogin("2001:db8:1:2::99") {
+		t.Error("a sixth attempt from the same /64 must be refused")
+	}
+	if !e.w.allowLogin("2001:db8:1:3::1") {
+		t.Error("another /64 has its own budget")
+	}
+	// many addresses together: 60 a minute in all
+	e.now = e.now.Add(2 * time.Minute)
+	n := 0
+	for i := 0; i < 200; i++ {
+		if e.w.allowLogin(fmt.Sprintf("198.51.%d.%d", i/250, i%250)) {
+			n++
+		}
+	}
+	if n != 60 {
+		t.Errorf("%d attempts allowed in a minute from 200 different addresses, want 60", n)
+	}
+}
+
+func TestFailedLoginAuditHoldsOnlyWhatLooksLikeAName(t *testing.T) {
+	e := newEnv(t)
+	e.do("POST", "login", map[string]string{"user": "mypassword is correct horse", "password": "x"})
+	e.now = e.now.Add(2 * time.Minute)
+	e.do("POST", "login", map[string]string{"user": "mallory", "password": "x"})
+	e.login()
+	b, _ := os.ReadFile(e.w.auditPath())
+	if strings.Contains(string(b), "correct horse") {
+		t.Errorf("a password typed into the name box reached the log:\n%s", b)
+	}
+	if !strings.Contains(string(b), `"target":"mallory"`) || !strings.Contains(string(b), "(not a name)") {
+		t.Errorf("audit:\n%s", b)
+	}
+}
+
+func TestRestoreRevokesWhatTheBackupDoesNotHave(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	e.do("POST", "users", map[string]any{"name": "ali", "attach": []map[string]any{{"node": "Jery", "inbound": "cf"}}})
+	e.do("POST", "users", map[string]any{"name": "bob", "attach": []map[string]any{{"node": "Jery", "inbound": "cf"}}})
+	// a backup made when only ali existed, with ali on another inbound
+	old := &users.File{Nodes: []users.Node{{Name: "Jery", Addr: "j.example:1", Token: "tok", SPKI: "pin", Enabled: true, Added: e.now}}}
+	tok, _ := users.NewToken()
+	old.Users = []users.User{{Name: "ali", Token: tok, Enabled: true, Created: e.now, Attach: []users.Attach{{Node: "Jery", Inbound: "app"}}}}
+	raw, _ := json.Marshal(old)
+	if code, _, body := e.do("POST", "restore", string(raw)); code != 200 {
+		t.Fatalf("restore: %d %s", code, body)
+	}
+	f, _ := users.Read(e.cfg.UsersFile)
+	have := map[string]bool{}
+	for _, r := range f.Revoke {
+		have[r.Node+"/"+r.Inbound+"/"+r.Name] = true
+	}
+	if !have["Jery/cf/ali"] || !have["Jery/cf/bob"] || have["Jery/app/ali"] {
+		t.Errorf("the keys that the backup does not have must be queued for revocation, the one it has must not: %+v", f.Revoke)
+	}
+	// a node with a broken address is refused
+	bad := `{"nodes":[{"name":"X","addr":"nope","token":"t","spki":"s","enabled":true}],"users":[]}`
+	if code, _, _ := e.do("POST", "restore", bad); code != 400 {
+		t.Errorf("a bad node address: %d", code)
 	}
 }

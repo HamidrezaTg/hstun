@@ -48,8 +48,13 @@ type Web struct {
 
 	mu       sync.Mutex
 	sessions map[string]*session
-	logins   map[string][]time.Time // failed or all attempts per address
+	logins   map[string][]time.Time // login attempts per address
+	global   []time.Time            // login attempts of everybody
 	auditMu  sync.Mutex
+
+	amu    sync.Mutex // guards authAt and authUp
+	authAt time.Time
+	authUp time.Time
 }
 
 // New builds the panel.
@@ -294,11 +299,18 @@ func (w *Web) secure(r *http.Request) bool {
 	return false
 }
 
+// maxSessionAge is how long a login lasts at most, however busy the page is.
+const maxSessionAge = 7 * 24 * time.Hour
+
+// session returns the logged-in session of the request. A request that carries the header X-Hsub-Background (the page's own refresh timer)
+// does not extend the idle time, so an open tab does not keep a login alive for ever. A login made before the admin password last changed
+// is not valid any more (a reset from the command line ends every web session).
 func (w *Web) session(r *http.Request) *session {
 	c, err := r.Cookie(cookieName)
 	if err != nil || len(c.Value) < 20 {
 		return nil
 	}
+	pwAt := w.authUpdated()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	s := w.sessions[c.Value]
@@ -306,12 +318,29 @@ func (w *Web) session(r *http.Request) *session {
 		return nil
 	}
 	now := w.now()
-	if now.After(s.expires) {
+	if now.After(s.expires) || now.Sub(s.created) > maxSessionAge || s.created.Before(pwAt) {
 		delete(w.sessions, c.Value)
 		return nil
 	}
-	s.expires = now.Add(time.Duration(w.cfg.Panel.SessionHours) * time.Hour) // idle timeout: every use extends it
+	if r.Header.Get("X-Hsub-Background") == "" {
+		s.expires = now.Add(time.Duration(w.cfg.Panel.SessionHours) * time.Hour) // idle timeout: every use extends it
+	}
 	return s
+}
+
+// authUpdated is when the admin password was last set (read from the auth file at most every 5 seconds).
+func (w *Web) authUpdated() time.Time {
+	w.amu.Lock()
+	defer w.amu.Unlock()
+	now := w.now()
+	if now.Sub(w.authAt) < 5*time.Second && !w.authAt.IsZero() {
+		return w.authUp
+	}
+	w.authAt = now
+	if a, err := ReadAuth(w.cfg.Panel.AuthFile); err == nil {
+		w.authUp = time.Unix(a.Updated, 0)
+	}
+	return w.authUp
 }
 
 func randToken(n int) string {
@@ -324,7 +353,7 @@ func randToken(n int) string {
 
 func (w *Web) newSession(rw http.ResponseWriter, r *http.Request, user string) *session {
 	now := w.now()
-	s := &session{user: user, csrf: randToken(24), expires: now.Add(time.Duration(w.cfg.Panel.SessionHours) * time.Hour)}
+	s := &session{user: user, csrf: randToken(24), created: now, expires: now.Add(time.Duration(w.cfg.Panel.SessionHours) * time.Hour)}
 	tok := randToken(32)
 	w.mu.Lock()
 	for k, v := range w.sessions {
@@ -360,26 +389,55 @@ func (w *Web) dropSessions(keep *session) {
 	}
 }
 
-// allowLogin takes one attempt for the address: five per minute.
+// loginKey is the key an address is limited under: an IPv6 address counts as its /64 (a single host owns a whole /64 and can rotate in it).
+func loginKey(ip string) string {
+	if a, err := netip.ParseAddr(ip); err == nil && a.Is6() && !a.Is4In6() {
+		if p, err := a.Prefix(64); err == nil {
+			return p.String()
+		}
+	}
+	return ip
+}
+
+// allowLogin takes one attempt for the address: five per minute per address (per /64 for IPv6), and 60 per minute in all, so that many
+// addresses together cannot try passwords without end.
 func (w *Web) allowLogin(ip string) bool {
+	key := loginKey(ip)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	now := w.now()
 	cut := now.Add(-time.Minute)
-	l := w.logins[ip]
-	i := 0
-	for i < len(l) && l[i].Before(cut) {
-		i++
+	prune := func(l []time.Time) []time.Time {
+		i := 0
+		for i < len(l) && l[i].Before(cut) {
+			i++
+		}
+		return l[i:]
 	}
-	l = l[i:]
-	if len(w.logins) > 5000 {
-		w.logins = map[string][]time.Time{}
-	}
-	if len(l) >= 5 {
-		w.logins[ip] = l
+	w.global = prune(w.global)
+	l := prune(w.logins[key])
+	if len(w.global) >= 60 || len(l) >= 5 {
+		w.logins[key] = l
 		return false
 	}
-	w.logins[ip] = append(l, now)
+	if len(w.logins) >= 5000 { // forget the entries that have nothing recent; if all are recent, forget the oldest one
+		oldK, oldT := "", now
+		for k, v := range w.logins {
+			v = prune(v)
+			if len(v) == 0 {
+				delete(w.logins, k)
+				continue
+			}
+			if v[len(v)-1].Before(oldT) {
+				oldK, oldT = k, v[len(v)-1]
+			}
+		}
+		if len(w.logins) >= 5000 && oldK != "" {
+			delete(w.logins, oldK)
+		}
+	}
+	w.logins[key] = append(l, now)
+	w.global = append(w.global, now)
 	return true
 }
 
@@ -412,7 +470,7 @@ func (w *Web) login(rw http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		w.sleep(300 * time.Millisecond)
-		w.audit("-", ip, "login-failed", b.User, "")
+		w.audit("-", ip, "login-failed", safeName(b.User), "")
 		writeJSON(rw, http.StatusUnauthorized, map[string]string{"error": "wrong user name or password"})
 		return
 	}
@@ -476,4 +534,18 @@ func (w *Web) Close(ctx context.Context) {
 	w.mu.Lock()
 	w.sessions = map[string]*session{}
 	w.mu.Unlock()
+}
+
+// safeName is what the audit log records of a user name typed at the login: the name if it looks like one, else "(not a name)", so a
+// password typed into the wrong box never reaches the log.
+func safeName(s string) string {
+	if len(s) > 32 || checkUser(s) != nil {
+		return "(not a name)"
+	}
+	for _, r := range s {
+		if r < 0x21 || r > 0x7e {
+			return "(not a name)"
+		}
+	}
+	return s
 }

@@ -20,6 +20,7 @@ const (
 	SchemeLine = "hstun://"
 	PrefixPair = "hstun-pair:"
 	maxBody    = 8192
+	maxLine    = maxBody + 600 // the body, the scheme and a percent-encoded name of up to about 200 characters
 )
 
 // Line is a parsed hstun share line.
@@ -64,6 +65,10 @@ func Parse(s string) (Line, error) {
 	rest, ok := strings.CutPrefix(s, SchemeLine)
 	if !ok {
 		return Line{}, errors.New("not an hstun:// line")
+	}
+	// a line is one line: base64 decoders skip line breaks and a fragment is not checked, so a break inside would let one line carry more
+	if strings.ContainsAny(s, "\r\n\x00 \t") || len(s) > maxLine {
+		return Line{}, errors.New("hstun line: spaces, line breaks and control characters are not allowed")
 	}
 	body, frag, _ := strings.Cut(rest, "#")
 	if err := checkBody(body); err != nil {

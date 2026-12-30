@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -195,6 +196,12 @@ func (f *File) Validate() error {
 		if n.Addr == "" || n.Token == "" || n.SPKI == "" {
 			return fmt.Errorf("node %q: address, token and pin are required", n.Name)
 		}
+		if h, port, err := net.SplitHostPort(n.Addr); err != nil || h == "" || port == "" || len(n.Addr) > 255 {
+			return fmt.Errorf("node %q: the address must be host:port", n.Name)
+		}
+		if len(n.Token) > 256 || len(n.SPKI) > 128 || strings.ContainsAny(n.Token+n.SPKI+n.Addr, " \t\r\n\x00") {
+			return fmt.Errorf("node %q: the token or the pin is not valid", n.Name)
+		}
 	}
 	names, tokens, keys := map[string]bool{}, map[string]bool{}, map[string]string{}
 	for i := range f.Users {
@@ -222,8 +229,11 @@ func (f *File) Validate() error {
 		default:
 			return fmt.Errorf("user %q: reset must be none, daily, weekly or monthly", u.Name)
 		}
-		if u.ResetDay < 0 || u.ResetDay > 28 || u.Total < 0 || u.Mbit < 0 || u.Expire < 0 {
+		if u.ResetDay < 0 || u.ResetDay > 28 || u.Total < 0 || u.Mbit < 0 || u.Expire < 0 || u.Interval < 0 || u.Interval > 24*30 {
 			return fmt.Errorf("user %q: a limit is out of range", u.Name)
+		}
+		if len(u.Title) > 200 || len(u.Note) > 1000 || strings.ContainsAny(u.Title+u.Note, "\r\n\x00") {
+			return fmt.Errorf("user %q: the title or note is too long or has a line break", u.Name)
 		}
 		seen := map[string]bool{}
 		for _, a := range u.Attach {

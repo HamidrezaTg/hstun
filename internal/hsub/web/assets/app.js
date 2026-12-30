@@ -18,7 +18,7 @@
       reset_confirm: 'Zero the used data of this user on every exit now?', delete_user_confirm: 'Delete this user and revoke its keys on the exits?',
       keep_keys: 'Delete but keep the keys on the exits', no_users: 'No users yet.', no_inbounds: 'No inbounds yet: add a node first.', pick_inbounds: 'Inbounds this user gets',
       paths_hint: 'Paths (empty = all)', problem: 'Problem', st_ok: 'OK', st_cut: 'Cut', st_pending: 'Waiting', st_error: 'Error', lines: 'lines',
-      add_node: 'Add node', node_name: 'Node name', join: 'Join string', join_hint: 'Made by "hsub-ctl agent install" on the node. It holds the node\'s token.', set_join: 'New join string',
+      add_node: 'Add node', node_name: 'Node name', join: 'Join string', join_hint: 'Made by "hstun-ctl node-agent install" on the node. It holds the node\'s token.', set_join: 'New join string',
       address: 'Address', agent: 'Agent', host: 'Host', reachable: 'Reachable', unreachable: 'Not reachable', enable: 'Enable', disable: 'Disable',
       remove_node_confirm: 'Remove this node?', force_node: 'Users still have inbounds on this node. Remove anyway? Their keys on it will NOT be revoked.',
       mode: 'Mode', listen: 'Listen', carriers: 'Carriers', udp: 'UDP', version: 'hstun', healthy: 'Healthy', sessions: 'Sessions', keys_n: 'Keys', paths: 'Paths',
@@ -46,7 +46,7 @@
       reset_confirm: 'مصرف این کاربر همین حالا روی همهٔ خروجی‌ها صفر شود؟', delete_user_confirm: 'این کاربر حذف و کلیدهایش روی خروجی‌ها لغو شود؟',
       keep_keys: 'حذف اما کلیدها روی خروجی‌ها بمانند', no_users: 'هنوز کاربری نیست.', no_inbounds: 'هنوز اینباندی نیست: اول یک نود اضافه کنید.', pick_inbounds: 'اینباندهای این کاربر',
       paths_hint: 'مسیرها (خالی = همه)', problem: 'مشکل', st_ok: 'سالم', st_cut: 'قطع', st_pending: 'در انتظار', st_error: 'خطا', lines: 'خط',
-      add_node: 'افزودن نود', node_name: 'نام نود', join: 'رشتهٔ اتصال', join_hint: 'با «hsub-ctl agent install» روی نود ساخته می‌شود و توکن نود در آن است.', set_join: 'رشتهٔ اتصال جدید',
+      add_node: 'افزودن نود', node_name: 'نام نود', join: 'رشتهٔ اتصال', join_hint: 'با «hstun-ctl node-agent install» روی نود ساخته می‌شود و توکن نود در آن است.', set_join: 'رشتهٔ اتصال جدید',
       address: 'نشانی', agent: 'عامل', host: 'میزبان', reachable: 'در دسترس', unreachable: 'در دسترس نیست', enable: 'فعال کردن', disable: 'غیرفعال کردن',
       remove_node_confirm: 'این نود حذف شود؟', force_node: 'هنوز کاربرانی روی این نود اینباند دارند. باز هم حذف شود؟ کلیدهایشان روی آن لغو نخواهد شد.',
       mode: 'حالت', listen: 'گوش‌دادن', carriers: 'حامل‌ها', udp: 'UDP', version: 'hstun', healthy: 'سالم', sessions: 'نشست‌ها', keys_n: 'کلیدها', paths: 'مسیرها',
@@ -118,10 +118,12 @@
 
   // ---------- api ----------
   let csrf = '';
+  let bgMode = false; // true while the refresh timer is fetching
   let me = '';
   let version = '';
-  async function api(method, path, body) {
+  async function api(method, path, body, background) {
     const opt = { method, headers: { 'X-CSRF-Token': csrf }, credentials: 'same-origin' };
+    if (background || bgMode) opt.headers['X-Hsub-Background'] = '1'; // the refresh timer must not keep a login alive
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = typeof body === 'string' ? body : JSON.stringify(body); }
     const r = await fetch('api/' + path, opt);
     let data = null;
@@ -165,7 +167,7 @@
       } catch (ex) { err.textContent = ex.message === 'wrong user name or password' ? t('login_failed') : ex.message; }
     };
     $app.replaceChildren(h('div', { class: 'center' }, h('form', { class: 'card login', onsubmit: go },
-      h('h1', {}, 'hsub'), h('label', { class: 'f' }, h('span', {}, t('user')), u), h('label', { class: 'f' }, h('span', {}, t('password')), p), err,
+      h('h1', {}, 'hstun'), h('label', { class: 'f' }, h('span', {}, t('user')), u), h('label', { class: 'f' }, h('span', {}, t('password')), p), err,
       h('button', { class: 'btn primary', type: 'submit' }, t('signin')),
       h('div', { class: 'row' }, langBtn(() => showLogin(msg)), themeBtn()))));
   }
@@ -189,7 +191,7 @@
     const nav = h('nav', { class: 'nav' }, ['dashboard', 'users', 'nodes', 'inbounds', 'settings', 'logs'].map((k) => h('a', { href: '#/' + k, 'data-k': k }, t(k))));
     const main = h('main', { class: 'main', id: 'main' });
     $app.replaceChildren(h('div', { class: 'shell' },
-      h('aside', { class: 'side' }, h('div', { class: 'brand' }, 'hsub', h('small', {}, version)), nav, h('div', { class: 'grow' }),
+      h('aside', { class: 'side' }, h('div', { class: 'brand' }, 'hstun', h('small', {}, version)), nav, h('div', { class: 'grow' }),
         h('div', { class: 'row' }, langBtn(start), themeBtn(), h('button', { class: 'btn small', onclick: async () => { try { await api('POST', 'logout'); } catch (e) {} me = ''; showLogin(); } }, t('logout')))),
       main));
     render();
@@ -201,8 +203,18 @@
     const main = document.getElementById('main');
     if (!main) return;
     clearInterval(timer);
+    timer = null;
+    // the timer is set before the page is fetched, so two quick renders cannot leave an old one running; the settings page is never
+    // refreshed by itself (it holds text that is being typed)
+    if (k !== 'settings') {
+      timer = setInterval(async () => {
+        const m = document.getElementById('main');
+        if (!m || current !== k || modalOpen() || document.activeElement.matches('input,textarea,select')) return;
+        bgMode = true;
+        try { await pages[k](m, true); } catch (e) { /* the next tick tries again */ } finally { bgMode = false; }
+      }, 15000);
+    }
     try { await pages[k](main, false); } catch (e) { if (e.message !== 'login') main.replaceChildren(h('div', { class: 'err-text' }, e.message)); }
-    timer = setInterval(() => { if (!modalOpen() && document.getElementById('main') && !document.activeElement.matches('input,textarea,select')) pages[k](document.getElementById('main'), true).catch(() => {}); }, 15000);
   }
   window.addEventListener('hashchange', () => { if (me) render(); });
   function top(title, ...actions) { return h('div', { class: 'top' }, h('h2', {}, title), actions); }

@@ -174,3 +174,36 @@ func TestCheckNewNameRefusesWhatHstunCtlWouldReadAsACommand(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateChecksNodeAddressesAndTexts(t *testing.T) {
+	u := mk(t, "a")
+	node := Node{Name: "J", Addr: "h:1", Token: "t", SPKI: "s", Enabled: true}
+	bad := []File{
+		{Nodes: []Node{{Name: "J", Addr: "no-port", Token: "t", SPKI: "s"}}},
+		{Nodes: []Node{{Name: "J", Addr: ":1", Token: "t", SPKI: "s"}}},
+		{Nodes: []Node{{Name: "J", Addr: "h:1", Token: strings.Repeat("t", 300), SPKI: "s"}}},
+		{Nodes: []Node{{Name: "J", Addr: "h:1", Token: "t t", SPKI: "s"}}},
+		{Nodes: []Node{node}, Users: []User{{Name: "a", Token: u.Token, Title: "x\ny"}}},
+		{Nodes: []Node{node}, Users: []User{{Name: "a", Token: u.Token, Note: strings.Repeat("n", 2000)}}},
+		{Nodes: []Node{node}, Users: []User{{Name: "a", Token: u.Token, Interval: 100000}}},
+	}
+	for i, f := range bad {
+		if f.Validate() == nil {
+			t.Errorf("case %d accepted", i)
+		}
+	}
+	good := File{Nodes: []Node{node, {Name: "K", Addr: "[fd7a::1]:18490", Token: "t", SPKI: "s"}}, Users: []User{u}}
+	if err := good.Validate(); err != nil {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestDropRevoke(t *testing.T) {
+	var f File
+	f.AddRevoke("J", "cf", "a", 1)
+	f.AddRevoke("J", "cf", "b", 1)
+	f.DropRevoke("J", "cf", "a")
+	if len(f.Revoke) != 1 || f.Revoke[0].Name != "b" {
+		t.Errorf("%+v", f.Revoke)
+	}
+}
