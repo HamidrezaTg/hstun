@@ -1,6 +1,6 @@
 # The node agent
 
-`hsub agent` runs on every host that has hstun exits. It finds the exits (the **inbounds**), and gives the hsub panel a small, fixed set of
+`hstun node-agent` runs on every host that has hstun exits. It finds the exits (the **inbounds**), and gives the panel a small, fixed set of
 operations over HTTPS. Every change is made by calling `hstun-ctl`, so hstun's own safe edits, backups and rollbacks apply. The agent never
 returns a user's key except in `lines` (see below), and never an exit's own secret.
 
@@ -9,7 +9,7 @@ returns a user's key except in `lines` (see below), and never an exit's own secr
 As root on the host that runs the hstun exits:
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/HamidrezaTg/hsub/main/install.sh) agent install \
+bash <(curl -Ls https://raw.githubusercontent.com/HamidrezaTg/hstun/main/install.sh) node-agent install \
   --listen 100.64.0.9:18490 --allow 100.64.0.0/10
 ```
 
@@ -19,9 +19,9 @@ bash <(curl -Ls https://raw.githubusercontent.com/HamidrezaTg/hsub/main/install.
 - `--allow IP|CIDR` (repeatable): only accept requests from these addresses. Without it any address that can reach the port may try the token.
 
 It prints a **join string** (`hsub-node:...`) that holds the token and the certificate pin. It is private: give it only to the panel.
-`hsub-ctl agent join` prints it again; `hsub-ctl agent rotate-token` makes a new token (the panel needs the new join string).
+`hstun-ctl node-agent join` prints it again; `hstun-ctl node-agent rotate-token` makes a new token (the panel needs the new join string).
 
-Other commands: `hsub-ctl agent status | logs [-f] | update | uninstall [--purge]`. `hsub agent inbounds` prints what the agent finds, as JSON,
+Other commands: `hstun-ctl node-agent status | logs [-f] | update | uninstall [--purge]`. `hstun node-agent inbounds` prints what the agent finds, as JSON,
 without serving anything (a good first check).
 
 ## What it finds
@@ -33,7 +33,7 @@ active, public paths, number of active users, connected sessions, and whether pe
 ## Security
 
 - HTTPS only (TLS 1.3) with a self-signed certificate made at install. The panel pins the certificate's public key (`spki` in the join string).
-- A bearer token (64 hex characters, `/etc/hsub-agent/token`, mode 0600), compared in constant time.
+- A bearer token (64 hex characters, `/etc/hstun-node-agent/token`, mode 0600), compared in constant time.
 - Every request without the right token, from a source that is not allowed, or from an address with 10 failures in the last minute gets the same
   plain `404`, after a short random delay. Nothing identifies the service.
 - Fixed operations only; every argument is checked (names, ids, expiry, sizes, addresses) before it reaches `hstun-ctl`. Bodies are limited to

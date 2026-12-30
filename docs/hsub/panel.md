@@ -1,14 +1,14 @@
 # The web panel
 
-A login page and a small JSON API, served by `hsub serve` on its own listener. It is off until you enable it. Everything the CLI does for
+A login page and a small JSON API, served by `hstun panel serve` on its own listener. It is off until you enable it. Everything the CLI does for
 nodes, inbounds and users is there too, plus a dashboard, QR codes, the settings of the subscription, an activity log and backups.
 
 ## Turn it on
 
 ```bash
-hsub-ctl panel enable --listen 100.64.0.2:18481        # an address only you can reach, for example the Tailscale address
-hsub-ctl panel set-password --random                    # prints the admin password once; or without --random to type one
-hsub-ctl panel show                                     # the address to open
+hstun-ctl panel web enable --listen 100.64.0.2:18481        # an address only you can reach, for example the Tailscale address
+hstun-ctl panel web set-password --random                    # prints the admin password once; or without --random to type one
+hstun-ctl panel web show                                     # the address to open
 ```
 
 Where it listens is your decision, as with 3x-ui:
@@ -20,11 +20,11 @@ Where it listens is your decision, as with 3x-ui:
 | Directly on the internet | give it TLS: `--tls-cert FILE --tls-key FILE`; use a long random `base_path` and a long password |
 | Behind nginx, Caddy or cloudflared | keep `listen` on loopback, set `trust_proxy = true` (or `"cloudflared"`) in `[panel]`, proxy `/<panel base_path>/` |
 
-hsub warns in its log when the panel listens on a non-loopback address without TLS and without a trusted proxy.
+The panel warns in its log when the panel listens on a non-loopback address without TLS and without a trusted proxy.
 
 The panel is a separate listener from the subscriptions, so the two can be published differently (subscriptions public, the panel private).
 
-## Config (`[panel]` in hsub.toml)
+## Config (`[panel]` in panel.toml)
 
 | key | meaning |
 |---|---|
@@ -37,7 +37,7 @@ The panel is a separate listener from the subscriptions, so the two can be publi
 | `trust_proxy` | read the client address from a loopback proxy |
 
 Settings that you change in the panel (public address, default title and interval, announcement, mirrors) are saved in `settings_file`
-(`/etc/hsub/settings.json`), not in `hsub.toml`, so your comments there stay. A value in `settings.json` wins over `hsub.toml`.
+(`/etc/hstun-panel/settings.json`), not in `panel.toml`, so your comments there stay. A value in `settings.json` wins over `panel.toml`.
 
 ## What it shows
 

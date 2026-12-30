@@ -1,4 +1,8 @@
-# hsub
+# The hstun panel (hsub)
+
+This was the separate project **hsub**; it is part of hstun now: one repository, one binary (`hstun panel ...`, `hstun node-agent ...`) and one
+installer (`hstun-ctl panel ...`, `hstun-ctl node-agent ...`). The name hsub survives in places: the header comments of old configs, the join string
+prefix `hsub-node:` and the release signing namespace.
 
 [English](README.md) · [فارسی](README.fa.md)
 
@@ -7,19 +11,19 @@ A small panel for **hstun** exits, in the spirit of the 3x-ui panel: it knows th
 agent import. It serves hstun only: no Xray, no 3x-ui, no other subscription sources.
 
 ```
- node A (hsub agent) ◀──┐                          ┌──▶ PTunnel / hstun agent
- node B (hsub agent) ◀──┼── hsub panel + server ───┤    https://sub.example.org/<base_path>/<token>
+ node A (node agent) ◀──┐                          ┌──▶ PTunnel / hstun agent
+ node B (node agent) ◀──┼── panel + server ───┤    https://sub.example.org/<base_path>/<token>
  users, quotas, expiry ─┘   (keys, usage, lines)   └──▶ one URL per user
 ```
 
-Version 0.3.0. Pre-release, not independently audited. Design notes: [docs/panel-design.md](docs/panel-design.md).
+Version 0.3.0. Pre-release, not independently audited. Design notes: [panel-design.md](panel-design.md).
 
 ## What it does
 
-- **Nodes and inbounds.** A small agent on each host that runs hstun exits ([docs/agent.md](docs/agent.md)) finds them: every
+- **Nodes and inbounds.** A small agent on each host that runs hstun exits ([node-agent.md](node-agent.md)) finds them: every
   hstun instance is an *inbound* (mode, listen address, carriers, public paths, users, sessions). You add the host once with its join
   string; new inbounds show up by themselves.
-- **Users with attached inbounds.** `hsub-ctl user attach alice Jery/cf` makes alice's key on that exit, and her subscription then
+- **Users with attached inbounds.** `hstun-ctl panel user attach alice Jery/cf` makes alice's key on that exit, and her subscription then
   lists the exit's lines. Attach only one node and only that node's lines appear. Detach revokes the key.
 - **One quota for the whole user.** The panel adds up the usage over all attached exits. When it passes `--total` the keys are cut on
   every exit (and restored at the next reset: `--reset daily|weekly|monthly`). Expiry, speed limit per key and a note are per user.
@@ -27,7 +31,7 @@ Version 0.3.0. Pre-release, not independently audited. Design notes: [docs/panel
   expiry), `Profile-Title`, `Profile-Update-Interval`, the announcement, and a decoy 404 for every other URL, method and wrong
   token. Per-IP rate limit.
 - **A web panel** (off until you enable it): dashboard, nodes, inbounds, users with quota bars and QR codes, settings, activity log, backups,
-  in English and Persian. [docs/panel.md](docs/panel.md)
+  in English and Persian. [panel.md](panel.md)
 - **Diagnostics reports** from PTunnel, Telegram alerts for them, and an IP-to-ASN table (below).
 
 ## Quick start
@@ -35,35 +39,35 @@ Version 0.3.0. Pre-release, not independently audited. Design notes: [docs/panel
 On the server that will run the panel, as root:
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/HamidrezaTg/hsub/main/install.sh) install --public-base https://sub.example.org
+bash <(curl -Ls https://raw.githubusercontent.com/HamidrezaTg/hstun/main/install.sh) panel install --public-base https://sub.example.org
 ```
 
-It creates the `hsub` system user, `/etc/hsub/hsub.toml` (random `base_path`), a hardened systemd unit and `hsub-ctl`. Then:
+It creates the `hstunpanel` system user, `/etc/hstun-panel/panel.toml` (random `base_path`) and a hardened systemd unit (`hstun-panel.service`). Then:
 
-1. Put TLS in front. Examples: [deploy/nginx.example.conf](deploy/nginx.example.conf) and
-   [deploy/cloudflared.example.yml](deploy/cloudflared.example.yml). Proxy only `/<base_path>/` to `127.0.0.1:18480`.
+1. Put TLS in front. Examples: [deploy/panel/nginx.example.conf](../../deploy/panel/nginx.example.conf) and
+   [deploy/panel/cloudflared.example.yml](../../deploy/panel/cloudflared.example.yml). Proxy only `/<base_path>/` to `127.0.0.1:18480`.
    Behind a proxy set `trust_proxy = true` so the rate limit sees the real client address.
 2. On every host that runs hstun exits, install the agent (it listens where you say; use an address only the panel can reach) and
    hand the join string to the panel:
 
    ```bash
    # on the node
-   hsub-ctl agent install --listen 100.64.0.9:18490 --allow 100.64.0.0/10
+   hstun-ctl node-agent install --listen 100.64.0.9:18490 --allow 100.64.0.0/10
    # on the panel host, paste the join string on stdin (it holds the node's token)
-   hsub-ctl node add Jery --join -
-   hsub-ctl inbound list
+   hstun-ctl panel node add Jery --join -
+   hstun-ctl panel inbound list
    ```
 3. Add a user and attach inbounds:
 
    ```bash
-   hsub-ctl user add alice --attach Jery/cf --attach Helsinki/app --total 200GB --reset monthly --expire 2027-12-31
-   hsub-ctl user show alice --url        # the URL is the user's secret: send it privately
+   hstun-ctl panel user add alice --attach Jery/cf --attach Helsinki/app --total 200GB --reset monthly --expire 2027-12-31
+   hstun-ctl panel user show alice --url        # the URL is the user's secret: send it privately
    ```
 
-Prefer a web page? `hsub-ctl panel enable --listen <private address>:18481`, then `hsub-ctl panel set-password --random`
-([docs/panel.md](docs/panel.md)).
+Prefer a web page? `hstun-ctl panel web enable --listen <private address>:18481`, then `hstun-ctl panel web set-password --random`
+([panel.md](panel.md)).
 
-The panel talks to the agents every 30 seconds (`reconcile_interval`) and right after you change the users file. `hsub-ctl user show
+The panel talks to the agents every 30 seconds (`reconcile_interval`) and right after you change the users file. `hstun-ctl panel user show
 alice` shows, for each inbound, its state (`ok`, `cut`, `error` with the reason) and the usage.
 
 An existing hstun key (made with `hstun-ctl user add`) is taken over when the user has the same name: attach the inbound and the
@@ -98,11 +102,11 @@ How the exits are kept in line, so you know what to expect:
 
 ### Telegram alerts for report flags (optional)
 
-`hsub-ctl notify set --telegram-token-file - --chat-id N < token.txt` (the token is read from a file or stdin, never from the command
-line; stored in `/etc/hsub/notify.conf`, mode 0600, same format as hstun-ctl's), `notify test`, `notify status`, `notify off`. Then
-`hsub-ctl report --since 24h --notify` sends the flagged problems of the diagnostics reports (a path failing on a network, crashes,
+`hstun-ctl panel notify set --telegram-token-file - --chat-id N < token.txt` (the token is read from a file or stdin, never from the command
+line; stored in `/etc/hstun-panel/notify.conf`, mode 0600, same format as hstun-ctl's), `notify test`, `notify status`, `notify off`. Then
+`hstun-ctl panel report --since 24h --notify` sends the flagged problems of the diagnostics reports (a path failing on a network, crashes,
 battery restrictions) once per problem per day (state: `data_dir/notify.state`; numbers are ignored when comparing, so "fails 80%" and
-"fails 85%" are one problem). Run it daily from cron or a timer. Details: [docs/notify.md](docs/notify.md).
+"fails 85%" are one problem). Run it daily from cron or a timer. Details: [notify.md](notify.md).
 
 ### Announcement (`announce`, `announce_url`)
 
@@ -122,7 +126,7 @@ language; other clients send their own or none. The answer then carries `Vary: A
 Cloudflare name, another fronted address); `https://` only, at most 5. PTunnel and agent answers then carry
 `PTunnel-Mirrors: <mirror1>/<base_path>/<token>, <mirror2>/<base_path>/<token>` so the app can fetch the subscription from another
 name when the main one is blocked. The header is sent only to those clients and only when mirrors are configured. It holds the
-token, so hsub never logs it. Your reverse proxy or tunnel must route each mirror hostname to hsub. `hsub user show NAME --url`
+token, so hsub never logs it. Your reverse proxy or tunnel must route each mirror hostname to hsub. `hstun panel user show NAME --url`
 prints the mirror URLs under the main one.
 
 ### Diagnostics reports from PTunnel
@@ -132,17 +136,17 @@ logs, and the AS of the user's network) to the server its subscription came from
 `PTunnel-Report: 1` to PTunnel's subscription responses and takes the report on `POST /<base_path>/<token>/report` (the token
 identifies the user; anything wrong gets the decoy 404; 64 KiB, gzip allowed; one report per user per 10 minutes).
 `GET .../asn` answers `{"asn":...,"org":...,"cc":...}` for the requester from the public-domain iptoasn.com table without storing
-the address (`hsub-ctl asn-update`, weekly timer; set `trust_proxy = "cloudflared"` behind cloudflared).
+the address (`hstun-ctl panel asn-update`, weekly timer; set `trust_proxy = "cloudflared"` behind cloudflared).
 
-Reports are JSON lines under `data_dir` (default `/var/lib/hsub/reports/`, 30 days, 200 MB cap, client addresses only as a salted
+Reports are JSON lines under `data_dir` (default `/var/lib/hstun-panel/reports/`, 30 days, 200 MB cap, client addresses only as a salted
 hash). Read them with:
 
 ```bash
-hsub-ctl report [--user NAME] [--since 24h|7d] [--json]    # summaries and flagged problems
-hsub-ctl report show NAME [--last N]                       # raw reports, logs included
+hstun-ctl panel report [--user NAME] [--since 24h|7d] [--json]    # summaries and flagged problems
+hstun-ctl panel report show NAME [--last N]                       # raw reports, logs included
 ```
 
-Schema, limits and what is never collected: [docs/reports.md](docs/reports.md). Turn it off with `reports = false`.
+Schema, limits and what is never collected: [reports.md](reports.md). Turn it off with `reports = false`.
 
 ## Formats
 
@@ -152,16 +156,16 @@ Schema, limits and what is never collected: [docs/reports.md](docs/reports.md). 
 
 ## Upgrading from 0.2
 
-`hsub-ctl update` keeps your users and tokens: the first write of the users file keeps the old one as `users.json.bak-0.2` and drops
+`hstun-ctl update` keeps your users and tokens: the first write of the users file keeps the old one as `users.json.bak-0.2` and drops
 what 0.3 does not use (upstream subscriptions, 3x-ui ids, stored usage). Hstun lines added by hand stay and are still served. Config
 keys that belonged to the 3x-ui sync (`[xui]`, `[cache]`, `[static]`, `user_agent`, `usage_max_age`) are read and ignored;
-`hsub-ctl check` lists them. The unit gets write access to `/etc/hsub` (the panel keeps keys and usage in the users file).
+`hstun-ctl panel check` lists them. The unit gets write access to `/etc/hstun-panel` (the panel keeps keys and usage in the users file).
 Then install the agents, add the nodes and `user attach` each user to the inbounds that user should have: a user whose key already
 exists on the exit under the same name keeps it.
 
 ## Config
 
-See [deploy/hsub.example.toml](deploy/hsub.example.toml): listen address (loopback by default), `base_path`, `public_base`, `mirrors`,
+See [deploy/panel/hsub.example.toml](../../deploy/panel/hsub.example.toml): listen address (loopback by default), `base_path`, `public_base`, `mirrors`,
 users file, `reconcile_interval` (how often the agents are read, default 30s), `trust_proxy` (`true` or `"cloudflared"`), report storage
 (`data_dir`, `reports`, `report_days`, `report_max_mb`, `asn_db`), rate limit, decoy. Unknown keys are an error.
 
@@ -173,13 +177,13 @@ users file, `reconcile_interval` (how often the agents are read, default 30s), `
   configured otherwise.
 - The users file holds subscription tokens, the **agent tokens of the nodes** and the cached hstun lines (each holds a user's key):
   mode 0600, owned by the `hsub` user. hsub warns when it is more open. Keep it out of backups that others can read. Whoever holds a node's
-  token can manage the hstun users of that host, so reach the agents only over a private network ([docs/agent.md](docs/agent.md)).
+  token can manage the hstun users of that host, so reach the agents only over a private network ([node-agent.md](node-agent.md)).
 - Tokens are 192 random bits and compared in constant time. They are never logged (logs name the user).
 - Diagnostics reports are opt-out (`reports = false`), never contain client addresses or destinations, and expire (see
-  [docs/reports.md](docs/reports.md)).
+  [reports.md](reports.md)).
 - Every network read has a deadline and a size cap; unknown paths cost a small delay and no request to any node.
 
-Details and reporting: [SECURITY.md](SECURITY.md).
+Details and reporting: [SECURITY.md](../../SECURITY.md).
 
 ## Development
 
@@ -189,6 +193,6 @@ scripts/test.sh              # vet, gofmt, go test -race
 scripts/test-install.sh      # installer in a temporary directory (builds and signs a local release)
 ```
 
-Dependencies are vendored (only BurntSushi/toml). License: AGPL-3.0-or-later, see [LICENSE](LICENSE).
+Dependencies are vendored (only BurntSushi/toml). License: AGPL-3.0-or-later, see [LICENSE](../../LICENSE).
 Releases are signed with `ssh-keygen -Y` (namespace `hsub-release`); `install.sh` checks the signature once a public key is
 pinned in `RELEASE_PUBKEY`.

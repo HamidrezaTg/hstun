@@ -1,4 +1,4 @@
-# hsub panel: design (draft, 2026-12-30)
+# The panel for hstun exits: design (draft, 2026-12-30; written when it was still the separate hsub project)
 
 hsub becomes a small control panel for **hstun** only, in the spirit of the 3x-ui panel: you see the exits (nodes) and the inbounds
 they run, you create users, you attach inbounds to a user, and the user gets one subscription URL. Nothing about Xray, 3x-ui or other
@@ -8,7 +8,7 @@ subscription sources stays in hsub (version 0.3.0 removes it).
 
 | word | meaning |
 |---|---|
-| node | a host that runs hstun exits (for example Jery, Helsinki). It runs one hsub agent. |
+| node | a host that runs hstun exits (for example Jery, Helsinki). It runs one node agent. |
 | inbound | one hstun exit instance on a node (`hstun-ctl --name cf`, `--name app`): its mode, carriers, listen address, its public paths and its users. Found by the agent, not typed in. |
 | path | one public road to an inbound (`hstun-ctl path list`): address, carriers, edge IPs, tls. One path becomes one or more `hstun://` lines. |
 | user | a panel user: name, secret subscription URL, expiry, total data quota, and the list of attached inbounds. |
@@ -17,20 +17,20 @@ subscription sources stays in hsub (version 0.3.0 removes it).
 ## Parts (one repository, one binary)
 
 ```
- browser ──▶ panel (hsub serve) ──https+token──▶ agent (hsub agent) on node A ──▶ hstun-ctl / hstun files
+ browser ──▶ panel (hstun panel serve) ──https+token──▶ agent (hstun node-agent) on node A ──▶ hstun-ctl / hstun files
    │              │   └────────────────────────▶ agent on node B
    │              └─ subscription URL  /<base>/<token>   (what phones fetch)
    └─ panel page   /<panel base path>/               (login, Tailscale or public: the operator decides)
 ```
 
-- `hsub agent` runs on every node as root (systemd unit), listens on an address the operator sets (default: loopback; on a Tailscale
+- `hstun node-agent` runs on every node as root (systemd unit), listens on an address the operator sets (default: loopback; on a Tailscale
   node, the Tailscale address), HTTPS with its own self-signed certificate. The panel pins the certificate (SPKI) and sends a bearer
   token. The agent exposes **fixed operations only** and validates every argument; it runs `hstun-ctl` for changes, so all of hstun's
   safe-edit, backup and rollback logic stays in one place.
-- `hsub serve` is the panel and the subscription server (as today). It stores nodes, users and attachments in its data directory and
+- `hstun panel serve` is the panel and the subscription server (as today). It stores nodes, users and attachments in its data directory and
   runs a **reconcile loop** that makes the exits match what the panel says.
 - No ssh keys are held by the panel. A node joins with a **join string** printed by the agent installer
-  (`hsub-agent install` prints `hsub-node://<host:port>#<token>.<spki>`); the operator pastes it into the panel or `hsub-ctl node add`.
+  (`hstun-node-agent install` prints `hsub-node://<host:port>#<token>.<spki>`); the operator pastes it into the panel or `hstun-ctl panel node add`.
 
 ## Agent operations (HTTP, JSON)
 
@@ -88,11 +88,11 @@ panel matches their name on every discovered inbound and attaches them.
 
 ## Status (2026-12-30)
 
-Phase 1 (agent) and phase 2 (panel core) are built on branch `panel`: nodes, attachments, reconciler, one total quota, the new subscription, the CLI. The web panel (phase 3, docs/panel.md) is built too. The 0.3.0 release (phase 4) and the migration of the real hosts are open.
+Phase 1 (agent) and phase 2 (panel core) are built on branch `panel`: nodes, attachments, reconciler, one total quota, the new subscription, the CLI. The web panel (phase 3, panel.md) is built too. The 0.3.0 release (phase 4) and the migration of the real hosts are open.
 
 ## Order of work
 
-1. **Agent** (`hsub agent`, `hsub-agent` installer): discovery, users, paths, usage, sessions, with tests against a fake `hstun-ctl`.
+1. **Agent** (`hstun node-agent`, `hstun-ctl node-agent` installer): discovery, users, paths, usage, sessions, with tests against a fake `hstun-ctl`.
 2. **Panel core**: node registry, attachments, reconcile loop, total quota, expiry and renewal, new subscription builder, migration, `hsub-ctl`
    commands (`node add|list|remove`, `inbound list`, `user add|attach|detach|set|usage`), removal of the old integrations.
 3. **Web panel**: login, the pages above, English and Persian.
@@ -103,4 +103,4 @@ Phase 1 (agent) and phase 2 (panel core) are built on branch `panel`: nodes, att
 
 - hstun has no JSON output for `user list` or `status`; the agent reads `users.tsv`, `usage.json`, `install.conf` and `server.toml`
   directly (read-only) and calls `hstun-ctl` for every change. If a field is missing a later hstun release can add `--json`.
-- Agent TLS pin and token are shown once at install; rotating them is `hsub agent rotate`.
+- Agent TLS pin and token are shown once at install; rotating them is `hstun node-agent rotate`.

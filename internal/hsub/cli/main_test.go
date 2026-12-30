@@ -408,7 +408,7 @@ func TestUserShowURLMirrors(t *testing.T) {
 func TestCheckReportsOldConfigKeys(t *testing.T) {
 	e := newTenv(t, "user_agent = \"x\"\n")
 	out := e.hsub("check")
-	if !strings.Contains(out, "ignored since 0.3.0: user_agent") || !strings.Contains(out, "0 users and 0 nodes") {
+	if !strings.Contains(out, "ignored (the 3x-ui sync was removed): user_agent") || !strings.Contains(out, "0 users and 0 nodes") {
 		t.Fatal(out)
 	}
 }

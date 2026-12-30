@@ -1,8 +1,8 @@
 # Diagnostics reports
 
-PTunnel (the client of our hstun tunnel) can send a daily diagnostics report to the hsub server its servers came from.
+PTunnel (the client of our hstun tunnel) can send a daily diagnostics report to the hstun panel server its servers came from.
 The report is linked to the user by the subscription token. It helps to see which paths work from which networks.
-Nothing is sent to anyone else; hsub stores it on its own disk.
+Nothing is sent to anyone else; the panel stores it on its own disk.
 
 ## How the app learns that reports are accepted
 
@@ -31,9 +31,9 @@ direct peer, or, with `trust_proxy`, the address the proxy saw (`trust_proxy = t
 `trust_proxy = "cloudflared"`: `CF-Connecting-IP`). It is only used for the table lookup; it is not logged and not stored.
 
 The table is the iptoasn.com "ip2asn-combined" file, **public domain (PDDL 1.0)**, from
-`https://iptoasn.com/data/ip2asn-combined.tsv.gz` (size cap 50 MB). `hsub-ctl asn-update` downloads it to
+`https://iptoasn.com/data/ip2asn-combined.tsv.gz` (size cap 50 MB). `hstun-ctl panel asn-update` downloads it to
 `<data_dir>/ip2asn-combined.tsv.gz` (`asn_db` changes the path), checks that it parses and replaces the old file atomically; the
-installer's weekly timer `hsub-asn.timer` runs it. The server reloads the table when the file changes (checked once a minute).
+installer's weekly timer `hstun-panel-asn.timer` runs it. The server reloads the table when the file changes (checked once a minute).
 It keeps IPv4 and IPv6 ranges in sorted arrays and finds the address by binary search.
 
 ## Schema v1
@@ -77,7 +77,7 @@ the report as received plus three server fields:
 | field | meaning |
 |---|---|
 | `received` | Unix time of receipt |
-| `user` | the hsub user name the token belongs to |
+| `user` | the hstun panel user name the token belongs to |
 | `ip_hash` | first 8 bytes (hex) of HMAC-SHA256 over the client address with a random per-install salt (`<data_dir>/report-salt`, 0600). The address cannot be read back; the field only shows that one source sends many reports |
 
 Retention: files older than `report_days` (default 30) are deleted; when all files together exceed `report_max_mb` (default
@@ -91,18 +91,18 @@ MCC/MNC and operator name as the app reads them from the SIM/network), whether I
 restriction state, per-path counters (connects, fails, error kinds, ping, speeds, bytes, drops, connected time), the
 Cloudflare edge address used by a path and how it was verified, crash type and stack, and up to 200 scrubbed log lines.
 
-Never collected or stored by hsub: the client's IP address (only the keyed hash above; the `/asn` address is not even hashed),
+Never collected or stored by the panel: the client's IP address (only the keyed hash above; the `/asn` address is not even hashed),
 destinations or the sites visited, DNS names looked up, device identifiers (IMEI, advertising id, serial, Wi-Fi names or
-BSSIDs), location, contacts, the user's hstun key. hsub never logs a report body or a token; its log line says only the user
-name and the size. The app is responsible for scrubbing `logs` and `stack` before sending; hsub does not parse them.
+BSSIDs), location, contacts, the user's hstun key. the panel never logs a report body or a token; its log line says only the user
+name and the size. The app is responsible for scrubbing `logs` and `stack` before sending; the panel does not parse them.
 
 ## Reading the reports
 
 ```bash
-hsub-ctl report                          # last 7 days, per user
-hsub-ctl report --user alice --since 24h
-hsub-ctl report --json                   # the same summaries as JSON
-hsub-ctl report show alice --last 3      # raw reports, pretty JSON, logs included
+hstun-ctl panel report                          # last 7 days, per user
+hstun-ctl panel report --user alice --since 24h
+hstun-ctl panel report --json                   # the same summaries as JSON
+hstun-ctl panel report show alice --last 3      # raw reports, pretty JSON, logs included
 ```
 
 The summary per user shows the last report time, app version, OS and network, per path the connects, fails, fail rate, top
@@ -115,12 +115,12 @@ rate. Problems are listed with `!`: a path failing at least half of at least 5 c
 ## Configuration
 
 ```toml
-data_dir = "/var/lib/hsub"   # the unit's StateDirectory (0700)
+data_dir = "/var/lib/hstun-panel"   # the unit's StateDirectory (0700)
 reports = true               # false: no PTunnel-Report header, POST .../report gets the decoy
 report_days = 30
 report_max_mb = 200
 asn_db = ""                  # default <data_dir>/ip2asn-combined.tsv.gz
 ```
 
-Existing installs: `hsub-ctl update` adds the state directory to the unit and installs the ASN timer; the keys above have
+Existing installs: `hstun-ctl update` adds the state directory to the unit and installs the ASN timer; the keys above have
 defaults, so the config file needs no change.

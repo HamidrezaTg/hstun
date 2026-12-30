@@ -85,6 +85,15 @@ lossy paths than over a native UDP VPN. QUIC is refused so browsers use TCP. `hs
 server and user (different carriers, direct or through a CDN hostname) show as one server with several paths, and the app switches between
 them when one fails. Format and limits: [docs/subscriptions.md](docs/subscriptions.md).
 
+## The panel (users, quotas, subscriptions)
+
+One host can manage every exit like the 3x-ui panel manages Xray: `hstun-ctl panel install` on the host you manage from, `hstun-ctl node-agent install` on each
+host with exits, then `hstun-ctl panel node add NAME --join -` and `hstun-ctl panel user add alice --attach Jery/cf --total 200GB --reset monthly`. The panel finds each
+host's exits (inbounds) by itself, makes the user's key on the exits you attach (only those), counts the use over all of them against one total quota,
+cuts and restores keys, and serves each user one secret subscription URL that PTunnel and the hstun agent read. An optional web page (login, dashboard,
+users with quota bars and QR codes, nodes, inbounds, settings, activity log, backups; English and Persian) comes with `hstun-ctl panel web enable`.
+It was the separate project hsub. [docs/hsub/README.md](docs/hsub/README.md) · [docs/hsub/panel.md](docs/hsub/panel.md) (the web page) · [docs/hsub/node-agent.md](docs/hsub/node-agent.md).
+
 ## Requirements
 
 Linux with systemd (Debian/Ubuntu tested; dnf, yum and pacman are handled), x86-64 or arm64, root. `curl`, `tar`, `openssl` and `jq` are installed if missing.
@@ -108,7 +117,7 @@ a per-source connection cap; with another firewall (or a cloud firewall) you ope
 [docs/install.md](docs/install.md) (every flag, files created) · [docs/operations.md](docs/operations.md) (commands, adopt, offline, releases) ·
 [docs/modes-and-carriers.md](docs/modes-and-carriers.md) · [docs/advanced-cloudflare.md](docs/advanced-cloudflare.md) (Cloudflare, cloudflared, chunk) · [docs/cfprobe.md](docs/cfprobe.md) (measure how a path cuts Cloudflare connections) ·
 [docs/config-reference.md](docs/config-reference.md) (manual setup, config keys) · [docs/security.md](docs/security.md) · [docs/stealth-plan.md](docs/stealth-plan.md) (what is done against DPI and how it is benchmarked) · [docs/troubleshooting.md](docs/troubleshooting.md) ·
-[CONTRIBUTING.md](CONTRIBUTING.md)
+[docs/hsub/README.md](docs/hsub/README.md) (the panel: nodes, inbounds, users, quotas, subscriptions) · [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## License
 

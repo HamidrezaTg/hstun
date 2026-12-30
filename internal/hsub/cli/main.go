@@ -119,7 +119,7 @@ func cmdServe(args []string) error {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	for _, d := range cfg.Deprecated() {
-		log.Warn("ignored config key (removed in 0.3.0)", "key", d)
+		log.Warn("ignored config key (the 3x-ui sync was removed)", "key", d)
 	}
 	rec := panel.New(cfg.UsersFile, log)
 	rec.Interval = cfg.ReconcileEvery.D()
@@ -218,7 +218,7 @@ func cmdCheck(args []string, out io.Writer) error {
 		fmt.Fprintln(out, "warning:", w)
 	}
 	for _, d := range cfg.Deprecated() {
-		fmt.Fprintln(out, "warning: ignored since 0.3.0:", d)
+		fmt.Fprintln(out, "warning: ignored (the 3x-ui sync was removed):", d)
 	}
 	fmt.Fprintf(out, "ok: config %s, %d users and %d nodes in %s\n", *cp, len(f.Users), len(f.Nodes), cfg.UsersFile)
 	return nil

@@ -132,7 +132,7 @@ type Config struct {
 	DefaultPeriod int               `toml:"default_interval"`
 	// ReconcileEvery is how often the panel reads the nodes and brings the exits in line with the users file.
 	ReconcileEvery Duration `toml:"reconcile_interval"`
-	// Deprecated since 0.3.0 and ignored: UsageMaxAge, UserAgent, Cache, Static and XUI belonged to the 3x-ui upstream sync.
+	// Deprecated and ignored (hsub 0.2 had them): UsageMaxAge, UserAgent, Cache, Static and XUI belonged to the 3x-ui upstream sync.
 	UsageMaxAge Duration `toml:"usage_max_age"`
 	Decoy       Decoy    `toml:"decoy"`
 	Cache       Cache    `toml:"cache"`

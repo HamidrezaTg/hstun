@@ -39,6 +39,7 @@ jobs:
           scripts/test-install.sh
           scripts/test-adopt.sh
           scripts/test-ctl.sh
+          scripts/test-panel-install.sh
   vulncheck:
     runs-on: ubuntu-latest
     steps:

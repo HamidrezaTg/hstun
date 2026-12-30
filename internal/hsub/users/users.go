@@ -101,7 +101,7 @@ type File struct {
 	Users   []User   `json:"users"`
 }
 
-// CurrentVersion is the file format of this release (0.3.0); an older file is read and rewritten.
+// CurrentVersion is the file format of this release; a file of hsub 0.2 is read and rewritten.
 const CurrentVersion = 2
 
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9._@+-]{1,64}$`)

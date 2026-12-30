@@ -1,35 +1,35 @@
 # Telegram alerts for report flags
 
-Optional. hsub can message you when the diagnostics reports (docs/reports.md) flag a problem. Nothing is sent unless you set it up.
+Optional. The panel can message you when the diagnostics reports (reports.md) flag a problem. Nothing is sent unless you set it up.
 
 ## Setup
 
 ```bash
 # the token goes in through a file or stdin, never an argument (it would show in ps and shell history)
 install -m 0600 /dev/null /root/tg.token && "${EDITOR:-nano}" /root/tg.token
-hsub-ctl notify set --telegram-token-file - --chat-id 123456789 < /root/tg.token     # hsub runs as its own user; stdin works for it
-hsub-ctl notify test       # sends "hsub test message from <host>"
-hsub-ctl notify status     # on/off and the chat id; the token is never printed
-hsub-ctl notify off        # removes the file
+hstun-ctl panel notify set --telegram-token-file - --chat-id 123456789 < /root/tg.token     # the panel runs as its own user; stdin works for it
+hstun-ctl panel notify test       # sends "hstun panel test message from <host>"
+hstun-ctl panel notify status     # on/off and the chat id; the token is never printed
+hstun-ctl panel notify off        # removes the file
 ```
 
-`notify.conf` (`notify_file`, default `/etc/hsub/notify.conf`) is two lines, `TELEGRAM_TOKEN=` and `TELEGRAM_CHAT_ID=`, mode 0600; hsub
+`notify.conf` (`notify_file`, default `/etc/hstun-panel/notify.conf`) is two lines, `TELEGRAM_TOKEN=` and `TELEGRAM_CHAT_ID=`, mode 0600; hsub
 refuses a copy that others can read. Group chat ids are negative, a channel can be `@name`.
 
 ## What is sent
 
-`hsub-ctl report --since 24h --notify` runs the same summaries as `hsub-ctl report` and sends only the flagged problems
+`hstun-ctl panel report --since 24h --notify` runs the same summaries as `hstun-ctl panel report` and sends only the flagged problems
 (a path failing at least half of at least 5 connects, the same on one network, crashes, battery restrictions) as one message.
 A problem is sent once per day: the text is compared with its numbers removed, so "chunk CF fails 80% (8 of 10)" and "fails 85%
 (17 of 20)" are the same problem. State is `data_dir/notify.state` (0600); entries older than a week are dropped. When Telegram
 refuses the message the command fails and the problems stay unsent, so the next run tries again. Run it from cron or a timer:
 
 ```ini
-# /etc/systemd/system/hsub-flags.service
+# /etc/systemd/system/hstun-panel-flags.service
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/hsub-ctl report --since 24h --notify
-# /etc/systemd/system/hsub-flags.timer:  [Timer] OnCalendar=hourly  [Install] WantedBy=timers.target
+ExecStart=/usr/local/bin/hstun-ctl panel report --since 24h --notify
+# /etc/systemd/system/hstun-panel-flags.timer:  [Timer] OnCalendar=hourly  [Install] WantedBy=timers.target
 ```
 
 ## Tests and privacy
