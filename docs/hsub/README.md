@@ -161,7 +161,7 @@ installer's `panel install`, or copy the `hstun` binary), then take the panel ov
 
 ```bash
 hstun-ctl panel adopt-hsub --dry-run   # shows what it would move
-hstun-ctl panel adopt-hsub
+hstun-ctl panel adopt-hsub             # backs everything up first; if anything fails the old hsub is put back and started again
 ```
 
 It backs up `/etc/hsub` and `/var/lib/hsub` to `/etc/hsub.adopt-backup-*.tar.gz` (the file holds every subscription token: keep it private or

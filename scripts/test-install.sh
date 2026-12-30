@@ -163,6 +163,12 @@ printf 'x' >>"$R/$rn"
 ./install.sh __verify-release "$R" "$rn" "$rv" >/dev/null 2>&1 && fail "a changed tarball passed the checksum"
 cp "$TARBALL" "$R/"; sed -i 's/^0/1/;t;s/^./0/' "$R/SHA256SUMS"
 HSTUN_TEST_RELEASE_PUBKEY="$(cat "$T/relkey.pub")" ./install.sh __verify-release "$R" "$rn" "$rv" >/dev/null 2>&1 && fail "a changed SHA256SUMS passed"
+# a downloaded release must carry a signature once a key is pinned, whatever its version number says (the number comes from the release page)
+cp "$TARBALL" "$R/"; (cd "$R" && sha256sum "$rn" >SHA256SUMS); rm -f "$R/SHA256SUMS.sig"
+HSTUN_TEST_SIGNED_SINCE=99.0.0 HSTUN_TEST_RELEASE_PUBKEY="$(cat "$T/relkey.pub")" ./install.sh __verify-release "$R" "$rn" "$rv" >"$T/vr.log" 2>&1 && fail "an unsigned release with a low version number passed"
+grep -q 'must be signed' "$T/vr.log" || { cat "$T/vr.log"; fail "missing must-be-signed message"; }
+HSTUN_TEST_SIGNED_SINCE=99.0.0 VERIFY_EXPLICIT=1 HSTUN_TEST_RELEASE_PUBKEY="$(cat "$T/relkey.pub")" ./install.sh __verify-release "$R" "$rn" "$rv" >"$T/vr.log" 2>&1 || { cat "$T/vr.log"; fail "an older version asked for by number was refused"; }
+grep -q 'asked for that version by number' "$T/vr.log" || fail "missing explicit-version warning"
 ok "release verification: checksum always; with a pinned key a missing, foreign or broken signature is refused"
 
 # --- firewall (staging ufw: a stub command and rule files of our own, never the host's) ---
