@@ -1,0 +1,50 @@
+# hsub configuration. install.sh writes /etc/hsub/hsub.toml with a random base_path.
+
+# Loopback only: put nginx or cloudflared in front (see deploy/).
+listen = "127.0.0.1:18480"
+
+# The secret URL is  <public_base>/<base_path>/<token>. base_path is random, set at install.
+base_path = "CHANGE_ME_base_path"
+public_base = "https://sub.example.org"
+# Backup bases (other hostnames reaching this hsub, https, max 5). PTunnel and the hstun agent get them as
+# "PTunnel-Mirrors: <base>/<base_path>/<token>, ...". Your proxy must route these hostnames here.
+# A short message every app shows with the subscription (Hiddify and PTunnel), and the page it opens. Changes need a restart.
+# announce = "New app version: please update"
+# announce_url = "https://example.org/download"
+# The same message in other languages, chosen by the client's Accept-Language (lowercase tags; PTunnel sends its app language):
+# announce_lang = { fa = "نسخه جدید آمده است", zh-cn = "新版本已发布" }
+# mirrors = ["https://other.example.org"]
+
+users_file = "/etc/hsub/users.json"
+
+# Trust the proxy when the peer is loopback, so the rate limit and /asn see the real client:
+#   true          the last X-Forwarded-For entry (nginx, Caddy)
+#   "cloudflared" CF-Connecting-IP (cloudflared, falls back to X-Forwarded-For)
+trust_proxy = false
+
+# Diagnostics reports from PTunnel (see docs/reports.md). The unit grants write access to /var/lib/hsub (StateDirectory).
+data_dir = "/var/lib/hsub"
+reports = true             # false: no PTunnel-Report header, POST .../report gets the decoy
+report_days = 30           # delete report files older than this
+report_max_mb = 200        # total cap of the report files; the oldest days are deleted first
+
+asn_db = ""                # IP-to-ASN table for GET .../asn; default <data_dir>/ip2asn-combined.tsv.gz (hsub-ctl asn-update)
+
+default_title = "hsub"
+default_interval = 12      # hours, when the user sets none
+reload_poll = "5s"         # users file change check (SIGHUP also reloads)
+
+# How often the panel reads the node agents and brings the exits in line with the users file (at least 5s).
+reconcile_interval = "30s"
+
+# Optional Telegram alerts for report flags (hsub notify set, hsub report --notify). Missing file = off.
+notify_file = "/etc/hsub/notify.conf"
+
+[rate]
+per_minute = 60            # per client IP, token bucket
+burst = 20
+
+[decoy]
+html_file = ""             # optional: your own 404 page (max 64 KiB)
+min_delay_ms = 20
+max_delay_ms = 200
