@@ -165,6 +165,7 @@ func NewWith(cfg *config.ClientFile, logger *slog.Logger, opt Options) (*Client,
 			ChunkDown: cfg.Client.ChunkDownBytes, ChunkPar: cfg.Client.ChunkParallel,
 			ChunkNoReuse: cfg.Client.ChunkReuse == "off", ChunkWarm: cfg.Client.ChunkWarm,
 			ChunkConnRequests: reqRange, ChunkConnAge: ageRange, NewConns: cfg.Client.NewConnLimiter(), ChunkReuseGap: cfg.Client.ChunkReuseGap,
+			SetupHold: setupHold(cfg.Client.SetupHold),
 		},
 	}
 	c.drain.Store(int64(drain))
@@ -964,4 +965,13 @@ func orInt(v, def int) int {
 		return def
 	}
 	return v
+}
+
+// setupHold parses setup_hold ("" = the 3 ms default, "0s" = off); the config check has seen it.
+func setupHold(s string) time.Duration {
+	if s == "" {
+		return 3 * time.Millisecond
+	}
+	d, _ := time.ParseDuration(s)
+	return d
 }

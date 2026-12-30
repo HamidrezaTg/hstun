@@ -76,7 +76,10 @@ carriers, exits or fingerprints.
 How many packets a session spends: since 0.12.2, yamux writes a frame's header and body in one write (it was two records and two
 TCP segments per frame), frames that are already queued leave in the same write, a keepalive's padding rides on the ping's record
 (it was a record of its own), and a pooled `chunk_reuse` connection retires after 12-20 client writes as well as after its byte
-budget. The 3 ms coalescer window of realtime sessions now saves about a third of the records of a voice load instead of two thirds,
+budget. A new connection's first writes (TLS Finished, the HTTP upgrade, the tunnel hello, the first stream opens) are held for up to 3 ms (`setup_hold`) and leave together, so a session's
+setup costs about 5 client packets instead of 12 (measured on the ws path to a rig exit: 12 data packets before the first echo, 5 with the hold). On a path that lets a flow send only
+about 13 client packets this is the difference between a session that cannot answer its first echo and one that answers a few. Set `setup_hold = "0s"` to turn it off.
+The 3 ms coalescer window of realtime sessions now saves about a third of the records of a voice load instead of two thirds,
 because there is less to save.
 
 ## Allowing calls on an exit

@@ -148,7 +148,7 @@ func TestProbeBudget(t *testing.T) {
 		t.Fatalf("healthy path: %s, %+v", r.Verdict, r.Budget)
 	}
 
-	proxy, _ := testutil.BudgetProxy(t, d.tunnel, 3<<10, 1<<20) // cuts after a few KB of client writes
+	proxy, _ := testutil.BudgetProxy(t, d.tunnel, 5<<10, 1<<20) // cuts after the setup (about 3.5 KB) and a few budget writes
 	r = runProbe(t, d.clientCfg("ws", 1, proxy, d.certPath), po)
 	if r.Verdict != "unstable" || !r.Connected || r.Budget == nil || r.Budget.OK || r.Budget.Echoed >= 60 {
 		t.Fatalf("capped path: %s, %+v", r.Verdict, r.Budget)

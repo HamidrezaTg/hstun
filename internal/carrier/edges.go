@@ -289,6 +289,9 @@ func (o Options) dialTLS(ctx context.Context, network, addr string, d net.Dialer
 	if wrap != nil {
 		c = wrap(c)
 	}
+	if o.SetupHold > 0 && (o.Fragment == "" || o.Fragment == "off") {
+		c = netx.SetupCoalesce(c, o.SetupHold, netx.SetupWrites)
+	}
 	hctx, cancel := context.WithTimeout(ctx, tlsTimeout)
 	defer cancel()
 	tc, err := o.handshake(hctx, c, fetch && FetchHello(o.Fingerprint))
