@@ -170,8 +170,11 @@ func (w *Web) userCreate(r *http.Request, s *session) (any, error) {
 	if err := decode(r, &b); err != nil {
 		return nil, err
 	}
-	if b.Name == nil || !users.ValidName(*b.Name) {
-		return nil, badReq("the name must be 1-64 of A-Z a-z 0-9 . _ @ + -")
+	if b.Name == nil {
+		return nil, badReq("a name is required")
+	}
+	if err := users.CheckNewName(*b.Name); err != nil {
+		return nil, badReq(err.Error())
 	}
 	tok, err := users.NewToken()
 	if err != nil {

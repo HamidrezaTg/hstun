@@ -135,5 +135,6 @@ func RandomPassword() (string, error) {
 type session struct {
 	user    string
 	csrf    string
+	created time.Time
 	expires time.Time
 }

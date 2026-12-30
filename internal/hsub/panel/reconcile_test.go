@@ -2,14 +2,20 @@ package panel
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"io"
 	"log/slog"
+	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"hstun/internal/hsub/agent"
 	"hstun/internal/hsub/users"
 )
 
@@ -331,5 +337,235 @@ func TestNextResetAndExpiryDate(t *testing.T) {
 	}
 	if ExpiryDate(0) != "never" || ExpiryDate(time.Date(2027, 1, 10, 23, 59, 0, 0, time.UTC).Unix()) != "2027-01-11" {
 		t.Error("expiry date")
+	}
+}
+
+// ---- batch 1: edge cases found by the review ----
+
+func TestUsageUnreadableKeepsTheLastNumbersAndDoesNotFlap(t *testing.T) {
+	jery, hel := newFakeNode("cf"), newFakeNode("app")
+	e := newEnv(t, map[string]*fakeNode{"Jery": jery, "Helsinki": hel})
+	e.addUser("ali", func(u *users.User) { u.Total = 1000 }, att("Jery", "cf"), att("Helsinki", "app"))
+	e.tick()
+	jery.setUsage("cf", "ali", 300, 300)
+	hel.setUsage("app", "ali", 300, 300)
+	e.tick()
+	if !e.user("ali").Over {
+		t.Fatal("1200 of 1000 must cut")
+	}
+	// the usage of one exit cannot be read for a pass: its last numbers count, nobody is un-cut by zeros
+	jery.inbounds["cf"].usageErr = errors.New("usage is on but cannot be read")
+	e.tick()
+	u := e.user("ali")
+	if !u.Over || u.Attach[0].State != "error" || u.Attach[0].Up != 300 || u.Attach[1].State != "cut" {
+		t.Fatalf("a failed read must not free the user: %+v", u)
+	}
+	if k := hel.key("app", "ali"); k.Quota == 0 {
+		t.Errorf("the healthy exit must stay cut: %+v", k)
+	}
+	jery.inbounds["cf"].usageErr = nil
+	e.tick()
+	if u := e.user("ali"); !u.Over || u.Attach[0].State != "cut" {
+		t.Errorf("after the read works again: %+v", u)
+	}
+}
+
+func TestCountingOffIsReportedAndTurnedOnOnce(t *testing.T) {
+	jery := newFakeNode("cf")
+	jery.inbounds["cf"].noCounting = true
+	e := newEnv(t, map[string]*fakeNode{"Jery": jery})
+	e.addUser("ali", func(u *users.User) { u.Total = 1000 }, att("Jery", "cf"))
+	e.tick()
+	a := e.user("ali").Attach[0]
+	if a.Up != 0 || !strings.Contains(a.Err, "counting") {
+		t.Fatalf("counting off must be said: %+v", a)
+	}
+	if jery.count("quota cf ali 0") != 1 {
+		t.Errorf("one `user set` turns counting on: %v", jery.calls)
+	}
+	// still off a pass later (the fake does not turn it on): it is not tried again within the hour
+	e.now = e.now.Add(time.Minute)
+	e.tick()
+	if jery.count("quota cf ali 0") != 1 {
+		t.Errorf("counting must not be switched on every pass (it restarts the exit): %v", jery.calls)
+	}
+	// a user with no total quota does not need counting
+	e2 := newEnv(t, map[string]*fakeNode{"Jery": jery})
+	e2.addUser("bob", nil, att("Jery", "cf"))
+	before := jery.count("quota")
+	e2.tick()
+	if jery.count("quota") != before {
+		t.Error("no total quota, no reason to switch counting on")
+	}
+}
+
+func TestDetachThenAttachKeepsTheKey(t *testing.T) {
+	jery := newFakeNode("cf")
+	e := newEnv(t, map[string]*fakeNode{"Jery": jery})
+	e.addUser("ali", nil, att("Jery", "cf"))
+	e.tick()
+	id := jery.keyID("cf", "ali")
+	e.edit(func(f *users.File) { // detach...
+		f.Find("ali").Attach = nil
+		f.AddRevoke("Jery", "cf", "ali", e.now.Unix())
+	})
+	e.edit(func(f *users.File) { // ...and attach again before a pass ran
+		u := f.Find("ali")
+		SetAttach(f, u, []users.Attach{att("Jery", "cf")}, e.now.Unix())
+	})
+	e.tick()
+	if k := jery.key("cf", "ali"); k == nil || k.ID != id {
+		t.Fatalf("the key must survive a detach and re-attach: %+v", k)
+	}
+	f, _ := users.Read(e.path)
+	if len(f.Revoke) != 0 {
+		t.Errorf("the stale revoke must be gone: %+v", f.Revoke)
+	}
+	// even a revoke left in the file by an old version does not kill a key that is attached
+	e.edit(func(f *users.File) { f.AddRevoke("Jery", "cf", "ali", e.now.Unix()) })
+	e.tick()
+	if jery.key("cf", "ali") == nil || jery.count("revoke") != 0 {
+		t.Errorf("a wanted key must not be revoked: %v", jery.calls)
+	}
+}
+
+func TestDisabledNodeKeepsItsRevocations(t *testing.T) {
+	jery := newFakeNode("cf")
+	e := newEnv(t, map[string]*fakeNode{"Jery": jery})
+	e.addUser("ali", nil, att("Jery", "cf"))
+	e.tick()
+	e.edit(func(f *users.File) {
+		f.Find("ali").Attach = nil
+		f.AddRevoke("Jery", "cf", "ali", e.now.Unix())
+		f.FindNode("Jery").Enabled = false
+	})
+	e.tick()
+	f, _ := users.Read(e.path)
+	if len(f.Revoke) != 1 || jery.key("cf", "ali") == nil {
+		t.Fatalf("a disabled node keeps the revocation: %+v", f.Revoke)
+	}
+	e.edit(func(f *users.File) { f.FindNode("Jery").Enabled = true })
+	e.tick()
+	if jery.key("cf", "ali") != nil {
+		t.Error("the key must be revoked when the node is back")
+	}
+}
+
+func TestResetWhileOneNodeIsDownDoesNotHoldTheUserCut(t *testing.T) {
+	jery, hel := newFakeNode("cf"), newFakeNode("app")
+	e := newEnv(t, map[string]*fakeNode{"Jery": jery, "Helsinki": hel})
+	e.addUser("ali", func(u *users.User) { u.Total = 1000; u.Reset = "monthly" }, att("Jery", "cf"), att("Helsinki", "app"))
+	e.tick()
+	jery.setUsage("cf", "ali", 600, 600)
+	e.tick()
+	if !e.user("ali").Over {
+		t.Fatal("must be over")
+	}
+	hel.down = errors.New("agent unreachable")
+	e.now = time.Date(2027, 1, 1, 0, 0, 5, 0, time.UTC)
+	e.tick() // the month ends; Helsinki cannot be reset, Jery can
+	e.tick()
+	u := e.user("ali")
+	if u.Over || u.Attach[0].State != "ok" {
+		t.Fatalf("Jery was reset: the stale numbers of the unreachable node must not keep the user cut: %+v", u)
+	}
+	hel.down = nil
+	e.tick()
+	if u := e.user("ali"); u.Attach[1].NeedReset || u.Attach[1].State != "ok" {
+		t.Errorf("Helsinki is reset when it is back: %+v", u.Attach[1])
+	}
+}
+
+func TestResetAskedDuringAPassIsKept(t *testing.T) {
+	jery := newFakeNode("cf")
+	e := newEnv(t, map[string]*fakeNode{"Jery": jery})
+	e.addUser("ali", nil, att("Jery", "cf"))
+	e.tick()
+	// a request that arrives while a pass is running: the file changes after the pass read it
+	jery.onUsers = func() {
+		e.edit(func(f *users.File) { f.Find("ali").Attach[0].NeedReset = true })
+	}
+	e.tick()
+	jery.onUsers = nil
+	if !e.user("ali").Attach[0].NeedReset {
+		t.Fatal("a reset asked for during a pass must not be lost")
+	}
+	e.tick()
+	if jery.count("reset-usage") != 1 || e.user("ali").Attach[0].NeedReset {
+		t.Errorf("the next pass does it once: %v", jery.calls)
+	}
+}
+
+func TestLinesAreFetchedAgainWhenThePathsOfTheInboundChange(t *testing.T) {
+	jery := newFakeNode("cf")
+	e := newEnv(t, map[string]*fakeNode{"Jery": jery})
+	e.addUser("ali", nil, att("Jery", "cf"))
+	e.tick()
+	e.tick()
+	if jery.count("lines") != 1 {
+		t.Fatalf("lines fetched once: %v", jery.calls)
+	}
+	jery.inbounds["cf"].paths = append(jery.inbounds["cf"].paths, agent.Path{ID: "p2", Address: "y.example.org:443", TLS: "system", Carriers: []string{"ws"}})
+	e.tick()
+	if jery.count("lines") != 2 {
+		t.Errorf("a new path on the inbound must refresh the lines: %v", jery.calls)
+	}
+}
+
+func TestOneBadInboundDoesNotFreezeTheNode(t *testing.T) {
+	jery := newFakeNode("cf", "app")
+	e := newEnv(t, map[string]*fakeNode{"Jery": jery})
+	e.addUser("ali", nil, att("Jery", "cf"), att("Jery", "app"))
+	e.tick()
+	jery.inbounds["cf"].usageErr = errors.New("usage is on but cannot be read")
+	e.addUser("bob", nil, att("Jery", "app")) // a new key on the healthy inbound is still made
+	e.tick()
+	if jery.key("app", "bob") == nil {
+		t.Error("the healthy inbound of the node must keep working")
+	}
+	u := e.user("ali")
+	if u.Attach[0].State != "error" || u.Attach[1].State != "ok" {
+		t.Errorf("only the broken inbound is an error: %+v", u.Attach)
+	}
+}
+
+func TestAnAgentCannotSendNumbersThatBreakTheTotal(t *testing.T) {
+	jery, hel := newFakeNode("cf"), newFakeNode("app")
+	e := newEnv(t, map[string]*fakeNode{"Jery": jery, "Helsinki": hel})
+	e.addUser("ali", func(u *users.User) { u.Total = 1000 }, att("Jery", "cf"), att("Helsinki", "app"))
+	e.tick()
+	jery.setUsage("cf", "ali", 900, 400) // 1300: over
+	hel.setUsage("app", "ali", -5_000_000_000, 0)
+	e.tick()
+	if u := e.user("ali"); !u.Over || u.Attach[1].Up != 0 {
+		t.Fatalf("a negative counter must count as 0, not hide the other node's usage: %+v", u.Attach)
+	}
+	hel.setUsage("app", "ali", math.MaxInt64, math.MaxInt64)
+	e.tick()
+	u := e.user("ali")
+	if !u.Over || u.Attach[1].Up > 1<<50 {
+		t.Errorf("a huge counter is clamped: %+v", u.Attach[1])
+	}
+}
+
+func TestAgentAnswersAreCapped(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/redirect") {
+			http.Redirect(w, r, "http://127.0.0.1:1/internal", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"inbounds":[` + strings.Repeat(`{"id":"x"},`, 500000) + `{"id":"y"}]}`)) // far more than 1 MiB
+	}))
+	defer srv.Close()
+	cert, _ := x509.ParseCertificate(srv.TLS.Certificates[0].Certificate[0])
+	n := NewHTTPNode(users.Node{Name: "J", Addr: strings.TrimPrefix(srv.URL, "https://"), Token: "t", SPKI: agent.SPKIPin(cert), Enabled: true})
+	if _, err := n.Inbounds(context.Background()); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("an oversized answer must fail, not be cut: %v", err)
+	}
+	var out struct{}
+	err := n.do(context.Background(), "GET", "/redirect", nil, &out)
+	if err == nil {
+		t.Error("a redirect from an agent must not be followed")
 	}
 }

@@ -147,3 +147,63 @@ func TestRevokeQueueAndUsedBytes(t *testing.T) {
 		t.Error(up, down)
 	}
 }
+
+func TestCheckNewNameRefusesWhatHstunCtlWouldReadAsACommand(t *testing.T) {
+	for _, bad := range []string{"version", "restart", "Update", "uninstall", "exit", "help", "status", "list", "add", "-foo", "--help", ".hidden", "_x", "@bob", "a b", "", "+x"} {
+		if err := CheckNewName(bad); err == nil {
+			t.Errorf("%q must be refused", bad)
+		}
+	}
+	for _, good := range []string{"alice", "hamid", "momo", "a1", "x.y_z-1", "bob@example", "user2", "versions", "restart2"} {
+		if err := CheckNewName(good); err != nil {
+			t.Errorf("%q must be accepted: %v", good, err)
+		}
+	}
+	// the key name is checked as well: "ver+sion" is fine, but a name that becomes a command word is not
+	if err := CheckNewName("List"); err == nil {
+		t.Error("the check is case-insensitive")
+	}
+	for _, bad := range []string{"version", "-x", ".x", "a b", "", strings.Repeat("a", 33), "a/b", "a@b"} {
+		if SafeKeyName(bad) {
+			t.Errorf("key name %q must be refused", bad)
+		}
+	}
+	for _, good := range []string{"hamid", "momo", "a-b.c_d", strings.Repeat("a", 32)} {
+		if !SafeKeyName(good) {
+			t.Errorf("key name %q must be accepted", good)
+		}
+	}
+}
+
+func TestValidateChecksNodeAddressesAndTexts(t *testing.T) {
+	u := mk(t, "a")
+	node := Node{Name: "J", Addr: "h:1", Token: "t", SPKI: "s", Enabled: true}
+	bad := []File{
+		{Nodes: []Node{{Name: "J", Addr: "no-port", Token: "t", SPKI: "s"}}},
+		{Nodes: []Node{{Name: "J", Addr: ":1", Token: "t", SPKI: "s"}}},
+		{Nodes: []Node{{Name: "J", Addr: "h:1", Token: strings.Repeat("t", 300), SPKI: "s"}}},
+		{Nodes: []Node{{Name: "J", Addr: "h:1", Token: "t t", SPKI: "s"}}},
+		{Nodes: []Node{node}, Users: []User{{Name: "a", Token: u.Token, Title: "x\ny"}}},
+		{Nodes: []Node{node}, Users: []User{{Name: "a", Token: u.Token, Note: strings.Repeat("n", 2000)}}},
+		{Nodes: []Node{node}, Users: []User{{Name: "a", Token: u.Token, Interval: 100000}}},
+	}
+	for i, f := range bad {
+		if f.Validate() == nil {
+			t.Errorf("case %d accepted", i)
+		}
+	}
+	good := File{Nodes: []Node{node, {Name: "K", Addr: "[fd7a::1]:18490", Token: "t", SPKI: "s"}}, Users: []User{u}}
+	if err := good.Validate(); err != nil {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestDropRevoke(t *testing.T) {
+	var f File
+	f.AddRevoke("J", "cf", "a", 1)
+	f.AddRevoke("J", "cf", "b", 1)
+	f.DropRevoke("J", "cf", "a")
+	if len(f.Revoke) != 1 || f.Revoke[0].Name != "b" {
+		t.Errorf("%+v", f.Revoke)
+	}
+}

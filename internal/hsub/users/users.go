@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -111,6 +112,50 @@ var pathRe = regexp.MustCompile(`^[a-z0-9_-]{1,16}$`)
 // ValidName reports whether s is an acceptable user name.
 func ValidName(s string) bool { return nameRe.MatchString(s) }
 
+// Reserved are the words hstun-ctl reads as commands: a user (and so a key) named like one would make hstun-ctl run that command.
+var Reserved = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`exit entry status test logs restart update show-join show-secret uninstall clean adopt forget doctor edit rollback
+		backup restore rotate-secret pin user scan-edges watch decoy notify version sub menu help path install panel node-agent add list revoke set lines usage reset-usage`) {
+		Reserved[w] = true
+	}
+}
+
+// CheckNewName is the check for a name that is about to be created: ValidName, a letter or digit first (a leading dash or dot would be read
+// as a flag by hstun-ctl), and not a word hstun-ctl treats as a command. Names already in a users file only have to pass ValidName.
+func CheckNewName(s string) error {
+	if !ValidName(s) {
+		return errors.New("the name must be 1-64 of A-Z a-z 0-9 . _ @ + -")
+	}
+	c := s[0]
+	if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+		return errors.New("the name must start with a letter or a digit")
+	}
+	if Reserved[strings.ToLower(s)] || Reserved[strings.ToLower(KeyName(s))] {
+		return fmt.Errorf("%q is a word hstun-ctl reads as a command: pick another name", s)
+	}
+	return nil
+}
+
+// SafeKeyName reports whether name is safe to hand to hstun-ctl as the name of a key.
+func SafeKeyName(name string) bool {
+	if name == "" || len(name) > 32 || Reserved[strings.ToLower(name)] {
+		return false
+	}
+	c := name[0]
+	if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 // ValidNodeName reports whether s is an acceptable node name.
 func ValidNodeName(s string) bool { return nodeRe.MatchString(s) }
 
@@ -151,6 +196,12 @@ func (f *File) Validate() error {
 		if n.Addr == "" || n.Token == "" || n.SPKI == "" {
 			return fmt.Errorf("node %q: address, token and pin are required", n.Name)
 		}
+		if h, port, err := net.SplitHostPort(n.Addr); err != nil || h == "" || port == "" || len(n.Addr) > 255 {
+			return fmt.Errorf("node %q: the address must be host:port", n.Name)
+		}
+		if len(n.Token) > 256 || len(n.SPKI) > 128 || strings.ContainsAny(n.Token+n.SPKI+n.Addr, " \t\r\n\x00") {
+			return fmt.Errorf("node %q: the token or the pin is not valid", n.Name)
+		}
 	}
 	names, tokens, keys := map[string]bool{}, map[string]bool{}, map[string]string{}
 	for i := range f.Users {
@@ -178,8 +229,11 @@ func (f *File) Validate() error {
 		default:
 			return fmt.Errorf("user %q: reset must be none, daily, weekly or monthly", u.Name)
 		}
-		if u.ResetDay < 0 || u.ResetDay > 28 || u.Total < 0 || u.Mbit < 0 || u.Expire < 0 {
+		if u.ResetDay < 0 || u.ResetDay > 28 || u.Total < 0 || u.Mbit < 0 || u.Expire < 0 || u.Interval < 0 || u.Interval > 24*30 {
 			return fmt.Errorf("user %q: a limit is out of range", u.Name)
+		}
+		if len(u.Title) > 200 || len(u.Note) > 1000 || strings.ContainsAny(u.Title+u.Note, "\r\n\x00") {
+			return fmt.Errorf("user %q: the title or note is too long or has a line break", u.Name)
 		}
 		seen := map[string]bool{}
 		for _, a := range u.Attach {
@@ -259,6 +313,17 @@ func (f *File) AddRevoke(node, inbound, name string, now int64) {
 		}
 	}
 	f.Revoke = append(f.Revoke, Revoke{Node: node, Inbound: inbound, Name: name, Since: now})
+}
+
+// DropRevoke removes a queued revocation (an inbound that is attached again keeps its key).
+func (f *File) DropRevoke(node, inbound, name string) {
+	keep := f.Revoke[:0]
+	for _, r := range f.Revoke {
+		if !(r.Node == node && r.Inbound == inbound && r.Name == name) {
+			keep = append(keep, r)
+		}
+	}
+	f.Revoke = keep
 }
 
 // UsedBytes is what the user used in the current period over all attached inbounds.

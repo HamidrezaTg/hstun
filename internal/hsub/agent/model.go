@@ -56,6 +56,7 @@ type User struct {
 	OverQuota  bool   `json:"over_quota"`
 	LifetimeUp int64  `json:"lifetime_up"`
 	LifetimeDn int64  `json:"lifetime_down"`
+	Usage      bool   `json:"usage"` // the numbers above come from the exit's counters (false: byte counting is off, the numbers are zero)
 }
 
 // Session is one connected client of an inbound (the exit's own /stats).

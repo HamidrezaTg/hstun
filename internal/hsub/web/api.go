@@ -531,7 +531,39 @@ func (w *Web) restore(r *http.Request, s *session) (any, error) {
 	if err != nil {
 		return nil, badReq(err.Error())
 	}
-	if err := users.Write(w.cfg.UsersFile, f); err != nil {
+	now := w.now().Unix()
+	// under the same lock as every other change; the keys of users and inbounds that the backup no longer has are queued for revocation,
+	// and the revocations that were waiting stay
+	if err := users.Update(w.cfg.UsersFile, func(cur *users.File) error {
+		old := *cur
+		*cur = *f
+		for _, r := range old.Revoke {
+			cur.AddRevoke(r.Node, r.Inbound, r.Name, r.Since)
+		}
+		for _, ou := range old.Users {
+			nu := cur.Find(ou.Name)
+			for _, oa := range ou.Attach {
+				kept := false
+				if nu != nil {
+					for _, na := range nu.Attach {
+						if na.Same(oa) {
+							kept = true
+						}
+					}
+				}
+				if !kept {
+					cur.AddRevoke(oa.Node, oa.Inbound, users.KeyName(ou.Name), now)
+				}
+			}
+		}
+		// a key that the backup wants again must not be revoked
+		for _, u := range cur.Users {
+			for _, a := range u.Attach {
+				cur.DropRevoke(a.Node, a.Inbound, users.KeyName(u.Name))
+			}
+		}
+		return nil
+	}); err != nil {
 		return nil, badReq(err.Error())
 	}
 	w.refresh()

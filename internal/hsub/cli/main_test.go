@@ -221,7 +221,7 @@ func TestUserLimitsAreChecked(t *testing.T) {
 	e := newTenv(t, "")
 	for _, args := range [][]string{
 		{"user", "add", "a", "--total", "lots"}, {"user", "add", "a", "--expire", "tomorrow"}, {"user", "add", "a", "--reset", "yearly"},
-		{"user", "add", "a", "--reset-day", "31"}, {"user", "add", "bad name"}, {"user", "add", "a", "--attach", "nonode"},
+		{"user", "add", "a", "--reset-day", "31"}, {"user", "add", "bad name"}, {"user", "add", "a", "--attach", "nonode"}, {"user", "add", "version"}, {"user", "add", "restart"},
 	} {
 		if _, err := e.try(args...); err == nil {
 			t.Errorf("%v accepted", args)

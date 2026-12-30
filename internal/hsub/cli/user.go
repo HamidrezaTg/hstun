@@ -356,8 +356,8 @@ func cmdUser(args []string, out io.Writer) error {
 
 	switch sub {
 	case "add":
-		if !users.ValidName(name) {
-			return errors.New("the name must be 1-64 of A-Z a-z 0-9 . _ @ + -")
+		if err := users.CheckNewName(name); err != nil {
+			return err
 		}
 		lines, err := hf.build(name)
 		if err != nil {
@@ -379,6 +379,9 @@ func cmdUser(args []string, out io.Writer) error {
 		if err := users.Update(path, func(f *users.File) error {
 			if f.Find(name) != nil {
 				return fmt.Errorf("user %s exists", name)
+			}
+			for _, a := range u.Attach {
+				f.DropRevoke(a.Node, a.Inbound, users.KeyName(name))
 			}
 			f.Users = append(f.Users, u)
 			return nil
@@ -414,8 +417,13 @@ func cmdUser(args []string, out io.Writer) error {
 			}
 			specs = append(specs, a)
 		}
-		if err := mutate(path, name, func(x *users.User) error {
+		if err := users.Update(path, func(f *users.File) error {
+			x := f.Find(name)
+			if x == nil {
+				return fmt.Errorf("no user %s", name)
+			}
 			for _, a := range specs {
+				f.DropRevoke(a.Node, a.Inbound, users.KeyName(name)) // attached again: the key stays
 				done := false
 				for i := range x.Attach {
 					if x.Attach[i].Same(a) {

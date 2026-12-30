@@ -10,7 +10,7 @@ import (
 
 // PinnedClient returns an HTTP client that trusts exactly the certificate whose public key hashes to spki (the agent's self-signed one).
 func PinnedClient(spki string, timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout, Transport: &http.Transport{
+	return &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{
 			MinVersion:         tls.VersionTLS13,
 			InsecureSkipVerify: true, // the chain is replaced by the pin below

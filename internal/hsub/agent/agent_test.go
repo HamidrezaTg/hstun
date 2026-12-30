@@ -247,6 +247,8 @@ func TestValidation(t *testing.T) {
 	cases := []NewUser{
 		{Name: "bad name"}, {Name: "x;rm -rf"}, {Name: ""}, {Name: "a", Expires: "tomorrow"}, {Name: "a", Reset: "yearly"},
 		{Name: "a", Quota: -1}, {Name: "a", Mbit: -2}, {Name: "../x"},
+		// words hstun-ctl reads as commands or flags
+		{Name: "version"}, {Name: "restart"}, {Name: "-foo"}, {Name: "--help"}, {Name: ".x"},
 	}
 	for _, n := range cases {
 		if _, err := c.AddUser(ctx, "cf", n); !errors.As(err, &br) {
@@ -258,6 +260,17 @@ func TestValidation(t *testing.T) {
 	}
 	if _, err := c.Users(ctx, "../etc"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("traversal: %v", err)
+	}
+	for _, n := range []string{"version", "-x", "restart"} {
+		if err := c.RevokeUser(ctx, "cf", n); !errors.Is(err, ErrNotFound) {
+			t.Errorf("revoke %q: %v", n, err)
+		}
+		if _, err := c.PatchUser(ctx, "cf", n, UserPatch{}); !errors.Is(err, ErrNotFound) {
+			t.Errorf("patch %q: %v", n, err)
+		}
+		if _, err := c.UserLines(ctx, "cf", n, nil, ""); !errors.Is(err, ErrNotFound) {
+			t.Errorf("lines %q: %v", n, err)
+		}
 	}
 	if _, err := c.AddPath(ctx, "cf", NewPath{ID: "BAD", Address: "a:1"}); !errors.As(err, &br) {
 		t.Errorf("path id: %v", err)
