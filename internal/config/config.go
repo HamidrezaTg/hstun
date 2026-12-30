@@ -117,7 +117,9 @@ type Config struct {
 	ReloadPoll    Duration          `toml:"reload_poll"`
 	DefaultTitle  string            `toml:"default_title"`
 	DefaultPeriod int               `toml:"default_interval"`
-	// UsageMaxAge: stored usage (hsub user set-usage) older than this is ignored and the upstream header is used.
+	// ReconcileEvery is how often the panel reads the nodes and brings the exits in line with the users file.
+	ReconcileEvery Duration `toml:"reconcile_interval"`
+	// Deprecated since 0.3.0 and ignored: UsageMaxAge, UserAgent, Cache, Static and XUI belonged to the 3x-ui upstream sync.
 	UsageMaxAge Duration `toml:"usage_max_age"`
 	Decoy       Decoy    `toml:"decoy"`
 	Cache       Cache    `toml:"cache"`
@@ -142,19 +144,20 @@ func (c *Config) ASNPath() string {
 // Defaults returns the configuration with every default filled in.
 func Defaults() Config {
 	return Config{
-		Listen:        "127.0.0.1:18480",
-		UsersFile:     "/etc/hsub/users.json",
-		DataDir:       "/var/lib/hsub",
-		Reports:       true,
-		ReportDays:    30,
-		ReportMaxMB:   200,
-		NotifyFile:    "/etc/hsub/notify.conf",
-		UserAgent:     "v2rayNG/1.9.39",
-		ReloadPoll:    Duration(5 * time.Second),
-		DefaultTitle:  "hsub",
-		DefaultPeriod: 12,
-		UsageMaxAge:   Duration(72 * time.Hour),
-		Decoy:         Decoy{MinDelayMS: 20, MaxDelayMS: 200},
+		Listen:         "127.0.0.1:18480",
+		UsersFile:      "/etc/hsub/users.json",
+		DataDir:        "/var/lib/hsub",
+		Reports:        true,
+		ReportDays:     30,
+		ReportMaxMB:    200,
+		NotifyFile:     "/etc/hsub/notify.conf",
+		UserAgent:      "v2rayNG/1.9.39",
+		ReloadPoll:     Duration(5 * time.Second),
+		DefaultTitle:   "hsub",
+		DefaultPeriod:  12,
+		ReconcileEvery: Duration(30 * time.Second),
+		UsageMaxAge:    Duration(72 * time.Hour),
+		Decoy:          Decoy{MinDelayMS: 20, MaxDelayMS: 200},
 		Cache: Cache{TTL: Duration(5 * time.Minute), StaleMax: Duration(24 * time.Hour),
 			Timeout: Duration(10 * time.Second), MaxBody: 1 << 20},
 		Rate: Rate{PerMinute: 60, Burst: 20},
@@ -243,10 +246,30 @@ func (c *Config) Validate() error {
 	if c.Reports && !filepath.IsAbs(c.DataDir) {
 		return errors.New("data_dir must be an absolute path when reports are enabled")
 	}
-	if c.XUI.Enabled {
-		if c.XUI.PanelURL == "" || c.XUI.CredentialsFile == "" || c.XUI.SubBase == "" {
-			return errors.New("[xui] needs panel_url, credentials_file and sub_base")
-		}
+	if c.ReconcileEvery.D() < 5*time.Second {
+		return errors.New("reconcile_interval must be at least 5s")
 	}
 	return nil
+}
+
+// Deprecated lists the keys of a 0.2 config that 0.3 reads but ignores, so the operator can remove them.
+func (c *Config) Deprecated() []string {
+	var out []string
+	if c.XUI.Enabled || c.XUI.PanelURL != "" {
+		out = append(out, "[xui] (3x-ui sync was removed)")
+	}
+	if len(c.Static.Prepend)+len(c.Static.Append) > 0 {
+		out = append(out, "[static] (lines of other kinds are not served)")
+	}
+	d := Defaults()
+	if c.Cache != d.Cache {
+		out = append(out, "[cache] (there are no upstream subscriptions any more)")
+	}
+	if c.UserAgent != d.UserAgent {
+		out = append(out, "user_agent")
+	}
+	if c.UsageMaxAge != d.UsageMaxAge {
+		out = append(out, "usage_max_age")
+	}
+	return out
 }

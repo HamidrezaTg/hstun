@@ -6,11 +6,11 @@
 #   install [--public-base URL] [--listen ADDR] [--trust-proxy[=cloudflared]] [--version X.Y.Z] [--force-config]
 #   update [--version X.Y.Z]      download, verify, replace the binary, roll back when it does not come up
 #   status | logs [-f] | restart | reload | uninstall [--purge] [--yes] | version
-#   user ... | sync | check | report ... | notify ... | asn-update
+#   node ... | inbound ... | user ... | check | report ... | notify ... | asn-update
 #                                 passed to the hsub binary (run as the hsub user), e.g.
-#                                 hsub-ctl user add alice --upstream https://panel.example.org:2096/sub/ID
+#                                 hsub-ctl node add Jery --join -        (the join string of a node agent, on stdin)
+#                                 hsub-ctl user add alice --attach Jery/cf --total 200GB
 #                                 hsub-ctl report --since 24h   (PTunnel diagnostics reports; docs/reports.md)
-#                                 hsub-ctl user set-usage NAME --file -   (usage from hstun-ctl user usage; README)
 #                                 hsub-ctl notify set|test|off|status, report --notify   (Telegram; docs/notify.md)
 #   agent install --listen HOST:PORT [--advertise HOST:PORT] [--allow IP|CIDR]... [--version X.Y.Z]
 #                                 on a host that runs hstun exits: install the node agent and print the join string for the panel
@@ -164,15 +164,9 @@ data_dir = "$DATA_DIR"
 reports = true
 report_days = 30
 report_max_mb = 200
-user_agent = "v2rayNG/1.9.39"
 default_title = "hsub"
 default_interval = 12
-
-[cache]
-ttl = "5m"
-stale_max = "24h"
-timeout = "10s"
-max_body = 1048576
+reconcile_interval = "30s"
 
 [rate]
 per_minute = 60
@@ -181,12 +175,6 @@ burst = 20
 [decoy]
 min_delay_ms = 20
 max_delay_ms = 200
-
-[xui]
-enabled = false
-panel_url = ""
-credentials_file = "$ETC/xui.cred"
-sub_base = ""
 EOT
   own "root:$SVC_USER" "$ETC/hsub.toml"; chmod 0640 "$ETC/hsub.toml"
 }
@@ -234,6 +222,7 @@ SystemCallFilter=~@privileged @resources
 UMask=0077
 StateDirectory=hsub
 StateDirectoryMode=0700
+ReadWritePaths=$ETC
 
 [Install]
 WantedBy=multi-user.target
@@ -348,8 +337,10 @@ cmd_install() {
   1. Put TLS in front: examples in $SHARE_DIR/deploy (nginx.example.conf, cloudflared.example.yml).
      The proxied path prefix is /$(toml_get base_path)/
   2. Set public_base in $ETC/hsub.toml (the https:// address users reach), then: hsub-ctl restart
-  3. Add a user:   hsub-ctl user add NAME --upstream 'https://panel.example.org:2096/sub/SUBID' --hstun-pair 'hstun-pair:...'
-  4. Print its URL: hsub-ctl user show NAME --url   (the URL is the user's secret: send it privately)
+  3. Add a node: on each host with hstun exits run  hsub-ctl agent install --listen HOST:PORT  and give the join string here:
+                 hsub-ctl node add NAME --join -
+  4. Add a user:   hsub-ctl user add NAME --attach NODE/INBOUND --total 200GB   (hsub-ctl inbound list shows the inbounds)
+  5. Print its URL: hsub-ctl user show NAME --url   (the URL is the user's secret: send it privately)
 
 EOT
 }
@@ -366,13 +357,13 @@ cmd_update() {
   fetch_release
   local old; old=$("$BIN_DIR/hsub" version 2>/dev/null || echo unknown)
   install_files
-  # units from before diagnostics reports lack the state directory and the ASN timer
-  if ! grep -q '^StateDirectory=' "$SYSTEMD_DIR/$UNIT" 2>/dev/null; then
+  # units from before diagnostics reports lack the state directory and the ASN timer; units before 0.3.0 cannot write the users file
+  if ! grep -q '^StateDirectory=' "$SYSTEMD_DIR/$UNIT" 2>/dev/null || ! grep -q '^ReadWritePaths=' "$SYSTEMD_DIR/$UNIT" 2>/dev/null; then
     render_unit
     render_asn_units
     sysd daemon-reload
     sysd enable --now "$ASN_TIMER"
-    info "unit updated: StateDirectory for reports, weekly IP-to-ASN refresh"
+    info "unit updated: write access to $ETC (the panel keeps keys and usage in the users file), state directory, weekly IP-to-ASN refresh"
   fi
   "$BIN_DIR/hsub" check -config "$ETC/hsub.toml" >/dev/null || { rollback; die "the new binary rejects the config; the previous one is back"; }
   sysd restart "$UNIT"
@@ -555,7 +546,7 @@ cmd_agent() {
       if [ ! -f "$ETC/hsub.toml" ]; then rm -f "$BIN_DIR/hsub" "$BIN_DIR/hsub.prev" "$BIN_DIR/hsub-ctl"; rm -rf "${SHARE_DIR:?}"; fi
       info "agent removed$([ "$purge" = 1 ] && echo ", with $AGENT_ETC")"
       ;;
-    help | -h | --help) sed -n '15,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+    help | -h | --help) sed -n '14,16p' "$0" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown agent command $sub (install, update, status, logs, join, rotate-token, uninstall)" ;;
   esac
 }
@@ -586,9 +577,9 @@ main() {
     reload) need_root; sysd kill -s HUP "$UNIT"; info "sent SIGHUP (users are re-read; the server also polls every few seconds)" ;;
     uninstall) cmd_uninstall "$@" ;;
     agent) cmd_agent "$@" ;;
-    user | sync | check | report | notify | asn-update) run_hsub "$cmd" "$@" ;;
+    user | node | inbound | check | report | notify | asn-update) run_hsub "$cmd" "$@" ;;
     version) printf 'hsub-ctl %s\n' "$INSTALLER_VERSION" ;;
-    help | -h | --help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+    help | -h | --help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown command $cmd (try: hsub-ctl help)" ;;
   esac
 }

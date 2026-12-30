@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,9 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"hsub/internal/agent"
 	"hsub/internal/config"
+	"hsub/internal/panel"
 	"hsub/internal/server"
-	"hsub/internal/subs"
 	"hsub/internal/users"
 )
 
@@ -59,9 +62,180 @@ func (e *tenv) try(args ...string) (string, error) {
 	return out.String(), err
 }
 
+// a fake node for the commands that ask an agent
+type fakeNode struct {
+	panel.NodeAPI
+	down bool
+}
+
+func (f fakeNode) Info(context.Context) (panel.Info, error) {
+	if f.down {
+		return panel.Info{}, errors.New("agent unreachable: connection refused")
+	}
+	return panel.Info{Agent: "0.3.0", Host: "jery", Uptime: 90}, nil
+}
+
+func (f fakeNode) Inbounds(context.Context) ([]agent.Inbound, error) {
+	return []agent.Inbound{{ID: "cf", Role: "exit", Mode: "cloudflared", Listen: "127.0.0.1:18444", Version: "0.11.0", Healthy: true, Users: 2,
+		Paths: []agent.Path{{ID: "cf"}}}, {ID: "app", Mode: "direct", Healthy: true}}, nil
+}
+
+var joinOf = agent.Join{V: 1, Addr: "100.64.0.9:18490", Token: strings.Repeat("a", 64), SPKI: "pin"}.Encode()
+
+func (e *tenv) node(name string) {
+	e.t.Helper()
+	stdin = strings.NewReader(joinOf)
+	defer func() { stdin = os.Stdin }()
+	e.hsub("node", "add", name, "--join", "-")
+}
+
+func useFakeNode(t *testing.T, f fakeNode) {
+	old := nodeAPI
+	nodeAPI = func(users.Node) panel.NodeAPI { return f }
+	t.Cleanup(func() { nodeAPI = old })
+}
+
+func TestNodeAddListShowRemove(t *testing.T) {
+	useFakeNode(t, fakeNode{})
+	e := newTenv(t, "")
+	stdin = strings.NewReader(joinOf + "\n")
+	defer func() { stdin = os.Stdin }()
+	out := e.hsub("node", "add", "Jery", "--join", "-")
+	if !strings.Contains(out, "2 inbound(s) cf app") || strings.Contains(out, strings.Repeat("a", 64)) {
+		t.Fatalf("add: %q", out)
+	}
+	if _, err := e.try("node", "add", "Jery", "--join", joinOf); err == nil {
+		t.Fatal("a node can be added once")
+	}
+	if _, err := e.try("node", "add", "bad name", "--join", joinOf); err == nil {
+		t.Fatal("a bad node name was accepted")
+	}
+	if _, err := e.try("node", "add", "X", "--join", "hstun-pair:abc"); err == nil {
+		t.Fatal("a pair code is not a join string")
+	}
+	list := e.hsub("node", "list")
+	if !strings.Contains(list, "Jery") || !strings.Contains(list, "100.64.0.9:18490") || strings.Contains(list, strings.Repeat("a", 64)) {
+		t.Fatalf("list: %s", list)
+	}
+	show := e.hsub("node", "show", "Jery")
+	if !strings.Contains(show, "Jery/cf") || !strings.Contains(show, "cloudflared") || strings.Contains(show, strings.Repeat("a", 64)) {
+		t.Fatalf("show: %s", show)
+	}
+	inb := e.hsub("inbound", "list")
+	if !strings.Contains(inb, "Jery/cf") || !strings.Contains(inb, "Jery/app") {
+		t.Fatalf("inbound list: %s", inb)
+	}
+	e.hsub("node", "disable", "Jery")
+	if !strings.Contains(e.hsub("node", "list"), "disabled") {
+		t.Fatal("disable")
+	}
+	e.hsub("node", "enable", "Jery")
+	e.hsub("user", "add", "ali", "--attach", "Jery/cf")
+	if _, err := e.try("node", "remove", "Jery"); err == nil {
+		t.Fatal("a node with users was removed")
+	}
+	e.hsub("node", "remove", "Jery", "--force")
+	if !strings.Contains(e.hsub("user", "show", "ali"), "name:") || strings.Contains(e.hsub("user", "show", "ali"), "inbound:") {
+		t.Fatal("--force must drop the attachments")
+	}
+}
+
+func TestNodeAddRefusesAnUnreachableAgent(t *testing.T) {
+	useFakeNode(t, fakeNode{down: true})
+	e := newTenv(t, "")
+	stdin = strings.NewReader(joinOf)
+	defer func() { stdin = os.Stdin }()
+	if _, err := e.try("node", "add", "Jery", "--join", "-"); err == nil {
+		t.Fatal("a node whose agent does not answer was saved")
+	}
+	stdin = strings.NewReader(joinOf)
+	e.hsub("node", "add", "Jery", "--join", "-", "--no-check")
+}
+
+func TestUserAttachDetachAndLimits(t *testing.T) {
+	useFakeNode(t, fakeNode{})
+	e := newTenv(t, "")
+	e.node("Jery")
+	e.node("Helsinki")
+	out := e.hsub("user", "add", "ali", "--attach", "Jery/cf", "--total", "200GB", "--expire", "2027-03-30", "--reset", "monthly", "--reset-day", "5", "--title", "Ali")
+	if !strings.Contains(out, "https://sub.example.org/basepath1/") || !strings.Contains(out, "within a minute") {
+		t.Fatalf("add: %s", out)
+	}
+	f, _ := users.Read(e.users)
+	u := f.Find("ali")
+	if u.Total != 200_000_000_000 || u.Reset != "monthly" || u.ResetDay != 5 || len(u.Attach) != 1 || u.Expire != time.Date(2027, 3, 30, 23, 59, 59, 0, time.UTC).Unix() {
+		t.Fatalf("%+v", u)
+	}
+	// only Jery: nothing on Helsinki
+	list := e.hsub("user", "list")
+	if !strings.Contains(list, "Jery/cf") || strings.Contains(list, "Helsinki") || !strings.Contains(list, "0 B / 200.00 GB") || !strings.Contains(list, "2027-03-30") {
+		t.Fatalf("list:\n%s", list)
+	}
+	e.hsub("user", "attach", "ali", "Helsinki/app:direct")
+	e.hsub("user", "attach", "ali", "Helsinki/app:direct,cf") // attaching again only changes the paths
+	f, _ = users.Read(e.users)
+	if got := f.Find("ali").Attach; len(got) != 2 || len(got[1].Paths) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	if _, err := e.try("user", "attach", "ali", "Nowhere/cf"); err == nil {
+		t.Fatal("an unknown node was accepted")
+	}
+	if _, err := e.try("user", "attach", "ali", "Jery"); err == nil {
+		t.Fatal("a spec without an inbound was accepted")
+	}
+	e.hsub("user", "detach", "ali", "Helsinki/app")
+	f, _ = users.Read(e.users)
+	if len(f.Find("ali").Attach) != 1 || len(f.Revoke) != 1 || f.Revoke[0] != (users.Revoke{Node: "Helsinki", Inbound: "app", Name: "ali", Since: f.Revoke[0].Since}) {
+		t.Fatalf("detach must queue the revocation: %+v %+v", f.Find("ali").Attach, f.Revoke)
+	}
+	if _, err := e.try("user", "detach", "ali", "Helsinki/app"); err == nil {
+		t.Fatal("detaching what is not attached was accepted")
+	}
+	// set changes only what is given
+	e.hsub("user", "set", "ali", "--total", "none")
+	f, _ = users.Read(e.users)
+	if u := f.Find("ali"); u.Total != 0 || u.Reset != "monthly" || u.Title != "Ali" {
+		t.Fatalf("%+v", u)
+	}
+	e.hsub("user", "reset-usage", "ali")
+	f, _ = users.Read(e.users)
+	if !f.Find("ali").Attach[0].NeedReset {
+		t.Fatal("reset-usage must mark the attachment")
+	}
+	// removing the user queues the revocation of the key that is left
+	e.hsub("user", "remove", "ali")
+	f, _ = users.Read(e.users)
+	if len(f.Users) != 0 || len(f.Revoke) != 2 {
+		t.Fatalf("remove: %+v", f.Revoke)
+	}
+	e.hsub("user", "add", "bob", "--attach", "Jery/cf")
+	e.hsub("user", "remove", "bob", "--keep-keys")
+	f, _ = users.Read(e.users)
+	if len(f.Revoke) != 2 {
+		t.Fatalf("--keep-keys must not queue a revocation: %+v", f.Revoke)
+	}
+}
+
+func TestUserLimitsAreChecked(t *testing.T) {
+	e := newTenv(t, "")
+	for _, args := range [][]string{
+		{"user", "add", "a", "--total", "lots"}, {"user", "add", "a", "--expire", "tomorrow"}, {"user", "add", "a", "--reset", "yearly"},
+		{"user", "add", "a", "--reset-day", "31"}, {"user", "add", "bad name"}, {"user", "add", "a", "--attach", "nonode"},
+	} {
+		if _, err := e.try(args...); err == nil {
+			t.Errorf("%v accepted", args)
+		}
+	}
+	for in, want := range map[string]int64{"50GB": 50e9, "1.5TB": 15e11, "200MiB": 200 << 20, "123456": 123456, "none": 0, "2gb": 2e9} {
+		if got, err := parseSize(in); err != nil || got != want {
+			t.Errorf("parseSize(%q) = %d, %v", in, got, err)
+		}
+	}
+}
+
 func TestUserLifecycle(t *testing.T) {
 	e := newTenv(t, "")
-	out := e.hsub("user", "add", "alice", "--upstream", "https://panel.example.org:2096/sub/secretsubid", "--hstun-pair", pairCode(), "--hstun-name", "Phone", "--title", "Alice")
+	out := e.hsub("user", "add", "alice", "--hstun-pair", pairCode(), "--hstun-name", "Phone", "--title", "Alice")
 	m := regexp.MustCompile(`https://sub\.example\.org/basepath1/([A-Za-z0-9_-]{22,})`).FindStringSubmatch(out)
 	if m == nil {
 		t.Fatalf("no URL in %q", out)
@@ -72,80 +246,46 @@ func TestUserLifecycle(t *testing.T) {
 	}
 	for _, args := range [][]string{{"user", "list"}, {"user", "show", "alice"}} {
 		o := e.hsub(args...)
-		for _, leak := range []string{pairSecret, tok, "secretsubid", base64.StdEncoding.EncodeToString([]byte("server=h.example.org"))[:20]} {
+		for _, leak := range []string{pairSecret, tok} {
 			if strings.Contains(o, leak) {
 				t.Fatalf("%v prints %q:\n%s", args, leak, o)
 			}
 		}
-		if !strings.Contains(o, "u:01234567") {
-			t.Fatalf("no key id in %s", o)
-		}
 	}
-	if _, err := e.try("user", "add", "alice", "--upstream", "https://x.example.org/s"); err == nil {
-		t.Fatal("duplicate accepted")
-	}
-	if _, err := e.try("user", "add", "bad name", "--upstream", "https://x.example.org/s"); err == nil {
-		t.Fatal("bad name accepted")
-	}
-	if _, err := e.try("user", "add", "bob", "--upstream", "ftp://x"); err == nil {
-		t.Fatal("bad upstream accepted")
-	}
-	if _, err := e.try("user", "add", "bob", "--hstun-pair", "hstun-pair:nope"); err == nil {
-		t.Fatal("bad pair accepted")
-	}
-	if st, _ := os.Stat(e.users); st.Mode().Perm() != 0o600 {
-		t.Fatal("users file mode", st.Mode())
-	}
-	// flags after the name or before it both work
-	e.hsub("user", "add", "--upstream", "https://y.example.org/s", "carol", "--hstun", "hstun://"+strings.TrimPrefix(pairCode(), "hstun-pair:")+"#Laptop")
-	if o := e.hsub("user", "show", "carol"); !strings.Contains(o, "Laptop") {
-		t.Fatal(o)
-	}
-
-	out = e.hsub("user", "rotate-token", "alice")
-	m2 := regexp.MustCompile(`basepath1/([A-Za-z0-9_-]{22,})`).FindStringSubmatch(out)
-	if m2 == nil || m2[1] == tok {
-		t.Fatalf("token not rotated: %s", out)
+	if _, err := e.try("user", "add", "alice"); err == nil {
+		t.Fatal("duplicate user accepted")
 	}
 	e.hsub("user", "disable", "alice")
-	if o := e.hsub("user", "list"); !regexp.MustCompile(`alice\s+disabled`).MatchString(o) {
-		t.Fatal(o)
+	if !strings.Contains(e.hsub("user", "list"), "disabled") {
+		t.Fatal("disable")
 	}
 	e.hsub("user", "enable", "alice")
-	e.hsub("user", "set-hstun", "alice", "--clear")
-	if o := e.hsub("user", "show", "alice"); strings.Contains(o, "hstun:") {
-		t.Fatal(o)
-	}
-	e.hsub("user", "set-hstun", "alice", "--hstun-pair", pairCode(), "--hstun-name", "A")
-	e.hsub("user", "set-hstun", "alice", "--add", "--hstun-pair", pairCode(), "--hstun-name", "B")
-	if o := e.hsub("user", "show", "alice"); strings.Count(o, "hstun:") != 2 {
-		t.Fatal(o)
-	}
-	e.hsub("user", "remove", "carol")
-	if _, err := e.try("user", "show", "carol"); err == nil {
-		t.Fatal("carol still there")
-	}
-	if out := e.hsub("check"); !strings.Contains(out, "1 users") {
+	out = e.hsub("user", "rotate-token", "alice")
+	if strings.Contains(out, tok) || !strings.Contains(out, "https://sub.example.org/basepath1/") {
 		t.Fatal(out)
+	}
+	e.hsub("user", "remove", "alice")
+	if _, err := e.try("user", "show", "alice"); err == nil {
+		t.Fatal("removed user still there")
 	}
 }
 
-// The whole path: users created by the CLI, a fake 3x-ui subscription server, the real handler.
+// The CLI writes the file, the server serves what is in it: the lines the reconciler cached for an attachment reach the subscription.
 func TestEndToEnd(t *testing.T) {
-	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/sub/e2e-sub-id" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Subscription-Userinfo", "upload=1; download=2; total=3; expire=4")
-		w.Header().Set("Profile-Title", "My Panel")
-		_, _ = w.Write([]byte(base64.StdEncoding.EncodeToString([]byte("vless://a@x.example.org:443#one\ntrojan://p@y.example.org:443#two\n"))))
-	}))
-	defer panel.Close()
+	useFakeNode(t, fakeNode{})
 	e := newTenv(t, "[decoy]\nmin_delay_ms = 0\nmax_delay_ms = 0\n")
-	out := e.hsub("user", "add", "alice", "--upstream", panel.URL+"/sub/e2e-sub-id", "--hstun-pair", pairCode(), "--hstun-name", "Phone")
+	e.node("Jery")
+	out := e.hsub("user", "add", "alice", "--attach", "Jery/cf", "--hstun-pair", pairCode(), "--hstun-name", "Phone", "--total", "100GB")
 	tok := regexp.MustCompile(`basepath1/([A-Za-z0-9_-]{22,})`).FindStringSubmatch(out)[1]
-
+	// what the reconciler would have written after its first pass
+	if err := users.Update(e.users, func(f *users.File) error {
+		a := &f.Find("alice").Attach[0]
+		a.Lines = []users.HLine{{Name: "Jery · chunk CF", Line: lineOf("cf.example.org:443", "Jery · chunk CF")}}
+		a.Up, a.Down, a.State = 5, 7, "ok"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	cfg, err := config.Load(e.cfgPath)
 	if err != nil {
 		t.Fatal(err)
@@ -162,12 +302,13 @@ func TestEndToEnd(t *testing.T) {
 	}
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	lines := subs.Decode(b)
-	if resp.StatusCode != 200 || len(lines) != 3 || !strings.HasSuffix(lines[2], "#Phone") || !strings.HasPrefix(lines[2], "hstun://") {
+	raw, _ := base64.StdEncoding.DecodeString(string(b))
+	lines := strings.Split(string(raw), "\n")
+	if resp.StatusCode != 200 || len(lines) != 2 || !strings.HasSuffix(lines[0], "#Phone") || !strings.Contains(lines[1], "Jery") {
 		t.Fatalf("%d %q", resp.StatusCode, lines)
 	}
-	if resp.Header.Get("Subscription-Userinfo") != "upload=1; download=2; total=3; expire=4" || resp.Header.Get("Profile-Title") != "My Panel" {
-		t.Fatalf("%v", resp.Header)
+	if got := resp.Header.Get("Subscription-Userinfo"); got != "upload=5; download=7; total=100000000000" {
+		t.Fatalf("%q", got)
 	}
 	// rotate: the old URL becomes a decoy once the server reloads
 	e.hsub("user", "rotate-token", "alice")
@@ -178,46 +319,6 @@ func TestEndToEnd(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 404 {
 		t.Fatal("old token still works", resp.Status)
-	}
-}
-
-func TestSyncCommand(t *testing.T) {
-	var sawLogin bool
-	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/p/login":
-			_ = r.ParseForm()
-			sawLogin = r.PostForm.Get("username") == "admin" && r.PostForm.Get("password") == "pw"
-			http.SetCookie(w, &http.Cookie{Name: "3x-ui", Value: "s", Path: "/"})
-			_, _ = w.Write([]byte(`{"success":true}`))
-		case "/p/panel/api/inbounds/list":
-			if _, err := r.Cookie("3x-ui"); err != nil {
-				http.NotFound(w, r)
-				return
-			}
-			_, _ = w.Write([]byte(`{"success":true,"obj":[{"id":1,"enable":true,"settings":"{\"clients\":[{\"email\":\"dora\",\"subId\":\"sid1\",\"enable\":true}]}"}]}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer panel.Close()
-	dir := t.TempDir()
-	cred := filepath.Join(dir, "xui.cred")
-	if err := os.WriteFile(cred, []byte("admin\npw\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	e := newTenv(t, fmt.Sprintf("[xui]\nenabled = true\npanel_url = %q\ncredentials_file = %q\nsub_base = \"https://panel.example.org:2096/sub\"\n", panel.URL+"/p", cred))
-	if out := e.hsub("sync", "--dry-run"); !strings.Contains(out, "would be added: [dora]") {
-		t.Fatal(out)
-	}
-	if _, err := os.Stat(e.users); err == nil {
-		t.Fatal("dry run wrote the users file")
-	}
-	if out := e.hsub("sync"); !strings.Contains(out, "added: [dora]") || !sawLogin {
-		t.Fatal(out)
-	}
-	if out := e.hsub("user", "show", "dora"); !strings.Contains(out, "upstream:  https://panel.example.org:2096/...") || strings.Contains(out, "sid1") {
-		t.Fatal(out)
 	}
 }
 
@@ -242,7 +343,7 @@ func lineOf(server, name string) string {
 
 func TestSetHStunFromFileAndStdin(t *testing.T) {
 	e := newTenv(t, "")
-	e.hsub("user", "add", "alice", "--upstream", "https://panel.example.org:2096/sub/x", "--hstun-pair", pairCode(), "--hstun-name", "Old")
+	e.hsub("user", "add", "alice", "--hstun-pair", pairCode(), "--hstun-name", "Old")
 	dir := t.TempDir()
 	l1, l2, l3 := lineOf("a.example.org:443", "Helsinki - ws direct"), lineOf("cf.example.org:443", "Helsinki - chunk CF"), lineOf("j.example.org:443", "Jery - ws direct")
 	f1 := filepath.Join(dir, "lines.txt")
@@ -290,80 +391,9 @@ func TestSetHStunFromFileAndStdin(t *testing.T) {
 	}
 }
 
-// Usage the exits report (hstun-ctl user usage NAME --json) is stored per exit, summed over exits and
-// served as Subscription-Userinfo instead of the panel's header; stale records are ignored.
-func TestSetUsageAndHeader(t *testing.T) {
-	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Subscription-Userinfo", "upload=1; download=2; total=3; expire=4")
-		_, _ = w.Write([]byte(base64.StdEncoding.EncodeToString([]byte("vless://a@x.example.org:443#one\n"))))
-	}))
-	defer panel.Close()
-	e := newTenv(t, "[decoy]\nmin_delay_ms = 0\nmax_delay_ms = 0\n")
-	out := e.hsub("user", "add", "alice", "--upstream", panel.URL+"/sub/x")
-	tok := regexp.MustCompile(`basepath1/([A-Za-z0-9_-]{22,})`).FindStringSubmatch(out)[1]
-	cfg, _ := config.Load(e.cfgPath)
-	s, err := server.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), server.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts := httptest.NewServer(s.Handler())
-	defer ts.Close()
-	header := func() string {
-		resp, err := http.Get(ts.URL + "/basepath1/" + tok)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		return resp.Header.Get("Subscription-Userinfo")
-	}
-	if h := header(); h != "upload=1; download=2; total=3; expire=4" {
-		t.Fatalf("without stored usage the upstream header must pass: %q", h)
-	}
-	now := time.Now().Unix()
-	put := func(js string, args ...string) {
-		stdin = strings.NewReader(js)
-		defer func() { stdin = os.Stdin }()
-		e.hsub(append([]string{"user", "set-usage", "alice", "--file", "-"}, args...)...)
-		if err := s.Reload(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	put(fmt.Sprintf(`{"id":"0123456789ab","name":"alice","up":100,"down":900,"quota":5000,"expires":2000000000,"exit":"helsinki","updated":%d}`, now))
-	if h := header(); h != "upload=100; download=900; total=5000; expire=2000000000" {
-		t.Fatalf("one exit: %q", h)
-	}
-	put(fmt.Sprintf(`{"up":10,"down":20,"quota":1000,"expires":1900000000,"updated":%d}`, now), "--exit", "jery")
-	put(fmt.Sprintf(`{"up":1,"down":2,"quota":0,"expires":0,"exit":"helsinki","updated":%d}`, now))
-	if h := header(); h != "upload=11; download=22; total=1000; expire=1900000000" {
-		t.Fatalf("two exits, the second push of one exit replaces its record: %q", h)
-	}
-	if out := e.hsub("user", "show", "alice"); !strings.Contains(out, "usage:     jery") || !strings.Contains(out, "usage:     helsinki") {
-		t.Fatal(out)
-	}
-	// stale records are ignored: back to the upstream header
-	put(`{"up":7,"down":7,"exit":"jery","updated":1000000000}`)
-	put(`{"up":7,"down":7,"exit":"helsinki","updated":1000000000}`)
-	if h := header(); h != "upload=1; download=2; total=3; expire=4" {
-		t.Fatalf("stale usage must be ignored: %q", h)
-	}
-	// bad input
-	stdin = strings.NewReader(`{"down":1}`)
-	if _, err := e.try("user", "set-usage", "alice", "--file", "-"); err == nil {
-		t.Fatal("usage without up was accepted")
-	}
-	stdin = os.Stdin
-	if _, err := e.try("user", "set-usage", "alice"); err == nil {
-		t.Fatal("set-usage without --file was accepted")
-	}
-	e.hsub("user", "set-usage", "alice", "--clear")
-	if f, _ := users.Read(e.users); len(f.Find("alice").Usage) != 0 {
-		t.Fatal("--clear kept usage")
-	}
-}
-
 func TestUserShowURLMirrors(t *testing.T) {
 	e := newTenv(t, "mirrors = [\"https://m1.example.org\", \"https://m2.example.org/\"]\n")
-	e.hsub("user", "add", "alice", "--upstream", "https://panel.example.org:2096/sub/x")
+	e.hsub("user", "add", "alice")
 	lines := strings.Fields(e.hsub("user", "show", "alice", "--url"))
 	if len(lines) != 3 || !strings.HasPrefix(lines[0], "https://sub.example.org/basepath1/") {
 		t.Fatal(lines)
@@ -371,5 +401,13 @@ func TestUserShowURLMirrors(t *testing.T) {
 	tok := strings.TrimPrefix(lines[0], "https://sub.example.org/basepath1/")
 	if lines[1] != "https://m1.example.org/basepath1/"+tok || lines[2] != "https://m2.example.org/basepath1/"+tok {
 		t.Fatal(lines)
+	}
+}
+
+func TestCheckReportsOldConfigKeys(t *testing.T) {
+	e := newTenv(t, "user_agent = \"x\"\n")
+	out := e.hsub("check")
+	if !strings.Contains(out, "ignored since 0.3.0: user_agent") || !strings.Contains(out, "0 users and 0 nodes") {
+		t.Fatal(out)
 	}
 }

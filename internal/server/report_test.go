@@ -249,16 +249,10 @@ func TestReportFullStorageStillAnswers204(t *testing.T) {
 }
 
 func TestPTunnelReportHeader(t *testing.T) {
-	e := twoPathsEnv(t)
-	for _, tc := range []struct{ query, ua string }{{"", "PTunnel/0.6.0 (android)"}, {"?client=ptunnel", "Mozilla/5.0"}, {"?format=plain", "PTunnel/0.6.0"}} {
-		resp, _ := getUA(t, e.url(tc.query), tc.ua)
-		if resp.Header.Get("PTunnel-Report") != "1" {
-			t.Errorf("%v: header missing", tc)
-		}
-	}
-	for _, ua := range []string{"", "v2rayNG/1.9", "Hiddify/2.0"} {
-		if resp, _ := getUA(t, e.url(""), ua); resp.Header.Get("PTunnel-Report") != "" {
-			t.Errorf("%q got the header", ua)
+	e := newEnv(t, nil)
+	for _, ua := range []string{"PTunnel/0.6.0 (android)", "", "v2rayNG/1.9"} {
+		if resp, _ := getUA(t, e.url(""), ua); resp.Header.Get("PTunnel-Report") != "1" {
+			t.Errorf("%q: header missing", ua)
 		}
 	}
 	off := newEnv(t, func(c *config.Config, u *users.User) { c.Reports = false })

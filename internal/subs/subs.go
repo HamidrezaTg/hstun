@@ -1,65 +1,12 @@
-// Package subs decodes subscription bodies, merges them and renders the result.
+// Package subs renders a user's hstun lines as a subscription body and builds the title headers.
 package subs
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"strings"
 )
-
-// Decode turns an upstream body (base64 of lines, or plain lines) into share lines.
-func Decode(body []byte) []string {
-	s := strings.TrimSpace(string(body))
-	s = strings.TrimPrefix(s, "\ufeff")
-	if s == "" {
-		return nil
-	}
-	if !strings.Contains(s, "://") {
-		if dec, ok := decodeB64(s); ok && strings.Contains(dec, "://") {
-			s = dec
-		}
-	}
-	var out []string
-	for _, l := range strings.Split(s, "\n") {
-		l = strings.TrimSpace(l)
-		if l == "" || strings.HasPrefix(l, "#") && !strings.Contains(l, "://") {
-			continue
-		}
-		out = append(out, l)
-	}
-	return out
-}
-
-func decodeB64(s string) (string, bool) {
-	s = strings.Join(strings.Fields(s), "")
-	s = strings.TrimRight(s, "=")
-	for _, enc := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
-		if b, err := enc.DecodeString(s); err == nil {
-			return string(b), true
-		}
-	}
-	return "", false
-}
-
-// Merge joins the groups in order and drops exact duplicates (first one wins).
-func Merge(groups ...[]string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, g := range groups {
-		for _, l := range g {
-			l = strings.TrimSpace(l)
-			if l == "" || seen[l] {
-				continue
-			}
-			seen[l] = true
-			out = append(out, l)
-		}
-	}
-	return out
-}
 
 // Encode renders lines as the base64 body clients expect.
 func Encode(lines []string) []byte {
@@ -81,33 +28,11 @@ type HStunEntry struct {
 	Remarks string `json:"remarks"`
 }
 
-// MergeJSON keeps every element of the upstream JSON documents (arrays are flattened, a single object is
-// one element) and appends one HStunEntry per hstun line. Upstream elements are passed through untouched.
-func MergeJSON(upstream [][]byte, hstun []HStunLine) ([]byte, error) {
-	out := []json.RawMessage{}
-	for _, b := range upstream {
-		b = bytes.TrimSpace(b)
-		if len(b) == 0 {
-			continue
-		}
-		var arr []json.RawMessage
-		if b[0] == '[' {
-			if err := json.Unmarshal(b, &arr); err != nil {
-				return nil, errors.New("upstream JSON is not valid")
-			}
-			out = append(out, arr...)
-		} else if b[0] == '{' {
-			if !json.Valid(b) {
-				return nil, errors.New("upstream JSON is not valid")
-			}
-			out = append(out, json.RawMessage(b))
-		} else {
-			return nil, errors.New("upstream JSON is neither an array nor an object")
-		}
-	}
+// JSON renders the hstun lines as the JSON array PTunnel can also read: one HStunEntry per line.
+func JSON(hstun []HStunLine) ([]byte, error) {
+	out := []HStunEntry{}
 	for _, h := range hstun {
-		e, _ := json.Marshal(HStunEntry{HStun: h.Line, Remarks: h.Name})
-		out = append(out, e)
+		out = append(out, HStunEntry{HStun: h.Line, Remarks: h.Name})
 	}
 	return json.Marshal(out)
 }

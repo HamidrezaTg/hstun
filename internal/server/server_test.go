@@ -35,55 +35,19 @@ func pairLine(t *testing.T, name string) string {
 	return l
 }
 
-// panel is a fake 3x-ui subscription server.
-type panel struct {
-	srv  *httptest.Server
-	down atomic.Bool
-	hits atomic.Int32
-}
-
-func newPanel(t *testing.T) *panel {
-	p := &panel{}
-	p.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p.hits.Add(1)
-		if p.down.Load() {
-			http.Error(w, "down", http.StatusInternalServerError)
-			return
-		}
-		switch r.URL.Path {
-		case "/sub/abc":
-			w.Header().Set("Subscription-Userinfo", "upload=10; download=20; total=1000; expire=1893456000")
-			w.Header().Set("Profile-Update-Interval", "6")
-			w.Header().Set("Profile-Title", "base64:"+base64.StdEncoding.EncodeToString([]byte("Panel Title")))
-			w.Header().Set("Support-Url", "https://support.example.org")
-			w.Header().Set("Profile-Web-Page-Url", "https://web.example.org")
-			_, _ = w.Write([]byte(base64.StdEncoding.EncodeToString([]byte("vless://u@a.example.org:443?type=ws#one\nvmess://eyJ2IjoyfQ==\ntrojan://p@b.example.org:443#t\nss://YWVzOnB3@c.example.org:8388#s\n"))))
-		case "/sub/bare":
-			_, _ = w.Write([]byte("vless://bare@d.example.org:443#bare\n"))
-		case "/json/abc":
-			_, _ = w.Write([]byte(`[{"remarks":"j1","outbounds":[{"protocol":"vless"}]}]`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(p.srv.Close)
-	return p
-}
-
 type env struct {
 	s     *Server
 	ts    *httptest.Server
 	cfg   *config.Config
-	path  string
-	panel *panel
 	user  users.User
 	slept []time.Duration
 	skew  atomic.Int64 // added to the server clock (nanoseconds)
 }
 
+// newEnv serves one user, "alice": a node J with two attached inbounds that have cached lines, and one line added by hand.
 func newEnv(t *testing.T, mut func(*config.Config, *users.User)) *env {
 	t.Helper()
-	e := &env{panel: newPanel(t)}
+	e := &env{}
 	cfg := config.Defaults()
 	cfg.BasePath = base
 	cfg.DataDir = filepath.Join(t.TempDir(), "data")
@@ -92,14 +56,17 @@ func newEnv(t *testing.T, mut func(*config.Config, *users.User)) *env {
 	cfg.ReloadPoll = config.Duration(20 * time.Millisecond)
 	tok, _ := users.NewToken()
 	e.user = users.User{Name: "alice", Token: tok, Enabled: true, Created: time.Now().UTC(),
-		Upstreams:     []string{e.panel.srv.URL + "/sub/abc"},
-		JSONUpstreams: []string{e.panel.srv.URL + "/json/abc"},
-		HStun:         []users.HLine{{Name: "Phone", Line: pairLine(t, "Phone")}}}
+		Attach: []users.Attach{
+			{Node: "J", Inbound: "cf", Up: 100, Down: 200, Lines: []users.HLine{{Name: "J · chunk CF", Line: pairLine(t, "J · chunk CF")}}},
+			{Node: "J", Inbound: "app", Up: 10, Down: 20, Lines: []users.HLine{{Name: "J-app · ws", Line: pairLine(t, "J-app · ws")}}},
+		},
+		HStun: []users.HLine{{Name: "Phone", Line: pairLine(t, "Phone")}}}
 	if mut != nil {
 		mut(&cfg, &e.user)
 	}
 	e.cfg = &cfg
-	if err := users.Write(cfg.UsersFile, &users.File{Users: []users.User{e.user}}); err != nil {
+	f := &users.File{Nodes: []users.Node{{Name: "J", Addr: "127.0.0.1:1", Token: "t", SPKI: "s", Enabled: true}}, Users: []users.User{e.user}}
+	if err := users.Write(cfg.UsersFile, f); err != nil {
 		t.Fatal(err)
 	}
 	s, err := New(&cfg, quiet(), Options{Now: func() time.Time { return time.Now().Add(time.Duration(e.skew.Load())) }, Sleep: func(d time.Duration) { e.slept = append(e.slept, d) }})
@@ -125,63 +92,122 @@ func get(t *testing.T, url string) (*http.Response, string) {
 	return resp, string(b)
 }
 
-func TestE2EMergedBase64AndHeaders(t *testing.T) {
+func decode(t *testing.T, body string) []string {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(body)
+	if err != nil {
+		t.Fatalf("not base64: %q", body)
+	}
+	if len(raw) == 0 {
+		return nil
+	}
+	return strings.Split(string(raw), "\n")
+}
+
+func TestServesTheLinesOfTheAttachedInbounds(t *testing.T) {
 	e := newEnv(t, nil)
 	resp, body := get(t, e.url(""))
 	if resp.StatusCode != 200 {
 		t.Fatal(resp.Status, body)
 	}
-	lines := subs.Decode([]byte(body))
-	if len(lines) != 5 || !strings.HasPrefix(lines[0], "vless://u@a.example.org") || !strings.HasPrefix(lines[4], "hstun://") || !strings.HasSuffix(lines[4], "#Phone") {
+	lines := decode(t, body)
+	// the lines added by hand come first, then each attached inbound's
+	if len(lines) != 3 || !strings.HasSuffix(lines[0], "#Phone") || !strings.Contains(lines[1], "#J") || !strings.HasPrefix(lines[2], "hstun://") {
 		t.Fatalf("lines: %q", lines)
 	}
 	h := resp.Header
-	if h.Get("Subscription-Userinfo") != "upload=10; download=20; total=1000; expire=1893456000" ||
-		h.Get("Profile-Update-Interval") != "6" || h.Get("Support-Url") != "https://support.example.org" ||
-		h.Get("Profile-Web-Page-Url") != "https://web.example.org" ||
-		subs.TitleText(h.Get("Profile-Title")) != "Panel Title" {
-		t.Fatalf("headers: %v", h)
+	// 130 + 300 bytes used over the two inbounds; no total and no expiry
+	if h.Get("Subscription-Userinfo") != "upload=110; download=220" {
+		t.Fatalf("userinfo: %q", h.Get("Subscription-Userinfo"))
 	}
-	if cd := h.Get("Content-Disposition"); cd != `attachment; filename="Panel_Title"; filename*=UTF-8''Panel%20Title` {
-		t.Fatal(cd)
-	}
-	if h.Get("Server") != "" || h.Get("Cache-Control") != "no-store" {
+	if h.Get("Profile-Update-Interval") != "12" || subs.TitleText(h.Get("Profile-Title")) != "hsub" || h.Get("Cache-Control") != "no-store" || h.Get("Server") != "" {
 		t.Fatalf("headers: %v", h)
 	}
 }
 
-func TestPlainFormat(t *testing.T) {
+func TestUserInfoHeaderHasTheOneTotalAndTheExpiry(t *testing.T) {
+	e := newEnv(t, func(_ *config.Config, u *users.User) {
+		u.Total, u.Expire, u.Title, u.Interval = 200_000_000_000, 1900000000, "Ünï Title", 3
+	})
+	resp, _ := get(t, e.url(""))
+	h := resp.Header
+	if h.Get("Subscription-Userinfo") != "upload=110; download=220; total=200000000000; expire=1900000000" {
+		t.Fatalf("userinfo: %q", h.Get("Subscription-Userinfo"))
+	}
+	if h.Get("Profile-Update-Interval") != "3" || subs.TitleText(h.Get("Profile-Title")) != "Ünï Title" || !strings.Contains(h.Get("Content-Disposition"), "filename*=UTF-8''") {
+		t.Fatalf("%v", h)
+	}
+}
+
+func TestSameLineFromTwoSourcesIsServedOnce(t *testing.T) {
+	e := newEnv(t, func(_ *config.Config, u *users.User) {
+		u.HStun = []users.HLine{u.Attach[0].Lines[0]} // the line a past hand-made import left behind
+	})
+	_, body := get(t, e.url(""))
+	if n := len(decode(t, body)); n != 2 {
+		t.Errorf("%d lines, want 2", n)
+	}
+}
+
+func TestUserWithNothingAttachedGetsAnEmptyList(t *testing.T) {
+	e := newEnv(t, func(_ *config.Config, u *users.User) { u.Attach, u.HStun = nil, nil })
+	resp, body := get(t, e.url(""))
+	if resp.StatusCode != 200 || len(decode(t, body)) != 0 || resp.Header.Get("Subscription-Userinfo") != "" {
+		t.Fatalf("%d %q %v", resp.StatusCode, body, resp.Header)
+	}
+}
+
+func TestPlainAndJSONFormats(t *testing.T) {
 	e := newEnv(t, nil)
 	resp, body := get(t, e.url("?format=plain"))
-	if resp.StatusCode != 200 || !strings.Contains(body, "trojan://p@b.example.org") || !strings.HasSuffix(body, "\n") || strings.Contains(body, "base64") {
+	if resp.StatusCode != 200 || strings.Count(body, "hstun://") != 3 || !strings.HasSuffix(body, "\n") || strings.Contains(body, "base64") {
 		t.Fatalf("%d %q", resp.StatusCode, body)
 	}
 	if resp, _ := get(t, e.url("?format=bogus")); resp.StatusCode != 400 {
 		t.Fatal("bogus format", resp.Status)
 	}
-}
-
-func TestJSONFormat(t *testing.T) {
-	e := newEnv(t, nil)
-	resp, body := get(t, e.url("?format=json"))
+	resp, body = get(t, e.url("?format=json"))
 	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
 		t.Fatal(resp.Status, resp.Header)
 	}
 	var arr []map[string]any
-	if err := json.Unmarshal([]byte(body), &arr); err != nil || len(arr) != 2 {
+	if err := json.Unmarshal([]byte(body), &arr); err != nil || len(arr) != 3 || arr[0]["remarks"] != "Phone" || !strings.HasPrefix(arr[0]["hstun"].(string), "hstun://") {
 		t.Fatalf("%v %s", err, body)
-	}
-	if arr[0]["remarks"] != "j1" || arr[1]["remarks"] != "Phone" || !strings.HasPrefix(arr[1]["hstun"].(string), "hstun://") {
-		t.Fatalf("%s", body)
 	}
 }
 
-func TestHeaderFallbackToUserConfig(t *testing.T) {
+func TestEveryClientGetsHStunLinesAndTheReportHeader(t *testing.T) {
+	e := newEnv(t, nil)
+	for _, ua := range []string{"PTunnel/0.12.3", "hstun-agent/0.11.0", "", "Mozilla/5.0"} {
+		resp, body := getUA(t, e.url(""), ua)
+		if resp.StatusCode != 200 || len(decode(t, body)) != 3 || resp.Header.Get("PTunnel-Report") != "1" {
+			t.Errorf("%q: %d %v", ua, resp.StatusCode, resp.Header)
+		}
+	}
+}
+
+func TestMirrorsHeader(t *testing.T) {
+	e := newEnv(t, func(c *config.Config, u *users.User) {
+		c.Mirrors = []string{"https://m1.example.org", "https://m2.example.org/"}
+	})
+	want := "https://m1.example.org/" + base + "/" + e.user.Token + ", https://m2.example.org/" + base + "/" + e.user.Token
+	for _, ua := range []string{"PTunnel/0.12.3", "hstun-agent/0.11.0", ""} {
+		resp, _ := getUA(t, e.url(""), ua)
+		if got := resp.Header.Get("PTunnel-Mirrors"); got != want {
+			t.Errorf("%q: %q", ua, got)
+		}
+	}
+	none := newEnv(t, nil)
+	if resp, _ := getUA(t, none.url(""), "PTunnel/0.12.3"); resp.Header.Get("PTunnel-Mirrors") != "" {
+		t.Error("header without mirrors")
+	}
+}
+
+func TestUsageHeaderFollowsTheFileWithoutARestart(t *testing.T) {
 	e := newEnv(t, nil)
 	if err := users.Update(e.cfg.UsersFile, func(f *users.File) error {
-		u := f.Find("alice")
-		u.Upstreams = []string{e.panel.srv.URL + "/sub/bare"}
-		u.Title, u.Interval, u.Total, u.Expire = "Ünï Title", 3, 5000, 1900000000
+		f.Find("alice").Attach[0].Up = 1000
+		f.Find("alice").Total = 5000
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -190,29 +216,8 @@ func TestHeaderFallbackToUserConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp, _ := get(t, e.url(""))
-	h := resp.Header
-	if h.Get("Subscription-Userinfo") != "upload=0; download=0; total=5000; expire=1900000000" ||
-		h.Get("Profile-Update-Interval") != "3" || subs.TitleText(h.Get("Profile-Title")) != "Ünï Title" ||
-		!strings.HasPrefix(h.Get("Profile-Title"), "base64:") || h.Get("Support-Url") != "" {
-		t.Fatalf("%v", h)
-	}
-	if !strings.Contains(h.Get("Content-Disposition"), "filename*=UTF-8''") {
-		t.Fatal(h.Get("Content-Disposition"))
-	}
-}
-
-func TestStaticLinesAndDefaultInterval(t *testing.T) {
-	e := newEnv(t, func(c *config.Config, u *users.User) {
-		c.Static = config.Static{Prepend: []string{"vless://first@e.example.org:443#first"}, Append: []string{"ss://last@f.example.org:1#last"}}
-		u.Upstreams = nil
-	})
-	resp, body := get(t, e.url(""))
-	lines := subs.Decode([]byte(body))
-	if len(lines) != 3 || !strings.HasSuffix(lines[0], "#first") || !strings.HasSuffix(lines[2], "#last") {
-		t.Fatalf("%q", lines)
-	}
-	if resp.Header.Get("Profile-Update-Interval") != "12" || subs.TitleText(resp.Header.Get("Profile-Title")) != "hsub" {
-		t.Fatalf("%v", resp.Header)
+	if got := resp.Header.Get("Subscription-Userinfo"); got != "upload=1010; download=220; total=5000" {
+		t.Errorf("%q", got)
 	}
 }
 
@@ -260,46 +265,12 @@ func TestDecoyForEverythingElse(t *testing.T) {
 			t.Fatalf("delay %v out of range", d)
 		}
 	}
-	if e.panel.hits.Load() != 0 {
-		t.Fatal("decoy requests reached the panel")
-	}
 }
 
 func TestDisabledUserGetsDecoy(t *testing.T) {
 	e := newEnv(t, func(_ *config.Config, u *users.User) { u.Enabled = false })
 	if resp, _ := get(t, e.url("")); resp.StatusCode != 404 {
 		t.Fatal(resp.Status)
-	}
-}
-
-func TestStaleServedWhenPanelDown(t *testing.T) {
-	// a zero TTL makes every request refresh, so the second one has to fall back to the cache
-	e2 := newEnv(t, func(c *config.Config, _ *users.User) { c.Cache.TTL = 0; c.Cache.StaleMax = config.Duration(time.Hour) })
-	if resp, _ := get(t, e2.url("")); resp.StatusCode != 200 {
-		t.Fatal(resp.Status)
-	}
-	e2.panel.down.Store(true)
-	resp, body := get(t, e2.url(""))
-	if resp.StatusCode != 200 || len(subs.Decode([]byte(body))) != 5 {
-		t.Fatalf("stale not served: %d %q", resp.StatusCode, body)
-	}
-	if resp.Header.Get("Subscription-Userinfo") == "" {
-		t.Fatal("stale response lost the headers")
-	}
-}
-
-func TestPanelDownNoCache(t *testing.T) {
-	e := newEnv(t, func(_ *config.Config, u *users.User) { u.HStun = nil })
-	e.panel.down.Store(true)
-	if resp, _ := get(t, e.url("")); resp.StatusCode != http.StatusBadGateway {
-		t.Fatal(resp.Status)
-	}
-	// with an hstun line there is still something to serve
-	e = newEnv(t, nil)
-	e.panel.down.Store(true)
-	resp, body := get(t, e.url(""))
-	if resp.StatusCode != 200 || len(subs.Decode([]byte(body))) != 1 {
-		t.Fatalf("%d %q", resp.StatusCode, body)
 	}
 }
 
@@ -408,7 +379,7 @@ func TestUsersFileReloadAndBadFile(t *testing.T) {
 	}
 	// removing a user takes effect
 	time.Sleep(15 * time.Millisecond)
-	if err := users.Write(e.cfg.UsersFile, &users.File{Users: []users.User{e.user}}); err != nil {
+	if err := users.Write(e.cfg.UsersFile, &users.File{Nodes: []users.Node{{Name: "J", Addr: "127.0.0.1:1", Token: "t", SPKI: "s", Enabled: true}}, Users: []users.User{e.user}}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { resp, _ := get(t, e.ts.URL+"/"+base+"/"+tok2); return resp.StatusCode == 404 })
@@ -438,124 +409,6 @@ func getUA(t *testing.T, url, ua string) (*http.Response, string) {
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	return resp, string(b)
-}
-
-func twoPathsEnv(t *testing.T) *env {
-	return newEnv(t, func(c *config.Config, u *users.User) {
-		u.HStun = []users.HLine{{Name: "Helsinki", Line: pairLine(t, "Helsinki")}, {Name: "Jery", Line: pairLine(t, "Jery")}}
-		c.Static.Prepend = []string{"vless://static@s.example.org:443#static"}
-	})
-}
-
-func TestPTunnelGetsOnlyHStunLines(t *testing.T) {
-	e := twoPathsEnv(t)
-	for _, tc := range []struct{ name, query, ua string }{
-		{"user agent", "", "PTunnel/0.6.0 (android)"},
-		{"client query", "?client=ptunnel", "Mozilla/5.0"},
-		{"client query no UA", "?client=ptunnel", ""},
-	} {
-		resp, body := getUA(t, e.url(tc.query), tc.ua)
-		if resp.StatusCode != 200 {
-			t.Fatalf("%s: %s", tc.name, resp.Status)
-		}
-		lines := subs.Decode([]byte(body))
-		if len(lines) != 2 || !strings.HasPrefix(lines[0], "hstun://") || !strings.HasSuffix(lines[0], "#Helsinki") || !strings.HasSuffix(lines[1], "#Jery") {
-			t.Fatalf("%s: lines %q", tc.name, lines)
-		}
-		if strings.Contains(body, "vless") {
-			t.Fatalf("%s: upstream link leaked into the PTunnel answer", tc.name)
-		}
-		// the headers still come from the upstream panel
-		if resp.Header.Get("Subscription-Userinfo") != "upload=10; download=20; total=1000; expire=1893456000" ||
-			resp.Header.Get("Profile-Update-Interval") != "6" || subs.TitleText(resp.Header.Get("Profile-Title")) != "Panel Title" ||
-			resp.Header.Get("Cache-Control") != "no-store" || !strings.Contains(resp.Header.Get("Vary"), "User-Agent") {
-			t.Fatalf("%s: headers %v", tc.name, resp.Header)
-		}
-	}
-	// plain and json keep their shape, still hstun only
-	_, plain := getUA(t, e.url("?format=plain"), "PTunnel/0.6.0")
-	if strings.Count(plain, "\n") != 2 || strings.Contains(plain, "vless") || !strings.HasPrefix(plain, "hstun://") {
-		t.Fatalf("plain: %q", plain)
-	}
-	_, js := getUA(t, e.url("?format=json"), "PTunnel/0.6.0")
-	var arr []map[string]any
-	if err := json.Unmarshal([]byte(js), &arr); err != nil || len(arr) != 2 || arr[0]["remarks"] != "Helsinki" {
-		t.Fatalf("json: %v %s", err, js)
-	}
-}
-
-func TestOtherClientsKeepTheMergedSub(t *testing.T) {
-	e := twoPathsEnv(t)
-	for _, ua := range []string{"", "v2rayNG/1.9", "Hiddify/2.0", "NotPTunnel/1.0", "ptunnel/1.0", "Mozilla PTunnel/1.0"} {
-		_, body := getUA(t, e.url(""), ua)
-		lines := subs.Decode([]byte(body))
-		if len(lines) != 7 || !strings.HasPrefix(lines[0], "vless://static@") || !strings.Contains(strings.Join(lines, "\n"), "trojan://p@b.example.org") {
-			t.Fatalf("UA %q: %d lines %q", ua, len(lines), lines)
-		}
-	}
-	// ?client=other is not a switch
-	_, body := getUA(t, e.url("?client=v2ray"), "")
-	if len(subs.Decode([]byte(body))) != 7 {
-		t.Fatal("an unknown client value changed the answer")
-	}
-}
-
-func TestPTunnelWithPanelDownStillGetsLines(t *testing.T) {
-	e := twoPathsEnv(t)
-	e.panel.down.Store(true)
-	resp, body := getUA(t, e.url(""), "PTunnel/0.6.0")
-	if resp.StatusCode != 200 || len(subs.Decode([]byte(body))) != 2 {
-		t.Fatalf("%s %q", resp.Status, body)
-	}
-	// defaults from the user's own settings fill the headers the panel could not
-	if resp.Header.Get("Profile-Update-Interval") == "" {
-		t.Fatal("no update interval")
-	}
-}
-
-func TestHStunAgentGetsOnlyHStunLines(t *testing.T) {
-	e := twoPathsEnv(t)
-	for _, tc := range []struct{ query, ua string }{
-		{"", "hstun-agent/0.11.0 (linux)"},
-		{"?client=hstun-agent", "Mozilla/5.0"},
-		{"?client=hstun-agent", ""},
-	} {
-		resp, body := getUA(t, e.url(tc.query), tc.ua)
-		lines := subs.Decode([]byte(body))
-		if resp.StatusCode != 200 || len(lines) != 2 || !strings.HasPrefix(lines[0], "hstun://") || strings.Contains(body, "vless") {
-			t.Fatalf("%v: %s %q", tc, resp.Status, lines)
-		}
-		if resp.Header.Get("PTunnel-Report") != "1" || !strings.Contains(resp.Header.Get("Vary"), "User-Agent") {
-			t.Fatalf("%v: headers %v", tc, resp.Header)
-		}
-	}
-	for _, ua := range []string{"NotHstun-agent/1", "hstun-agent", "Mozilla hstun-agent/1"} {
-		if _, body := getUA(t, e.url(""), ua); len(subs.Decode([]byte(body))) != 7 {
-			t.Fatalf("UA %q got the hstun-only answer", ua)
-		}
-	}
-}
-
-func TestMirrorsHeader(t *testing.T) {
-	e := newEnv(t, func(c *config.Config, u *users.User) {
-		c.Mirrors = []string{"https://m1.example.org", "https://m2.example.org/"}
-	})
-	want := "https://m1.example.org/" + base + "/" + e.user.Token + ", https://m2.example.org/" + base + "/" + e.user.Token
-	for _, tc := range []struct{ query, ua string }{{"", "PTunnel/0.6.0"}, {"", "hstun-agent/0.11.0"}, {"?client=hstun-agent", ""}, {"?format=plain", "PTunnel/0.6.0"}} {
-		resp, _ := getUA(t, e.url(tc.query), tc.ua)
-		if got := resp.Header.Get("PTunnel-Mirrors"); got != want {
-			t.Errorf("%v: %q", tc, got)
-		}
-	}
-	for _, ua := range []string{"", "v2rayNG/1.9"} {
-		if resp, _ := getUA(t, e.url(""), ua); resp.Header.Get("PTunnel-Mirrors") != "" {
-			t.Errorf("%q got the mirrors header", ua)
-		}
-	}
-	none := newEnv(t, nil)
-	if resp, _ := getUA(t, none.url(""), "PTunnel/0.6.0"); resp.Header.Get("PTunnel-Mirrors") != "" {
-		t.Error("header without mirrors")
-	}
 }
 
 func TestAnnounceByLanguage(t *testing.T) {

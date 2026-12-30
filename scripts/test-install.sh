@@ -39,7 +39,7 @@ grep -q '^reports = true' "$tmp/etc/hsub.toml" || fail "reports key"
 base1=$(sed -n 's/^base_path = "\(.*\)"/\1/p' "$tmp/etc/hsub.toml")
 
 echo "2. user passthrough"
-ctl user add alice --upstream https://panel.example.org:2096/sub/abc >"$tmp/out"
+ctl user add alice --title Alice >"$tmp/out"
 grep -q "https://sub.example.org/$base1/" "$tmp/out" || { cat "$tmp/out"; fail "user add url"; }
 ctl user list | grep -q alice || fail "user list"
 ctl status >/dev/null || fail "status"
@@ -51,10 +51,12 @@ printf '{"v":1,"app":"0.10.0","user":"alice","received":%s,"paths":[]}\n' "$(dat
 ctl report --user alice --json | grep -q '"app": "0.10.0"' || fail "report --json"
 ctl report show alice | grep -q '"user": "alice"' || fail "report show"
 if ctl report show nobody >/dev/null 2>&1; then fail "report show for an unknown user"; fi
-echo "2c. notify and set-usage passthrough"
+echo "2c. notify, node and inbound passthrough"
 ctl notify status | grep -q 'off' || fail "notify status"
-printf '{"up":5,"down":6,"quota":100,"exit":"e1"}' | ctl user set-usage alice --file - | grep -q 'usage of exit e1 stored' || fail "set-usage passthrough"
-ctl user show alice | grep -q 'usage:     e1' || fail "set-usage was not stored"
+ctl node list | grep -q 'no nodes yet' || fail "node list"
+if ctl inbound list >/dev/null 2>&1; then fail "inbound list without nodes"; fi
+ctl check | grep -q '1 users and 0 nodes' || fail "check counts"
+grep -q '^ReadWritePaths=' "$tmp/systemd/hsub.service" || fail "the unit must be able to write the users file"
 
 echo "3. reinstall keeps config and users"
 ctl install >/dev/null 2>&1
@@ -64,11 +66,11 @@ ctl user list | grep -q alice || fail "user lost"
 echo "4. update from the same release"
 ctl update >/dev/null 2>&1 || fail "update"
 
-echo "4b. update re-renders an old unit that has no StateDirectory"
-sed -i '/^StateDirectory/d' "$tmp/systemd/hsub.service"
+echo "4b. update re-renders an old unit that has no StateDirectory or no write access"
+sed -i '/^StateDirectory/d;/^ReadWritePaths/d' "$tmp/systemd/hsub.service"
 rm -f "$tmp/systemd/hsub-asn.timer"
 ctl update >/dev/null 2>&1 || fail "update of an old unit"
-grep -q '^StateDirectory=hsub' "$tmp/systemd/hsub.service" && [ -f "$tmp/systemd/hsub-asn.timer" ] || fail "unit not re-rendered"
+grep -q '^StateDirectory=hsub' "$tmp/systemd/hsub.service" && grep -q '^ReadWritePaths=' "$tmp/systemd/hsub.service" && [ -f "$tmp/systemd/hsub-asn.timer" ] || fail "unit not re-rendered"
 
 echo "5. a tampered tarball is refused"
 bad="$tmp/bad"; mkdir "$bad"; cp "$rel"/* "$bad/"

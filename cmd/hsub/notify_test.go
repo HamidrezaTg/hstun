@@ -46,7 +46,7 @@ func TestNotifyAndReportFlags(t *testing.T) {
 	data := filepath.Join(t.TempDir(), "data")
 	conf := filepath.Join(t.TempDir(), "notify.conf")
 	e := newTenv(t, "data_dir = \""+data+"\"\nnotify_file = \""+conf+"\"\n")
-	e.hsub("user", "add", "alice", "--upstream", "https://panel.example.org:2096/sub/x")
+	e.hsub("user", "add", "alice")
 
 	if out := e.hsub("notify", "status"); !strings.Contains(out, "off") {
 		t.Fatal(out)

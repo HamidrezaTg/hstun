@@ -30,25 +30,15 @@ report_max_mb = 200        # total cap of the report files; the oldest days are 
 
 asn_db = ""                # IP-to-ASN table for GET .../asn; default <data_dir>/ip2asn-combined.tsv.gz (hsub-ctl asn-update)
 
-# User-Agent for upstream (3x-ui) requests.
-user_agent = "v2rayNG/1.9.39"
-
 default_title = "hsub"
-default_interval = 12      # hours, when neither the upstream nor the user sets one
+default_interval = 12      # hours, when the user sets none
 reload_poll = "5s"         # users file change check (SIGHUP also reloads)
 
-# Usage the exits report (hsub user set-usage) older than this is ignored and the panel's
-# Subscription-Userinfo is served instead. 0 = never ignore.
-usage_max_age = "72h"
+# How often the panel reads the node agents and brings the exits in line with the users file (at least 5s).
+reconcile_interval = "30s"
 
 # Optional Telegram alerts for report flags (hsub notify set, hsub report --notify). Missing file = off.
 notify_file = "/etc/hsub/notify.conf"
-
-[cache]
-ttl = "5m"                 # per upstream URL
-stale_max = "24h"          # serve the cached copy this long when the upstream fails
-timeout = "10s"
-max_body = 1048576         # bytes
 
 [rate]
 per_minute = 60            # per client IP, token bucket
@@ -58,17 +48,3 @@ burst = 20
 html_file = ""             # optional: your own 404 page (max 64 KiB)
 min_delay_ms = 20
 max_delay_ms = 200
-
-# Static lines added to every subscription (e.g. a shared fallback).
-[static]
-prepend = []
-append = []
-
-# Optional: `hsub sync` creates/updates users from the 3x-ui panel (clients with a subId).
-[xui]
-enabled = false
-panel_url = "https://panel.example.org:2053/panelpath"   # includes the panel's web base path
-credentials_file = "/etc/hsub/xui.cred"                  # mode 0600: user name on line 1, password on line 2
-sub_base = "https://panel.example.org:2096/sub"
-sub_json_base = ""                                       # e.g. https://panel.example.org:2096/json
-disable_missing = false

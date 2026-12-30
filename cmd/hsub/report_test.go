@@ -18,8 +18,8 @@ import (
 func reportEnv(t *testing.T) (*tenv, string) {
 	data := filepath.Join(t.TempDir(), "data")
 	e := newTenv(t, fmt.Sprintf("data_dir = %q\n", data))
-	e.hsub("user", "add", "alice", "--upstream", "https://panel.example.org:2096/sub/x")
-	e.hsub("user", "add", "bob", "--upstream", "https://panel.example.org:2096/sub/y")
+	e.hsub("user", "add", "alice")
+	e.hsub("user", "add", "bob")
 	return e, data
 }
 

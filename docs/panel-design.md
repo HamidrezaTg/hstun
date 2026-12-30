@@ -86,6 +86,10 @@ subscription sources stays in hsub (version 0.3.0 removes it).
 reports and their Telegram alerts, ASN table, rate limit, decoy 404. Existing users (`hamid`, `momo`) are imported on first start: the
 panel matches their name on every discovered inbound and attaches them.
 
+## Status (2026-12-30)
+
+Phase 1 (agent) and phase 2 (panel core) are built on branch `panel`: nodes, attachments, reconciler, one total quota, the new subscription, the CLI. The web panel (phase 3) and the 0.3.0 release (phase 4) are open.
+
 ## Order of work
 
 1. **Agent** (`hsub agent`, `hsub-agent` installer): discovery, users, paths, usage, sessions, with tests against a fake `hstun-ctl`.

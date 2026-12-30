@@ -2,108 +2,94 @@
 
 [English](README.md) · [فارسی](README.fa.md)
 
-A small subscription server. It merges, per user, the user's **3x-ui** subscription with the user's **hstun** keys and
-serves the result on one secret URL that PTunnel, v2rayNG, Hiddify and similar apps can import.
+A small panel for **hstun** exits, in the spirit of the 3x-ui panel: it knows the hosts that run hstun (nodes) and what they run
+(inbounds), you create users and attach inbounds to them, and each user gets one secret subscription URL that PTunnel and the hstun
+agent import. It serves hstun only: no Xray, no 3x-ui, no other subscription sources.
 
 ```
- 3x-ui panel  ── /sub/<subId> ──┐
- (vless, vmess, trojan, ss)      ├──▶  hsub  ──▶  https://sub.example.org/<base_path>/<token>
- users file (hstun lines)  ──────┘     (merge, cache, headers)      one URL per user
+ node A (hsub agent) ◀──┐                          ┌──▶ PTunnel / hstun agent
+ node B (hsub agent) ◀──┼── hsub panel + server ───┤    https://sub.example.org/<base_path>/<token>
+ users, quotas, expiry ─┘   (keys, usage, lines)   └──▶ one URL per user
 ```
 
-Version 0.1.0. Pre-release, not independently audited.
+Version 0.3.0. Pre-release, not independently audited. Design notes: [docs/panel-design.md](docs/panel-design.md).
 
 ## What it does
 
-- Fetches the user's upstream subscription(s) (10 s timeout, 1 MB cap, 5 min cache, stale copy served up to 24 h when the
-  panel is down), decodes base64 (standard or URL-safe, padding optional) or plain lines.
-- Adds the user's hstun lines: `hstun://<body>#<name>`. Clients that do not know the scheme skip those lines; PTunnel uses them.
-- Passes `Subscription-Userinfo`, `Profile-Update-Interval`, `Profile-Title`, `Support-Url` and `Profile-Web-Page-Url` from the
-  first upstream; when the panel sends none, it uses the values set for the user (interval default 12 h, optional total and expiry).
-- Output formats: base64 (default), `?format=plain`, `?format=json` (see below).
-- Every other URL, method and wrong token gets a small decoy 404 page after a short random delay. Per-IP rate limit.
+- **Nodes and inbounds.** A small agent on each host that runs hstun exits ([docs/agent.md](docs/agent.md)) finds them: every
+  hstun instance is an *inbound* (mode, listen address, carriers, public paths, users, sessions). You add the host once with its join
+  string; new inbounds show up by themselves.
+- **Users with attached inbounds.** `hsub-ctl user attach alice Jery/cf` makes alice's key on that exit, and her subscription then
+  lists the exit's lines. Attach only one node and only that node's lines appear. Detach revokes the key.
+- **One quota for the whole user.** The panel adds up the usage over all attached exits. When it passes `--total` the keys are cut on
+  every exit (and restored at the next reset: `--reset daily|weekly|monthly`). Expiry, speed limit per key and a note are per user.
+- **The subscription.** Base64 `hstun://` lines (also `?format=plain` and `?format=json`), with `Subscription-Userinfo` (used, total,
+  expiry), `Profile-Title`, `Profile-Update-Interval`, the announcement, and a decoy 404 for every other URL, method and wrong
+  token. Per-IP rate limit.
+- **Diagnostics reports** from PTunnel, Telegram alerts for them, and an IP-to-ASN table (below).
 
 ## Quick start
 
-On the server that will run hsub, as root:
+On the server that will run the panel, as root:
 
 ```bash
 bash <(curl -Ls https://raw.githubusercontent.com/HamidrezaTg/hsub/main/install.sh) install --public-base https://sub.example.org
 ```
 
-It creates the `hsub` system user, `/etc/hsub/hsub.toml` (random `base_path`), a hardened systemd unit and `hsub-ctl`.
-Then:
+It creates the `hsub` system user, `/etc/hsub/hsub.toml` (random `base_path`), a hardened systemd unit and `hsub-ctl`. Then:
 
 1. Put TLS in front. Examples: [deploy/nginx.example.conf](deploy/nginx.example.conf) and
    [deploy/cloudflared.example.yml](deploy/cloudflared.example.yml). Proxy only `/<base_path>/` to `127.0.0.1:18480`.
    Behind a proxy set `trust_proxy = true` so the rate limit sees the real client address.
-2. Add a user, with the user's 3x-ui subscription and an hstun pair code (from `hstun-ctl user add`):
+2. On every host that runs hstun exits, install the agent (it listens where you say; use an address only the panel can reach) and
+   hand the join string to the panel:
 
    ```bash
-   hsub-ctl user add alice \
-     --upstream 'https://panel.example.org:2096/sub/SUBID' \
-     --hstun-pair 'hstun-pair:...' --hstun-name 'Alice phone'
+   # on the node
+   hsub-ctl agent install --listen 100.64.0.9:18490 --allow 100.64.0.0/10
+   # on the panel host, paste the join string on stdin (it holds the node's token)
+   hsub-ctl node add Jery --join -
+   hsub-ctl inbound list
    ```
-3. Print and send the URL privately: `hsub-ctl user show alice --url`.
+3. Add a user and attach inbounds:
 
-The server notices changes to the users file within 5 seconds (or `hsub-ctl reload`).
+   ```bash
+   hsub-ctl user add alice --attach Jery/cf --attach Helsinki/app --total 200GB --reset monthly --expire 2027-12-31
+   hsub-ctl user show alice --url        # the URL is the user's secret: send it privately
+   ```
 
-### User commands
+The panel talks to the agents every 30 seconds (`reconcile_interval`) and right after you change the users file. `hsub-ctl user show
+alice` shows, for each inbound, its state (`ok`, `cut`, `error` with the reason) and the usage.
+
+An existing hstun key (made with `hstun-ctl user add`) is taken over when the user has the same name: attach the inbound and the
+panel sets its limits to match.
+
+### Commands
 
 | command | |
 |---|---|
-| `user add NAME --upstream URL [--upstream URL] [--json-upstream URL] [--hstun L] [--hstun-pair P --hstun-name N] [--title T] [--interval H] [--total BYTES] [--expire UNIX]` | create |
-| `user list` | names, state, counts, hstun key ids only (never the keys) |
-| `user show NAME [--url]` | details; `--url` prints the secret URL (needs `public_base`) and, under it, the URL on each `mirrors` base |
+| `node add NAME --join STRING\|-` | add a node; the agent is asked first (`--no-check` skips it) |
+| `node list` / `show NAME` / `enable` / `disable` / `set-join NAME --join -` / `remove NAME [--force]` | |
+| `inbound list [--node NAME]` | what every node runs, asked live |
+| `user add NAME [--attach NODE/INBOUND[:path,path]]... [--total 200GB] [--expire 30d\|DATE\|never] [--reset none\|daily\|weekly\|monthly] [--reset-day N] [--mbit N] [--title T] [--note N] [--interval H]` | create |
+| `user set NAME [the same flags]` | change what is given |
+| `user attach NAME NODE/INBOUND[:paths]...` / `detach NAME NODE/INBOUND...` | give or take inbounds (`:paths` limits the lines to some of the inbound's paths) |
+| `user list` | state, inbounds, used / total, expiry (never the keys) |
+| `user show NAME [--url]` | details; `--url` prints the secret URL (needs `public_base`) and the URL on each `mirrors` base |
+| `user reset-usage NAME` | zero the used data on every exit now |
 | `user rotate-token NAME` | new URL, the old one stops working |
-| `user disable NAME` / `enable NAME` / `remove NAME` | |
-| `user set-hstun NAME [--add] [--clear] --hstun L / --hstun-pair P --hstun-name N` | replace or add hstun lines |
-| `user set-hstun NAME --file FILE\|-` / `--add-file FILE\|-` | replace, or add to, the hstun lines with the output of `hstun-ctl user lines` (lines or `--json`) |
+| `user disable NAME` / `enable NAME` | a disabled user keeps its keys but every exit refuses them |
+| `user remove NAME [--keep-keys]` | delete the user and revoke its keys |
+| `user set-hstun NAME ...` | lines added by hand (`--hstun`, `--hstun-pair`, `--file`, `--add-file`); not needed for attached inbounds |
 
-### One subscription, every way to reach the exit
+How the exits are kept in line, so you know what to expect:
 
-`hstun-ctl user lines NAME` (on the exit) prints one `hstun://` line per public path and carrier of that user (direct
-WebSocket, a Cloudflare chunk path, ...), all with the user's one key. PTunnel groups them into one server with several paths and
-picks the best. Hand them to hsub from the exit's shell or over ssh (the lines are private: they hold the user's key):
-
-```bash
-hstun-ctl --name helsinki user lines alice --label Helsinki | ssh hsub-host 'hsub-ctl user set-hstun alice --add-file -'
-# or from a file; --file replaces the user's hstun lines, --add-file keeps them and adds the new codes
-hsub-ctl user set-hstun alice --file alice-helsinki.json
-```
-
-`--add-file` skips a line whose code the user already has (the stored name stays; use `--file` to rename or to drop old paths).
-Input larger than 1 MiB or with more than 64 lines is refused, and a bad line changes nothing.
-
-### Real usage in the subscription (data quota from hstun)
-
-An hstun exit counts the bytes of each user and can give a user a data quota (`hstun-ctl user add NAME --quota 50GB --reset monthly`,
-see hstun's docs/operations.md). `hstun-ctl user usage NAME --json` prints what a subscription needs. hsub never connects to an exit
-by itself: you push that JSON into hsub, and hsub serves it as `Subscription-Userinfo: upload=..; download=..; total=..; expire=..`
-(apps such as v2rayNG, Hiddify and PTunnel show a usage bar from it).
-
-```bash
-# once (on the hsub host), or from cron/systemd; --exit names the record so each exit replaces only its own
-ssh helsinki 'hstun-ctl --name helsinki user usage alice --json' | hsub-ctl user set-usage alice --file -
-ssh jery     'hstun-ctl user usage alice --json'                 | hsub-ctl user set-usage alice --file - --exit jery
-hsub-ctl user set-usage alice --clear                            # forget the stored usage
-```
-
-Stored per exit (`hsub user show NAME` lists them); with several exits the header sums upload and download, `total` is the sum of the
-quotas that exist (an exit without a quota adds nothing) and `expire` is the earliest expiry. Records older than `usage_max_age`
-(default 72h) are ignored; with no fresh record hsub falls back to the panel's header, then to `--total/--expire` of the user. A
-systemd timer example for a push every 15 minutes:
-
-```ini
-# /etc/systemd/system/hsub-usage-alice.service (the ssh key belongs to the user that runs it; hsub-ctl needs root or the hsub user)
-[Service]
-Type=oneshot
-ExecStart=/bin/sh -c "ssh -o BatchMode=yes helsinki 'hstun-ctl --name helsinki user usage alice --json' | /usr/local/bin/hsub-ctl user set-usage alice --file -"
-# /etc/systemd/system/hsub-usage-alice.timer: [Timer] OnCalendar=*:0/15  [Install] WantedBy=timers.target
-```
-
-The JSON holds no key: `up`, `down` (bytes of the current quota period), `quota` (bytes, 0 = none), `expires` (Unix seconds, 0 = never),
-`exit`, `updated`. Input larger than 1 MiB or without `up` and `down` is refused.
+- A user who is disabled, expired or over the total quota is **cut**: the key stays on the exit but with a limit it has already reached,
+  so the exit refuses it within seconds. Enabling, renewing or the next reset lifts the cut without a new key.
+- `detach` and `remove` **revoke** the key (the exit closes its sessions). If the node is down, the revocation waits and is retried.
+- If a node cannot be reached, nothing is removed or created for it; the user's cached lines keep being served and `user show` says why.
+- The speed limit (`--mbit`) applies to keys made after it is set; to change it for an existing key, detach and attach again.
+- Expiry is by day: a user with `--expire 2027-12-31` keeps working to the end of that day (UTC).
 
 ### Telegram alerts for report flags (optional)
 
@@ -112,14 +98,6 @@ line; stored in `/etc/hsub/notify.conf`, mode 0600, same format as hstun-ctl's),
 `hsub-ctl report --since 24h --notify` sends the flagged problems of the diagnostics reports (a path failing on a network, crashes,
 battery restrictions) once per problem per day (state: `data_dir/notify.state`; numbers are ignored when comparing, so "fails 80%" and
 "fails 85%" are one problem). Run it daily from cron or a timer. Details: [docs/notify.md](docs/notify.md).
-
-### PTunnel gets only hstun lines
-
-PTunnel refuses a subscription that carries other links (vless, vmess, ...). When the request's `User-Agent` starts with `PTunnel/`,
-or `hstun-agent/` (the hstun agent), or the URL has `?client=ptunnel` or `?client=hstun-agent`, hsub answers with the user's hstun lines only (base64, `?format=plain` and `?format=json` keep their
-shape). The upstream panel is still asked, but only for `Subscription-Userinfo`, `Profile-Update-Interval`, `Profile-Title`,
-`Support-Url` and `Profile-Web-Page-Url`; the static `prepend`/`append` lines are left out too. Every other client keeps getting the
-merged subscription. The answer carries `Vary: User-Agent`; put a cache in front only if it honours that.
 
 ### Announcement (`announce`, `announce_url`)
 
@@ -161,27 +139,26 @@ hsub-ctl report show NAME [--last N]                       # raw reports, logs i
 
 Schema, limits and what is never collected: [docs/reports.md](docs/reports.md). Turn it off with `reports = false`.
 
-### Sync from 3x-ui (optional)
-
-With `[xui]` enabled in `hsub.toml` (panel URL including its web base path, a 0600 credentials file with the user name on
-line 1 and the password on line 2, and `sub_base`), `hsub-ctl sync` logs in to the panel, reads every client's e-mail and
-`subId`, and creates a user per `subId` with upstream `<sub_base>/<subId>`. Existing users keep their token and hstun lines;
-`--dry-run` shows the changes. Clients disabled in the panel are disabled here (and enabled again when the panel enables them);
-`disable_missing = true` also disables users whose `subId` is gone.
-
 ## Formats
 
-- default: base64 of the merged share lines, as v2rayNG and Hiddify expect.
+- default: base64 of the `hstun://` lines.
 - `?format=plain`: the same lines, one per line.
-- `?format=json`: **PTunnel-specific.** It needs `--json-upstream` (3x-ui's `/json/<subId>`). The upstream JSON array is kept
-  as it is and one object per hstun key is appended: `{"hstun": "hstun://...#name", "remarks": "name"}`. Other clients will not
-  understand these entries.
+- `?format=json`: `[{"hstun": "hstun://...#name", "remarks": "name"}, ...]`, the form PTunnel also reads.
+
+## Upgrading from 0.2
+
+`hsub-ctl update` keeps your users and tokens: the first write of the users file keeps the old one as `users.json.bak-0.2` and drops
+what 0.3 does not use (upstream subscriptions, 3x-ui ids, stored usage). Hstun lines added by hand stay and are still served. Config
+keys that belonged to the 3x-ui sync (`[xui]`, `[cache]`, `[static]`, `user_agent`, `usage_max_age`) are read and ignored;
+`hsub-ctl check` lists them. The unit gets write access to `/etc/hsub` (the panel keeps keys and usage in the users file).
+Then install the agents, add the nodes and `user attach` each user to the inbounds that user should have: a user whose key already
+exists on the exit under the same name keeps it.
 
 ## Config
 
 See [deploy/hsub.example.toml](deploy/hsub.example.toml): listen address (loopback by default), `base_path`, `public_base`, `mirrors`,
-users file, `trust_proxy` (`true` or `"cloudflared"`), report storage (`data_dir`, `reports`, `report_days`, `report_max_mb`, `asn_db`), cache,
-rate limit, decoy, static lines to prepend or append, `[xui]`. Unknown keys are an error.
+users file, `reconcile_interval` (how often the agents are read, default 30s), `trust_proxy` (`true` or `"cloudflared"`), report storage
+(`data_dir`, `reports`, `report_days`, `report_max_mb`, `asn_db`), rate limit, decoy. Unknown keys are an error.
 
 ## Security notes
 
@@ -189,15 +166,13 @@ rate limit, decoy, static lines to prepend or append, `[xui]`. Unknown keys are 
   over a private channel; rotate with `user rotate-token` when it leaks.
 - **Put hsub behind TLS** (nginx, Caddy, cloudflared). hsub itself speaks plain HTTP and listens on loopback; it warns when
   configured otherwise.
-- The users file holds tokens and hstun secrets: mode 0600, owned by the `hsub` user. hsub warns when it is more open. Keep it
-  out of backups that others can read.
-- Tokens are 192 random bits and compared in constant time. They are never logged (logs name the user). Upstream URLs are logged by
-  host only because their path is the panel's subscription id.
+- The users file holds subscription tokens, the **agent tokens of the nodes** and the cached hstun lines (each holds a user's key):
+  mode 0600, owned by the `hsub` user. hsub warns when it is more open. Keep it out of backups that others can read. Whoever holds a node's
+  token can manage the hstun users of that host, so reach the agents only over a private network ([docs/agent.md](docs/agent.md)).
+- Tokens are 192 random bits and compared in constant time. They are never logged (logs name the user).
 - Diagnostics reports are opt-out (`reports = false`), never contain client addresses or destinations, and expire (see
   [docs/reports.md](docs/reports.md)).
-- Every network read has a deadline and a size cap; unknown paths cost a small delay and no upstream request.
-- Do not give the panel credentials file more rights than 0600; use a panel account that cannot do more than you need (3x-ui has no
-  read-only role, so keep sync off if you do not need it).
+- Every network read has a deadline and a size cap; unknown paths cost a small delay and no request to any node.
 
 Details and reporting: [SECURITY.md](SECURITY.md).
 

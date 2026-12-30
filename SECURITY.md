@@ -30,7 +30,10 @@ released with an advisory that credits you if you want to be named.
   time, answers every other request with the same decoy page, and never logs tokens. It cannot protect a URL that is sent over an
   insecure channel or logged by a proxy in front of it (turn access logs off for the secret path, see `deploy/`).
 - hsub speaks plain HTTP on loopback by design; TLS is the job of nginx, Caddy or cloudflared.
-- The users file holds tokens and hstun secrets in clear text (mode 0600). Anyone who can read it can read every subscription.
-- The optional 3x-ui sync stores the panel password in a 0600 file on the same host.
+- The users file holds subscription tokens, the agent tokens of the nodes and the cached hstun lines (each holds a user's key) in clear text
+  (mode 0600). Anyone who can read it can read every subscription and manage the hstun users of every node.
+- The node agent (docs/agent.md) runs as root on the node because it drives `hstun-ctl`. Its token is the credential: it is compared in
+  constant time, every wrong request gets the same decoy 404, and the panel pins the agent's certificate. Reach the agent only over a
+  private network and use `--allow`.
 - Releases are verified with SHA256SUMS and an `ssh-keygen -Y` signature (namespace `hsub-release`) against a key pinned in
   `install.sh`. Until that key is pinned, the installer can only detect a broken download, not a forged release.

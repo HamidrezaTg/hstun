@@ -35,8 +35,7 @@ bogus = 1`,
 [cache]
 ttl = "soon"`,
 		`base_path = "abcdef123"
-[xui]
-enabled = true`,
+reconcile_interval = "1s"`,
 		`base_path = "abc/def123"`,
 	} {
 		if _, err := Load(write(t, s)); err == nil {
@@ -153,5 +152,32 @@ func TestAnnounceValidation(t *testing.T) {
 		if d.Validate() == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+func TestOldKeysAreAcceptedAndReported(t *testing.T) {
+	c, err := Load(write(t, `base_path = "abcdef123"
+user_agent = "x"
+[xui]
+enabled = true
+panel_url = "https://p.example.org/"
+credentials_file = "/etc/hsub/c"
+sub_base = "https://p.example.org/sub"
+[static]
+prepend = ["vless://a@h:1"]
+[cache]
+ttl = "1m"
+stale_max = "1h"
+timeout = "5s"
+max_body = 2048`))
+	if err != nil {
+		t.Fatalf("a 0.2 config must still load: %v", err)
+	}
+	if got := len(c.Deprecated()); got != 4 {
+		t.Errorf("deprecated: %v", c.Deprecated())
+	}
+	c, _ = Load(write(t, `base_path = "abcdef123"`))
+	if len(c.Deprecated()) != 0 {
+		t.Errorf("a clean config reports %v", c.Deprecated())
 	}
 }

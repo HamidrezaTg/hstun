@@ -17,31 +17,35 @@ import (
 	"time"
 
 	"hsub/internal/config"
+	"hsub/internal/panel"
 	"hsub/internal/server"
 	"hsub/internal/users"
-	"hsub/internal/xui"
 )
 
 var version = "0.2.3"
 
 const defaultConfig = "/etc/hsub/hsub.toml"
 
-const usage = `hsub ` + "%s" + `: subscription server for 3x-ui + hstun
+const usage = `hsub ` + "%s" + `: the panel for hstun exits (nodes, inbounds, users) and the subscription server
 
-  hsub serve   [-config FILE]            run the server
+  hsub serve   [-config FILE]            run the panel (talks to the node agents) and the subscription server
   hsub check   [-config FILE]            check the config and the users file
-  hsub sync    [-config FILE] [--dry-run]   create/update users from the 3x-ui panel ([xui] in the config)
-  hsub user add NAME --upstream URL [--upstream URL] [--json-upstream URL]
-               [--hstun 'hstun://...#name'] [--hstun-pair 'hstun-pair:...' --hstun-name N]
-               [--title T] [--interval HOURS] [--total BYTES] [--expire UNIX]
-  hsub user list | show NAME [--url] | rotate-token NAME | disable NAME | enable NAME | remove NAME
-  hsub user set-hstun NAME [--add] [--clear] [--hstun L] [--hstun-pair P --hstun-name N]
-  hsub user set-usage NAME --file FILE|- [--exit NAME] | --clear   (usage from hstun-ctl user usage NAME --json)
+  hsub node add NAME --join STRING|-     add a node (the join string comes from "hsub-ctl agent install" on that host)
+  hsub node list | show NAME | enable NAME | disable NAME | set-join NAME --join STRING|- | remove NAME [--force]
+  hsub inbound list [--node NAME]        the inbounds every node runs (asks the agents)
+  hsub user add NAME [--attach NODE/INBOUND[:path,path]]... [--total 200GB] [--expire 30d|DATE|never]
+               [--reset none|daily|weekly|monthly] [--reset-day N] [--mbit N] [--title T] [--note N] [--interval H]
+  hsub user set NAME [the same limits]   change a user
+  hsub user attach NAME NODE/INBOUND...  give inbounds to a user (the key is made on the exit)
+  hsub user detach NAME NODE/INBOUND...  take them away (the key is revoked)
+  hsub user list | show NAME [--url] | rotate-token NAME | disable NAME | enable NAME | reset-usage NAME
+  hsub user remove NAME [--keep-keys]    delete the user and revoke its keys
+  hsub user set-hstun NAME [--add] [--clear] [--hstun L] [--hstun-pair P --hstun-name N]   lines added by hand
+  hsub agent init|serve|show-join|rotate-token|inbounds   the node agent (see: hsub agent help)
   hsub report  [--user NAME] [--since 24h|7d] [--json]   summaries of PTunnel diagnostics reports
   hsub report show NAME [--last N]       raw reports (pretty JSON, logs included)
   hsub report --notify                   send report flags (once per problem per day) to Telegram
   hsub notify set --telegram-token-file F --chat-id N | test | off | status
-  hsub agent init|serve|show-join|rotate-token|inbounds   the node agent (see: hsub agent help)
   hsub asn-update [--url URL]            download the IP-to-ASN table (iptoasn.com) into data_dir
   hsub version
 
@@ -65,8 +69,10 @@ func run(args []string, out, errw io.Writer) error {
 		return cmdServe(args[1:])
 	case "check":
 		return cmdCheck(args[1:], out)
-	case "sync":
-		return cmdSync(args[1:], out)
+	case "node":
+		return cmdNode(args[1:], out)
+	case "inbound":
+		return cmdInbound(args[1:], out)
 	case "user":
 		return cmdUser(args[1:], out)
 	case "report":
@@ -113,7 +119,16 @@ func cmdServe(args []string) error {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	s, err := server.New(cfg, log, server.Options{})
+	for _, d := range cfg.Deprecated() {
+		log.Warn("ignored config key (removed in 0.3.0)", "key", d)
+	}
+	rec := panel.New(cfg.UsersFile, log)
+	rec.Interval = cfg.ReconcileEvery.D()
+	s, err := server.New(cfg, log, server.Options{OnChange: func() {
+		if users.StatStamp(cfg.UsersFile) != rec.OwnStamp() { // not our own write
+			rec.Kick()
+		}
+	}})
 	if err != nil {
 		return err
 	}
@@ -127,6 +142,7 @@ func cmdServe(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go s.Watch(ctx)
+	go rec.Run(ctx)
 	hs := s.HTTPServer()
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
@@ -169,63 +185,9 @@ func cmdCheck(args []string, out io.Writer) error {
 	if w := users.CheckMode(cfg.UsersFile); w != "" {
 		fmt.Fprintln(out, "warning:", w)
 	}
-	fmt.Fprintf(out, "ok: config %s, %d users in %s\n", *cp, len(f.Users), cfg.UsersFile)
-	return nil
-}
-
-func cmdSync(args []string, out io.Writer) error {
-	fs := newFlagSet("sync")
-	cp := configFlag(fs)
-	dry := fs.Bool("dry-run", false, "show what would change")
-	if err := fs.Parse(args); err != nil {
-		return err
+	for _, d := range cfg.Deprecated() {
+		fmt.Fprintln(out, "warning: ignored since 0.3.0:", d)
 	}
-	cfg, err := config.Load(*cp)
-	if err != nil {
-		return err
-	}
-	if !cfg.XUI.Enabled {
-		return errors.New("[xui] is not enabled in the config")
-	}
-	user, pass, err := xui.ReadCredentials(cfg.XUI.CredentialsFile)
-	if err != nil {
-		return err
-	}
-	c, err := xui.New(cfg.XUI.PanelURL, user, pass, nil)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	clients, err := c.FetchClients(ctx)
-	if err != nil {
-		return err
-	}
-	opts := xui.Options{SubBase: cfg.XUI.SubBase, SubJSONBase: cfg.XUI.SubJSONBase, DisableMissing: cfg.XUI.DisableMissing}
-	var rep xui.Report
-	if *dry {
-		f, err := users.Read(cfg.UsersFile)
-		if err != nil {
-			return err
-		}
-		if rep, err = xui.Sync(f, clients, opts); err != nil {
-			return err
-		}
-	} else {
-		err = users.Update(cfg.UsersFile, func(f *users.File) error {
-			var e error
-			rep, e = xui.Sync(f, clients, opts)
-			return e
-		})
-		if err != nil {
-			return err
-		}
-	}
-	pre := ""
-	if *dry {
-		pre = "would be "
-	}
-	fmt.Fprintf(out, "%d panel clients; %sadded: %v, updated: %v, disabled: %v, enabled: %v\n",
-		len(clients), pre, rep.Added, rep.Updated, rep.Disabled, rep.Enabled)
+	fmt.Fprintf(out, "ok: config %s, %d users and %d nodes in %s\n", *cp, len(f.Users), len(f.Nodes), cfg.UsersFile)
 	return nil
 }

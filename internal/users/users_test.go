@@ -3,6 +3,7 @@ package users
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -59,43 +60,90 @@ func TestWriteAtomic0600AndReload(t *testing.T) {
 
 func TestValidateRejects(t *testing.T) {
 	u := mk(t, "a")
+	node := Node{Name: "J", Addr: "h:1", Token: "t", SPKI: "s", Enabled: true}
+	withAttach := func(a Attach) File {
+		x := u
+		x.Attach = []Attach{a}
+		return File{Nodes: []Node{node}, Users: []User{x}}
+	}
 	bad := []File{
 		{Users: []User{{Name: "a b", Token: u.Token}}},
 		{Users: []User{{Name: "a", Token: "short"}}},
 		{Users: []User{u, u}},
-		{Users: []User{{Name: "a", Token: u.Token, Upstreams: []string{"ftp://x"}}}},
+		{Users: []User{{Name: "a", Token: u.Token, Reset: "yearly"}}},
+		{Users: []User{{Name: "a", Token: u.Token, Total: -1}}},
+		{Nodes: []Node{{Name: "bad name", Addr: "h:1", Token: "t", SPKI: "s"}}},
+		{Nodes: []Node{{Name: "J"}}},
+		{Nodes: []Node{node, node}},
+		withAttach(Attach{Node: "Nope", Inbound: "cf"}),
+		withAttach(Attach{Node: "J", Inbound: "bad/inbound"}),
+		withAttach(Attach{Node: "J", Inbound: "cf", Paths: []string{"BAD"}}),
+		{Nodes: []Node{node}, Users: []User{{Name: "a", Token: u.Token, Attach: []Attach{{Node: "J", Inbound: "cf"}, {Node: "J", Inbound: "cf"}}}}},
+		// two names that would become the same key name on the exits
+		{Users: []User{u, func() User { x := mk(t, "a+"); return x }(), func() User { x := mk(t, "a@"); return x }()}},
+		{Revoke: []Revoke{{Node: "J", Inbound: "cf", Name: "bad name"}}},
 	}
 	for i, f := range bad {
 		if f.Validate() == nil {
 			t.Errorf("case %d accepted", i)
 		}
 	}
-	if _, err := Parse([]byte(`{"users":[],"bogus":1}`)); err == nil {
-		t.Error("unknown field accepted")
+	ok := withAttach(Attach{Node: "J", Inbound: "cf", Paths: []string{"p1"}})
+	if err := ok.Validate(); err != nil {
+		t.Errorf("a valid file was refused: %v", err)
 	}
 }
 
-func TestSumUsage(t *testing.T) {
-	now := time.Unix(2000000000, 0)
-	recs := []UsageRec{
-		{Exit: "a", Up: 1, Down: 2, Quota: 100, Expire: 300, Updated: now.Unix()},
-		{Exit: "b", Up: 10, Down: 20, Quota: 0, Expire: 200, Updated: now.Unix() - 60},
-		{Exit: "old", Up: 999, Down: 999, Quota: 999, Updated: now.Unix() - 7200},
+func TestKeyName(t *testing.T) {
+	for in, want := range map[string]string{"ali": "ali", "a+b@c": "a-b-c", "x.y_z-1": "x.y_z-1"} {
+		if got := KeyName(in); got != want {
+			t.Errorf("KeyName(%q) = %q, want %q", in, got, want)
+		}
 	}
-	up, down, total, exp, ok := SumUsage(recs, now, time.Hour)
-	if !ok || up != 11 || down != 22 || total != 100 || exp != 200 {
-		t.Fatal(up, down, total, exp, ok)
+	if len(KeyName(string(make([]byte, 64)))) != 32 {
+		t.Error("a key name is at most 32 characters")
 	}
-	if _, _, _, _, ok := SumUsage(recs[2:], now, time.Hour); ok {
-		t.Fatal("stale only must not count")
+}
+
+func TestOldFileIsReadAndBackedUp(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "users.json")
+	old := `{"users":[{"name":"hamid","token":"` + mk(t, "x").Token + `","upstreams":["https://panel.example.org/sub/x"],"xui_sub_id":"q","enabled":true,"created":"2026-12-03T08:00:00Z","usage":[{"exit":"a","up":1,"down":2,"updated":1}]}]}`
+	if err := os.WriteFile(p, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if up, _, _, _, _ := SumUsage(recs, now, 0); up != 1010 {
-		t.Fatal("maxAge 0 means no limit", up)
+	f, err := Read(p)
+	if err != nil || len(f.Users) != 1 || f.Users[0].Name != "hamid" || !f.Users[0].Enabled {
+		t.Fatalf("a 0.2 file must still be read: %v %+v", err, f)
 	}
-	var u User
-	u.SetUsage(recs[1])
-	u.SetUsage(UsageRec{Exit: "b", Up: 5})
-	if len(u.Usage) != 1 || u.Usage[0].Up != 5 {
-		t.Fatal(u.Usage)
+	if err := Update(p, func(f *File) error { f.Users[0].Title = "x"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(p + ".bak-0.2")
+	if err != nil || string(b) != old {
+		t.Errorf("the 0.2 file must be kept next to the new one: %v", err)
+	}
+	nb, _ := os.ReadFile(p)
+	if !strings.Contains(string(nb), `"version": 2`) || strings.Contains(string(nb), "upstreams") || strings.Contains(string(nb), "xui_sub_id") {
+		t.Errorf("the new file must drop the old keys: %s", nb)
+	}
+	// a second write must not touch the backup
+	if err := Update(p, func(f *File) error { f.Users[0].Title = "y"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if b2, _ := os.ReadFile(p + ".bak-0.2"); string(b2) != old {
+		t.Error("the backup was overwritten")
+	}
+}
+
+func TestRevokeQueueAndUsedBytes(t *testing.T) {
+	var f File
+	f.AddRevoke("J", "cf", "ali", 1)
+	f.AddRevoke("J", "cf", "ali", 2)
+	if len(f.Revoke) != 1 {
+		t.Error("the same key is queued once")
+	}
+	u := User{Attach: []Attach{{Up: 1, Down: 2}, {Up: 10, Down: 20}}}
+	if up, down := u.UsedBytes(); up != 11 || down != 22 {
+		t.Error(up, down)
 	}
 }
