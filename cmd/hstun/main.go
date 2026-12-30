@@ -25,6 +25,7 @@ import (
 	"hstun/internal/auth"
 	"hstun/internal/client"
 	"hstun/internal/config"
+	hsubcli "hstun/internal/hsub/cli"
 	"hstun/internal/server"
 )
 
@@ -46,6 +47,8 @@ func usage() {
                                 show what a pair code or hstun:// line carries (server, carrier, paths, TLS, user id, expiry) without any secret
   hstun decoy  -out DIR          write a generated decoy website (-kind blog|docs|portfolio|smallbiz, -seed S, -domain D, -replace)
   hstun usage -config server.toml [-user NAME] [-json|-tsv]   (per-user byte counters of an exit)
+  hstun panel ...               the panel for hstun exits: nodes, inbounds, users with quotas, the web page, the subscription server (hstun panel help)
+  hstun node-agent ...          the agent that runs on every host with exits and serves the panel (hstun node-agent help)
   hstun version
 `)
 	os.Exit(2)
@@ -80,6 +83,16 @@ func main() {
 		runDecoy(os.Args[2:])
 	case "usage":
 		runUsage(os.Args[2:])
+	case "panel":
+		hsubcli.Version = version
+		if err := hsubcli.RunPanel(os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			fatal(err)
+		}
+	case "node-agent":
+		hsubcli.Version = version
+		if err := hsubcli.RunNodeAgent(os.Args[2:], os.Stdout); err != nil {
+			fatal(err)
+		}
 	case "version":
 		fmt.Println("hstun", version)
 	default:

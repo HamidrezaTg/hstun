@@ -51,3 +51,17 @@ Only the latest release gets fixes. Update with `hstun-ctl update`; releases shi
 - denial of service by sending more traffic than the host's bandwidth.
 
 When in doubt, report it: it is easier to say "not a vulnerability" than to find out later.
+
+## The panel and the node agent
+
+The panel (`hstun panel`, docs/hsub/) and the node agent (`hstun node-agent`) are covered by the same policy.
+
+- A subscription URL (`/<base_path>/<token>`) is a bearer secret: 192 random bits, compared in constant time, every other request gets the same
+  decoy page, and tokens are never logged. It cannot protect a URL that is sent over an insecure channel or logged by a proxy in front of it
+  (turn access logs off for the secret path, see `deploy/panel/`).
+- The panel speaks plain HTTP on loopback by design (TLS is the job of nginx, Caddy or cloudflared); the web page listens where you configure it
+  and has its own login, CSRF token, strict content security policy and a secret path prefix (docs/hsub/panel.md).
+- The users file holds subscription tokens, the agent tokens of the nodes and the cached hstun lines (each holds a user's key) in clear text
+  (mode 0600). Anyone who can read it can read every subscription and manage the hstun users of every node.
+- The node agent runs as root on the node because it drives `hstun-ctl`. Its token is the credential: it is compared in constant time, every wrong
+  request gets the same decoy 404, and the panel pins the agent's certificate. Reach the agent only over a private network and use `--allow`.

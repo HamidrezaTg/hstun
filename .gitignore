@@ -6,3 +6,7 @@ secret
 !*.example.toml
 /bin/
 dist/
+users.json
+*.cred
+panel-auth.json
+settings.json
