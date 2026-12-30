@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -219,6 +220,12 @@ func cmdCheck(args []string, out io.Writer) error {
 	}
 	for _, d := range cfg.Deprecated() {
 		fmt.Fprintln(out, "warning: ignored (the 3x-ui sync was removed):", d)
+	}
+	// a web page with TLS must be able to load its certificate: a bad path would stop the whole service (the subscriptions too)
+	if cfg.Panel.Enabled && cfg.Panel.TLSCert != "" {
+		if _, err := tls.LoadX509KeyPair(cfg.Panel.TLSCert, cfg.Panel.TLSKey); err != nil {
+			return fmt.Errorf("panel tls_cert/tls_key: %w", err)
+		}
 	}
 	fmt.Fprintf(out, "ok: config %s, %d users and %d nodes in %s\n", *cp, len(f.Users), len(f.Nodes), cfg.UsersFile)
 	return nil

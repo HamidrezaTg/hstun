@@ -205,7 +205,9 @@ verify_release() { # DIR NAME VERSION [local]: SHA256SUMS (and SHA256SUMS.sig) i
   local d=$1 name=$2 ver=$3 key=$RELEASE_PUBKEY since=$RELEASE_SIGNED_SINCE
   if [ "$TEST" = 1 ]; then key=${HSTUN_TEST_RELEASE_PUBKEY:-}; since=${HSTUN_TEST_SIGNED_SINCE:-0}; fi
   # A local file (HSTUN_TARBALL) is the admin's own choice, e.g. a build of their own: a signature is checked when
-  # there is one, but its absence is only a warning. Downloaded releases from RELEASE_SIGNED_SINCE on must be signed.
+  # there is one, but its absence is only a warning. A downloaded release must carry a valid signature whenever a key is pinned:
+  # the version number comes from the (untrusted) release page, so it cannot decide that a release needs no signature. The one exception
+  # is a version the admin asked for by number (--version, HSTUN_VERSION) that is older than the first signed release.
   if [ "${4:-}" = local ] && [ ! -s "$d/SHA256SUMS.sig" ]; then
     [ -n "$key" ] && warn "local release file $name has no SHA256SUMS.sig: checked against its SHA256SUMS only"
     since=""
@@ -214,12 +216,17 @@ verify_release() { # DIR NAME VERSION [local]: SHA256SUMS (and SHA256SUMS.sig) i
   if [ -n "$key" ]; then
     if [ -s "$d/SHA256SUMS.sig" ]; then
       have ssh-keygen || die "ssh-keygen is needed to check the release signature (install openssh-client)"
-      printf 'hstun-release %s\n' "$key" >"$d/allowed_signers"
-      ssh-keygen -Y verify -f "$d/allowed_signers" -I hstun-release -n hstun-release -s "$d/SHA256SUMS.sig" <"$d/SHA256SUMS" >/dev/null 2>&1 ||
-        die "the release signature of $ver does not verify with the key pinned in this installer: not installing it"
+      local signers; signers=$(mktemp)
+      printf 'hstun-release %s\n' "$key" >"$signers"
+      if ssh-keygen -Y verify -f "$signers" -I hstun-release -n hstun-release -s "$d/SHA256SUMS.sig" <"$d/SHA256SUMS" >/dev/null 2>&1; then rm -f "$signers"
+      else rm -f "$signers"; die "the release signature of $ver does not verify with the key pinned in this installer: not installing it"; fi
       VERIFIED="${VERIFIED:+$VERIFIED, }signature"
-    elif [ -n "$since" ] && [ "$(printf '%s\n%s\n' "$ver" "$since" | sort -V | head -1)" = "$since" ]; then
-      die "release $ver has no SHA256SUMS.sig, but releases from $since on are signed: not installing it"
+    elif [ -n "$since" ]; then
+      if [ "${VERIFY_EXPLICIT:-0}" = 1 ] && [ "$(printf '%s\n%s\n' "$ver" "$since" | sort -V | head -1)" = "$ver" ] && [ "$ver" != "$since" ]; then
+        warn "release $ver is older than the first signed release ($since) and has no signature: installing it because you asked for that version by number"
+      else
+        die "release $ver has no SHA256SUMS.sig, and a downloaded release must be signed (a version number from the release page does not exempt it): not installing it"
+      fi
     fi
   fi
 }
@@ -250,9 +257,17 @@ fetch_release() {
   if [ -z "$TOKEN" ] && have gh && gh auth status >/dev/null 2>&1; then TOKEN=$(gh auth token 2>/dev/null || true); fi
   local arch api json tag ver name url surl sigurl
   arch=$(detect_arch)
+  VERIFY_EXPLICIT=0; [ -z "$WANT_VERSION" ] || VERIFY_EXPLICIT=1
   if [ -n "$WANT_VERSION" ]; then api="https://api.github.com/repos/$REPO/releases/tags/v${WANT_VERSION#v}"; else api="https://api.github.com/repos/$REPO/releases/latest"; fi
   json=$(gh_curl -H "Accept: application/vnd.github+json" "$api") || die "cannot read the release at $api. For a private repository export GITHUB_TOKEN (Contents: read)."
   tag=$(jq -r .tag_name <<<"$json"); ver=${tag#v}
+  # the newest release must not be older than what is installed (a hostile or mistaken release page could name an old one)
+  if [ -z "$WANT_VERSION" ] && [ "$FORCE" != 1 ] && [ -x "$BIN_DIR/hstun" ]; then
+    local have_v; have_v=$("$BIN_DIR/hstun" version 2>/dev/null | sed 's/^hstun //')
+    if [ -n "$have_v" ] && [ "$(printf '%s\n%s\n' "$have_v" "$ver" | sort -V | tail -n1)" = "$have_v" ] && [ "$have_v" != "$ver" ]; then
+      die "the newest release ($ver) is older than the installed hstun ($have_v): refusing to go back. To install an older version on purpose use --version $ver"
+    fi
+  fi
   # this script is newer than the newest release (main branch, or a release that was not published yet): the binary it
   # downloads then lacks the features the script talks about
   if [ -z "$WANT_VERSION" ] && [ "$ver" != "$INSTALLER_VERSION" ] && [ "$(printf '%s\n%s\n' "$ver" "$INSTALLER_VERSION" | sort -V | tail -n1)" = "$INSTALLER_VERSION" ]; then
@@ -3448,14 +3463,29 @@ panel_paths() {
   AGENT_ETC="${HSTUN_AGENT_ETC:-$ETC_BASE/hstun-node-agent}"; AGENT_UNIT="hstun-node-agent.service"
   PANEL_USER="${HSTUN_PANEL_USER:-hstunpanel}"
   [ ! -f "$PANEL_ETC/service-user" ] || PANEL_USER=$(cat "$PANEL_ETC/service-user")
+  PANEL_RW_EXTRA=""
+  [ ! -f "$PANEL_ETC/rw-extra" ] || PANEL_RW_EXTRA=$(cat "$PANEL_ETC/rw-extra") # a data directory outside the state directory (taken over from hsub)
 }
+# write_atomic DEST MODE OWNER: stdin to DEST through a private temp file in the same directory, then a rename (a symlink at DEST is
+# replaced, never followed; the directory may belong to the service account, so root must not write through anything it finds there)
+write_atomic() {
+  local dest=$1 mode=$2 owner=$3 dir tmp
+  dir=$(dirname "$dest")
+  [ ! -L "$dir" ] || die "$dir is a symlink: not writing into it"
+  tmp=$(umask 077; mktemp "$dir/.new.XXXXXX") || die "cannot write into $dir"
+  cat >"$tmp"
+  chmod "$mode" "$tmp"
+  [ -z "$owner" ] || own "$owner" "$tmp"
+  mv -f "$tmp" "$dest"
+}
+
 panel_get() { sed -n "s/^$1[[:space:]]*=[[:space:]]*\"\(.*\)\"[[:space:]]*\(#.*\)\{0,1\}\$/\1/p" "$PANEL_ETC/panel.toml" | head -1; }
 # the first key in the [panel] table (the web panel), for the commands that change it
 panel_table_get() { awk -v key="$1" '/^\[/ { inp = ($0 == "[panel]") } inp && $0 ~ "^" key "[ \t]*=" { sub(/^[^=]*=[ \t]*/, ""); gsub(/"/, ""); print; exit }' "$PANEL_ETC/panel.toml"; }
 
 render_panel_config() { # LISTEN PUBLIC_BASE TRUST_PROXY
   local base_path; base_path=$(rand_hex 8)
-  cat >"$PANEL_ETC/panel.toml" <<EOT
+  write_atomic "$PANEL_ETC/panel.toml" 0640 "root:$PANEL_USER" <<EOT
 # hstun panel configuration (written by hstun-ctl panel install). Reference: $SHARE_DIR/deploy/panel/panel.example.toml
 listen = "$1"
 base_path = "$base_path"
@@ -3487,7 +3517,6 @@ listen = "127.0.0.1:18481"
 base_path = "$(rand_hex 8)"
 auth_file = "$PANEL_ETC/panel-auth.json"
 EOT
-  own "root:$PANEL_USER" "$PANEL_ETC/panel.toml"; chmod 0640 "$PANEL_ETC/panel.toml"
 }
 
 hardening_lines() { # the common hardening of the panel's units
@@ -3541,7 +3570,7 @@ EOT
     cat <<EOT
 StateDirectory=hstun-panel
 StateDirectoryMode=0700
-ReadWritePaths=$PANEL_ETC
+ReadWritePaths=$PANEL_ETC${PANEL_RW_EXTRA:+ $PANEL_RW_EXTRA}
 
 [Install]
 WantedBy=multi-user.target
@@ -3595,14 +3624,20 @@ RestartSec=3
 LimitNOFILE=4096
 MemoryMax=256M
 TasksMax=256
+NoNewPrivileges=true
 ProtectHome=true
 PrivateTmp=true
 ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
 ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
 RestrictNamespaces=true
 RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 LockPersonality=true
-ProtectClock=true
 UMask=0077
 
 [Install]
@@ -3648,8 +3683,28 @@ run_panel() {
 }
 
 # restart_aux_units: after a new binary was installed, restart the panel and the node agent when they exist; 1 when one does not come back
+# refresh_unit_files: the units of the panel and the agent are generated; a new release may harden them, so they are rendered again and
+# replaced when they differ (a unit you edited by hand is replaced too: the generated ones are not meant to be edited)
+refresh_unit_files() {
+  local changed=0 t
+  t=$(mktemp -d)
+  if [ -f "$SYSTEMD_DIR/$PANEL_UNIT" ]; then
+    cp "$SYSTEMD_DIR/$PANEL_UNIT" "$SYSTEMD_DIR/$PANEL_ASN_UNIT" "$SYSTEMD_DIR/$PANEL_ASN_TIMER" "$t/" 2>/dev/null || true
+    render_panel_units
+    for f in "$PANEL_UNIT" "$PANEL_ASN_UNIT" "$PANEL_ASN_TIMER"; do cmp -s "$t/$f" "$SYSTEMD_DIR/$f" || changed=1; done
+  fi
+  if [ -f "$SYSTEMD_DIR/$AGENT_UNIT" ]; then
+    cp "$SYSTEMD_DIR/$AGENT_UNIT" "$t/" 2>/dev/null || true
+    render_agent_unit
+    cmp -s "$t/$AGENT_UNIT" "$SYSTEMD_DIR/$AGENT_UNIT" || changed=1
+  fi
+  rm -rf "$t"
+  if [ "$changed" = 1 ]; then info "the panel and agent units were regenerated for this release"; sysd daemon-reload; fi
+}
+
 restart_aux_units() {
   panel_paths
+  refresh_unit_files
   local ok=0
   if [ -f "$SYSTEMD_DIR/$PANEL_UNIT" ]; then
     sysd restart "$PANEL_UNIT"
@@ -3660,6 +3715,16 @@ restart_aux_units() {
     if ! agent_health; then warn "the node agent did not come back with the new binary"; ok=1; fi
   fi
   return $ok
+}
+
+# update on a host that may also have exits: with exits it is the whole update (all instances, then the panel and the agent), so the exits
+# never keep running an older binary than the file on disk; without exits it is the binary and the two services
+update_host() {
+  local d
+  for d in "$ETC_BASE"/hstun "$ETC_BASE"/hstun-*; do
+    if [ -f "$d/install.conf" ]; then NAME=$(name_of "$d"); ALL=1; set_paths; cmd_update; return; fi
+  done
+  aux_update
 }
 
 # update the binary alone, for a host that has a panel or an agent but no exit (hstun-ctl update needs an exit instance)
@@ -3677,10 +3742,17 @@ aux_update() {
   info "updated: $old -> $("$BIN_DIR/hstun" version)"
 }
 
-ensure_hstun_binary() { # the panel and the agent run the one hstun binary: download it when this host has none
-  if [ -x "$BIN_DIR/hstun" ] && [ -z "${HSTUN_TARBALL:-}" ] && [ -z "$WANT_VERSION" ]; then return 0; fi
+ensure_hstun_binary() { # the panel and the agent run the one hstun binary: download it when this host has none, or an older one that has no panel
+  if [ -x "$BIN_DIR/hstun" ] && [ -z "${HSTUN_TARBALL:-}" ] && [ -z "$WANT_VERSION" ] &&
+    "$BIN_DIR/hstun" panel help >/dev/null 2>&1 && "$BIN_DIR/hstun" node-agent help >/dev/null 2>&1; then return 0; fi
+  [ ! -x "$BIN_DIR/hstun" ] || info "the hstun here ($("$BIN_DIR/hstun" version 2>/dev/null | sed 's/^hstun //')) has no panel or node agent: fetching the newest release"
   fetch_release
   install_files
+  local d
+  for d in "$ETC_BASE"/hstun "$ETC_BASE"/hstun-*; do
+    [ -f "$d/install.conf" ] || continue
+    info "the exits on this host keep running their old binary until: hstun-ctl update --all"; break
+  done
 }
 
 panel_install() {
@@ -3703,17 +3775,25 @@ panel_install() {
     useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin "$PANEL_USER"
     info "created system user $PANEL_USER"
   fi
+  [ ! -f "$PANEL_ETC/install.conf" ] || die "$PANEL_ETC is an hstun exit or entry instance named panel (hstun-ctl --name panel): the panel needs that directory, rename the instance first"
   install -d -m 0750 "$PANEL_ETC"
   own "$PANEL_USER:$PANEL_USER" "$PANEL_ETC" # the commands run as this account and replace users.json atomically
   if [ -f "$PANEL_ETC/panel.toml" ] && [ "$force" != 1 ]; then
     info "keeping the existing $PANEL_ETC/panel.toml (--force-config rewrites it; the base_path would change and every subscription URL with it)"
+    if [ -n "$public" ] && [ "$public" != "$(panel_get public_base)" ]; then
+      set_top_key public_base "\"$public\""
+      info "public_base is now $public (restart the panel: hstun-ctl panel restart)"
+    fi
   else
+    if [ -f "$PANEL_ETC/panel.toml" ]; then
+      ( umask 077; cp -p "$PANEL_ETC/panel.toml" "$PANEL_ETC/panel.toml.bak-$(date +%Y%m%d-%H%M%S)" )
+      warn "the old config is kept as $PANEL_ETC/panel.toml.bak-*; every subscription URL changes with the new base_path"
+    fi
     render_panel_config "$listen" "$public" "$trust"
     info "wrote $PANEL_ETC/panel.toml (base_path $(panel_get base_path))"
   fi
   if [ ! -f "$PANEL_ETC/users.json" ]; then
-    printf '{"users":[]}\n' >"$PANEL_ETC/users.json"
-    own "$PANEL_USER:$PANEL_USER" "$PANEL_ETC/users.json"; chmod 0600 "$PANEL_ETC/users.json"
+    printf '{"users":[]}\n' | write_atomic "$PANEL_ETC/users.json" 0600 "$PANEL_USER:$PANEL_USER"
   fi
   "$BIN_DIR/hstun" panel check -config "$PANEL_ETC/panel.toml" >/dev/null || die "the config does not pass: hstun panel check -config $PANEL_ETC/panel.toml"
   render_panel_units
@@ -3742,14 +3822,47 @@ set_panel_key() {
   local key=$1 val=$2 tmp
   tmp=$(mktemp)
   awk -v key="$key" -v val="$val" '
-    /^\[/ { if (inpanel && !done) { print key " = " val; done = 1 } inpanel = ($0 == "[panel]"); seen = seen || inpanel }
+    /^\[/ { if (inpanel && !done) { print key " = " val; done = 1 } inpanel = ($0 ~ /^\[panel\][ \t]*(#.*)?$/); seen = seen || inpanel }
     inpanel && $0 ~ "^" key "[ \t]*=" { print key " = " val; done = 1; next }
     { print }
     END { if (!seen) { print ""; print "[panel]"; print key " = " val } else if (inpanel && !done) print key " = " val }
   ' "$PANEL_ETC/panel.toml" >"$tmp"
-  cat "$tmp" >"$PANEL_ETC/panel.toml"; rm -f "$tmp"
+  write_atomic "$PANEL_ETC/panel.toml" 0640 "root:$PANEL_USER" <"$tmp"; rm -f "$tmp"
 }
-panel_has_key() { awk -v key="$1" '/^\[/ { inp = ($0 == "[panel]") } inp && $0 ~ "^" key "[ \t]*=" { f = 1 } END { exit f ? 0 : 1 }' "$PANEL_ETC/panel.toml"; }
+panel_has_key() { awk -v key="$1" '/^\[/ { inp = ($0 ~ /^\[panel\][ \t]*(#.*)?$/) } inp && $0 ~ "^" key "[ \t]*=" { f = 1 } END { exit f ? 0 : 1 }' "$PANEL_ETC/panel.toml"; }
+# set_top_key KEY VALUE: set a key above the first table of panel.toml
+set_top_key() {
+  local key=$1 val=$2 tmp
+  tmp=$(mktemp)
+  awk -v key="$key" -v val="$val" '
+    /^\[/ { if (!done) { print key " = " val; done = 1 } intable = 1 }
+    !intable && $0 ~ "^" key "[ \t]*=" { print key " = " val; done = 1; next }
+    { print }
+    END { if (!done) print key " = " val }
+  ' "$PANEL_ETC/panel.toml" >"$tmp"
+  write_atomic "$PANEL_ETC/panel.toml" 0640 "root:$PANEL_USER" <"$tmp"; rm -f "$tmp"
+}
+
+# panel_edit_config CMD...: run the commands that edit panel.toml, check the result as the service account, restart and wait for the panel;
+# when any of that fails, the old file is put back and the panel restarted with it
+panel_edit_config() {
+  local bak ok=1
+  bak="$PANEL_ETC/panel.toml.bak-$(date +%Y%m%d-%H%M%S)"
+  cp -p "$PANEL_ETC/panel.toml" "$bak"
+  "$@"
+  if ! run_panel check >/dev/null 2>"$bak.err"; then warn "the new configuration is refused: $(tail -1 "$bak.err")"; ok=0; fi
+  rm -f "$bak.err"
+  if [ "$ok" = 1 ]; then
+    sysd restart "$PANEL_UNIT"
+    if have_systemd && ! panel_health; then warn "the panel did not answer on $(panel_get listen) with the new configuration"; ok=0; fi
+  fi
+  if [ "$ok" = 0 ]; then
+    write_atomic "$PANEL_ETC/panel.toml" 0640 "root:$PANEL_USER" <"$bak"
+    sysd restart "$PANEL_UNIT"
+    die "nothing was changed: the previous configuration is back (a copy of it: $bak)"
+  fi
+  rm -f "$bak"
+}
 
 panel_web() {
   local sub=${1:-help}
@@ -3768,13 +3881,14 @@ panel_web() {
       need_root
       [ -f "$PANEL_ETC/panel.toml" ] || die "the panel is not installed (no $PANEL_ETC/panel.toml): hstun-ctl panel install"
       [ -z "$cert$key" ] || { [ -n "$cert" ] && [ -n "$key" ]; } || die "--tls-cert and --tls-key go together"
-      panel_has_key base_path || set_panel_key base_path "\"$(rand_hex 8)\""
-      panel_has_key auth_file || set_panel_key auth_file "\"$PANEL_ETC/panel-auth.json\""
-      [ -z "$listen" ] || set_panel_key listen "\"$listen\""
-      if [ -n "$cert" ]; then set_panel_key tls_cert "\"$cert\""; set_panel_key tls_key "\"$key\""; fi
-      set_panel_key enabled true
-      "$BIN_DIR/hstun" panel check -config "$PANEL_ETC/panel.toml" >/dev/null || die "the config does not pass: hstun panel check -config $PANEL_ETC/panel.toml"
-      sysd restart "$PANEL_UNIT"
+      web_enable_edits() {
+        panel_has_key base_path || set_panel_key base_path "\"$(rand_hex 8)\""
+        panel_has_key auth_file || set_panel_key auth_file "\"$PANEL_ETC/panel-auth.json\""
+        [ -z "$listen" ] || set_panel_key listen "\"$listen\""
+        if [ -n "$cert" ]; then set_panel_key tls_cert "\"$cert\""; set_panel_key tls_key "\"$key\""; fi
+        set_panel_key enabled true
+      }
+      panel_edit_config web_enable_edits
       info "the web panel is on"
       run_panel web show
       [ -f "$(panel_table_get auth_file)" ] || info "no admin account yet. Make one: hstun-ctl panel web set-password --random   (or without --random to type a password)"
@@ -3782,8 +3896,7 @@ panel_web() {
     disable)
       need_root
       [ -f "$PANEL_ETC/panel.toml" ] || die "the panel is not installed (no $PANEL_ETC/panel.toml)"
-      set_panel_key enabled false
-      sysd restart "$PANEL_UNIT"
+      panel_edit_config set_panel_key enabled false
       info "the web panel is off"
       ;;
     set-password | show) run_panel web "$sub" "$@" ;;
@@ -3822,66 +3935,117 @@ panel_uninstall() {
 
 # Take over a panel that was installed as the separate hsub project (hsub 0.2.x): its config, users and reports move to the hstun-panel
 # layout, its units are replaced by hstun-panel.service, and the binary is the hstun one. The account it ran as stays.
+# Everything is backed up first (directories, units, binaries); any failure after the first change, or a panel that does not answer, puts the
+# old setup back from that backup and starts the old service again.
+esc_re() { printf '%s' "$1" | sed 's/[][\.*^$#/]/\\&/g'; }
+
 panel_adopt() {
   need_root; panel_paths
   local old_etc="${HSTUN_OLD_HSUB_ETC:-$ETC_BASE/hsub}" old_data="${HSTUN_OLD_HSUB_DATA:-$STATE_BASE/hsub}" old_user="${HSTUN_OLD_HSUB_USER:-hsub}" dry=0
-  [ "${1:-}" != --dry-run ] || dry=1
+  case "${1:-}" in "") ;; --dry-run) dry=1 ;; *) die "panel adopt-hsub: unknown argument $1 (only --dry-run)" ;; esac
   [ -f "$old_etc/hsub.toml" ] || die "no hsub installation here (no $old_etc/hsub.toml)"
   [ ! -f "$PANEL_ETC/panel.toml" ] || die "the hstun panel is already installed ($PANEL_ETC/panel.toml)"
+  if [ -e "$PANEL_ETC" ] && [ -n "$(ls -A "$PANEL_ETC" 2>/dev/null)" ]; then die "$PANEL_ETC exists and is not empty (an exit instance named panel?): not touching it"; fi
   [ -x "$BIN_DIR/hstun" ] || die "hstun is not installed here: run hstun-ctl update (or install it) first"
   "$BIN_DIR/hstun" panel help >/dev/null 2>&1 || die "$BIN_DIR/hstun is too old to have the panel: run hstun-ctl update first"
   local user=$old_user
   if [ "$TEST" != 1 ] && ! id "$user" >/dev/null 2>&1; then user=$PANEL_USER; fi
+  # a data directory or users file the old config puts somewhere else is followed
+  local old_users old_dd
+  old_users=$(sed -n 's/^users_file[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$old_etc/hsub.toml" | head -1)
+  old_dd=$(sed -n 's/^data_dir[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$old_etc/hsub.toml" | head -1)
   info "adopting hsub: $old_etc -> $PANEL_ETC, $old_data -> $PANEL_DATA, service user $user"
+  [ -z "$old_dd" ] || [ "$old_dd" = "$old_data" ] || warn "the old config has data_dir = $old_dd (not $old_data): it stays where it is and the new unit gets write access to it"
+  [ -z "$old_users" ] || case "$old_users" in "$old_etc"/*) ;; *) warn "the old config has users_file = $old_users (outside $old_etc): it stays where it is" ;; esac
   if [ "$dry" = 1 ]; then info "dry run: nothing was changed"; return 0; fi
-  local bak tarargs=("${old_etc#/}")
+
+  # 1. the backup: directories, units, binaries (a private file: it holds every subscription token)
+  local bak tarargs=("${old_etc#/}") f
   bak="$ETC_BASE/hsub.adopt-backup-$(date +%Y%m%d-%H%M%S).tar.gz"
   [ ! -d "$old_data" ] || tarargs+=("${old_data#/}")
-  tar -czf "$bak" -C / "${tarargs[@]}" 2>/dev/null || die "could not write the backup $bak"
+  for f in "$SYSTEMD_DIR"/hsub.service "$SYSTEMD_DIR"/hsub-asn.service "$SYSTEMD_DIR"/hsub-asn.timer "$BIN_DIR"/hsub "$BIN_DIR"/hsub.prev "$BIN_DIR"/hsub-ctl; do
+    [ ! -e "$f" ] || tarargs+=("${f#/}")
+  done
+  ( umask 077; tar -czf "$bak" -C / "${tarargs[@]}" 2>/dev/null ) || { rm -f "$bak"; die "could not write the backup $bak"; }
   chmod 0600 "$bak"
   info "backup of the old setup: $bak"
-  sysd disable --now hsub.service >/dev/null 2>&1 || true
-  sysd disable --now hsub-asn.timer >/dev/null 2>&1 || true
-  mkdir -p "$(dirname "$PANEL_ETC")"
-  mv "$old_etc" "$PANEL_ETC"
-  [ ! -d "$old_data" ] || mv "$old_data" "$PANEL_DATA"
-  mv "$PANEL_ETC/hsub.toml" "$PANEL_ETC/panel.toml"
-  # the paths inside the config follow the move
-  sed -i "s#$old_etc#$PANEL_ETC#g; s#$old_data#$PANEL_DATA#g" "$PANEL_ETC/panel.toml"
-  grep -q '^settings_file' "$PANEL_ETC/panel.toml" || sed -i "0,/^users_file.*/s##&\nsettings_file = \"$PANEL_ETC/settings.json\"#" "$PANEL_ETC/panel.toml"
-  printf '%s\n' "$user" >"$PANEL_ETC/service-user"
-  PANEL_USER=$user
-  own -R "$user:$user" "$PANEL_ETC" "$PANEL_DATA" 2>/dev/null || true
-  chmod 0750 "$PANEL_ETC"
-  own "root:$user" "$PANEL_ETC/panel.toml"; chmod 0640 "$PANEL_ETC/panel.toml"
-  if ! "$BIN_DIR/hstun" panel check -config "$PANEL_ETC/panel.toml" >/dev/null; then
-    warn "the old config does not pass the new check: putting everything back"
-    mv "$PANEL_ETC/panel.toml" "$PANEL_ETC/hsub.toml"; mv "$PANEL_ETC" "$old_etc"; [ ! -d "$PANEL_DATA" ] || mv "$PANEL_DATA" "$old_data"
-    sysd enable --now hsub.service >/dev/null 2>&1 || true
-    die "nothing was changed (the old hsub is running again)"
+
+  # 2. from here on a failure puts the old setup back
+  ADOPT_BAK=$bak
+  trap adopt_rollback ERR
+  adopt_move "$old_etc" "$old_data" "$user" "$old_dd"
+  if ! "$BIN_DIR/hstun" panel check -config "$PANEL_ETC/panel.toml" >/dev/null 2>"$ETC_BASE/.adopt-check.err"; then
+    warn "the old config does not pass the new check: $(tail -1 "$ETC_BASE/.adopt-check.err")"
+    rm -f "$ETC_BASE/.adopt-check.err"
+    false
   fi
+  rm -f "$ETC_BASE/.adopt-check.err"
   render_panel_units
-  rm -f "${SYSTEMD_DIR:?}/hsub.service" "${SYSTEMD_DIR:?}/hsub-asn.service" "${SYSTEMD_DIR:?}/hsub-asn.timer"
   sysd daemon-reload
   sysd enable --now "$PANEL_UNIT"
   sysd enable --now "$PANEL_ASN_TIMER"
-  if have_systemd && ! panel_health; then die "the panel did not answer on $(panel_get listen) after the move; the backup is $bak (tar -xzf it from / to go back, and start hsub.service)"; fi
-  rm -f "$BIN_DIR/hsub" "$BIN_DIR/hsub.prev"
-  # the old command keeps working for a while
-  if [ -f "$BIN_DIR/hsub-ctl" ]; then
+  if have_systemd && ! panel_health; then warn "the panel did not answer on $(panel_get listen) after the move"; false; fi
+  trap - ERR
+  # 3. only now the old service, units and binaries go
+  sysd disable --now hsub.service >/dev/null 2>&1 || true
+  sysd disable --now hsub-asn.timer >/dev/null 2>&1 || true
+  rm -f "${SYSTEMD_DIR:?}/hsub.service" "${SYSTEMD_DIR:?}/hsub-asn.service" "${SYSTEMD_DIR:?}/hsub-asn.timer" "$BIN_DIR/hsub" "$BIN_DIR/hsub.prev"
+  sysd daemon-reload
+  if [ -f "$BIN_DIR/hsub-ctl" ]; then # the old command keeps working for a while
     cat >"$BIN_DIR/hsub-ctl" <<EOT
 #!/bin/sh
 # hsub is part of hstun now: hsub-ctl ARGS is hstun-ctl panel ARGS (hsub-ctl agent ... is hstun-ctl node-agent ...)
 case "\${1:-}" in
   agent) shift; exec "$BIN_DIR/hstun-ctl" node-agent "\$@" ;;
   panel) shift; exec "$BIN_DIR/hstun-ctl" panel web "\$@" ;;
-  update) exec "$BIN_DIR/hstun-ctl" update --all ;;
+  update) exec "$BIN_DIR/hstun-ctl" panel update ;;
   *) exec "$BIN_DIR/hstun-ctl" panel "\$@" ;;
 esac
 EOT
     chmod 0755 "$BIN_DIR/hsub-ctl"
   fi
   info "hsub is now the hstun panel: hstun-ctl panel status. The old 'hsub-ctl' still works and forwards to hstun-ctl. Users, tokens and reports moved as they were."
+  info "the backup $bak holds every subscription token: keep it private, or delete it when you are satisfied"
+}
+
+# the moves and edits of the takeover (the caller's ERR trap undoes them)
+adopt_move() { # OLD_ETC OLD_DATA USER OLD_DATA_DIR_OF_CONFIG
+  local old_etc=$1 old_data=$2 user=$3 old_dd=$4
+  sysd stop hsub.service >/dev/null 2>&1 || true
+  sysd stop hsub-asn.timer >/dev/null 2>&1 || true
+  mkdir -p "$(dirname "$PANEL_ETC")"
+  [ ! -d "$PANEL_ETC" ] || rmdir "$PANEL_ETC"
+  mv "$old_etc" "$PANEL_ETC"
+  [ ! -d "$old_data" ] || { [ ! -d "$PANEL_DATA" ] || rmdir "$PANEL_DATA"; mv "$old_data" "$PANEL_DATA"; }
+  mv "$PANEL_ETC/hsub.toml" "$PANEL_ETC/panel.toml"
+  # the paths inside the config follow the move
+  sed -i "s#$(esc_re "$old_etc")#$(esc_re "$PANEL_ETC")#g; s#$(esc_re "$old_data")#$(esc_re "$PANEL_DATA")#g" "$PANEL_ETC/panel.toml"
+  grep -q '^settings_file' "$PANEL_ETC/panel.toml" || sed -i "0,/^users_file.*/s##&\nsettings_file = \"$PANEL_ETC/settings.json\"#" "$PANEL_ETC/panel.toml"
+  printf '%s\n' "$user" >"$PANEL_ETC/service-user"
+  PANEL_USER=$user
+  PANEL_RW_EXTRA=""
+  # a data directory outside the state directory needs write access in the unit (it is read-only under ProtectSystem=strict)
+  if [ -n "$old_dd" ] && [ "$old_dd" != "$old_data" ]; then PANEL_RW_EXTRA=$old_dd; printf '%s\n' "$old_dd" >"$PANEL_ETC/rw-extra"; fi
+  own -hR "$user:$user" "$PANEL_ETC"
+  [ ! -d "$PANEL_DATA" ] || own -hR "$user:$user" "$PANEL_DATA"
+  chmod 0750 "$PANEL_ETC"
+  own "root:$user" "$PANEL_ETC/panel.toml"; chmod 0640 "$PANEL_ETC/panel.toml"
+}
+
+# put the old setup back from the backup (the ERR trap of panel_adopt)
+adopt_rollback() {
+  trap - ERR
+  warn "the takeover failed: putting the old hsub setup back from $ADOPT_BAK"
+  set +e
+  sysd disable --now "$PANEL_UNIT" >/dev/null 2>&1
+  sysd disable --now "$PANEL_ASN_TIMER" >/dev/null 2>&1
+  rm -rf "${PANEL_ETC:?}" "${PANEL_DATA:?}"
+  rm -f "${SYSTEMD_DIR:?}/$PANEL_UNIT" "${SYSTEMD_DIR:?}/$PANEL_ASN_UNIT" "${SYSTEMD_DIR:?}/$PANEL_ASN_TIMER"
+  tar -xzf "$ADOPT_BAK" -C / 2>/dev/null
+  sysd daemon-reload
+  sysd enable --now hsub.service >/dev/null 2>&1
+  sysd enable --now hsub-asn.timer >/dev/null 2>&1
+  die "nothing was changed: the old hsub is back (the backup stays: $ADOPT_BAK)"
 }
 
 panel_status() {
@@ -3899,7 +4063,7 @@ panel_main() {
   [ $# -eq 0 ] || shift
   case "$sub" in
     install) panel_install "$@" ;;
-    update) aux_update ;;
+    update) update_host ;;
     status) panel_status ;;
     logs) have journalctl || die "journalctl not found"; if [ "${1:-}" = "-f" ]; then journalctl -u "$PANEL_UNIT" -f -o cat; else journalctl -u "$PANEL_UNIT" -n 100 --no-pager -o cat; fi ;;
     restart) need_root; sysd restart "$PANEL_UNIT"; info "restarted" ;;
@@ -3961,7 +4125,7 @@ agent_main() {
   [ $# -eq 0 ] || shift
   case "$sub" in
     install) agent_install "$@" ;;
-    update) aux_update ;;
+    update) update_host ;;
     status)
       [ -f "$AGENT_ETC/agent.toml" ] || die "the node agent is not installed (no $AGENT_ETC/agent.toml)"
       info "hstun $("$BIN_DIR/hstun" version 2>/dev/null | sed 's/^hstun //' || echo missing)"

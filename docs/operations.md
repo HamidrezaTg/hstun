@@ -348,15 +348,21 @@ leaves ufw rules and certificates, which `hstun-ctl` did not create.
    attests (`--signer-workflow OWNER/hstun/.github/workflows/release.yml`). A mismatch stops the install or update. If the host
    cannot reach GitHub's attestation API, `HSTUN_NO_ATTESTATION=1` skips this check (logged).
 3. Once a signing key is set up (below): `SHA256SUMS.sig` with `ssh-keygen -Y verify` against the public key pinned in
-   `install.sh` (`RELEASE_PUBKEY`). From `RELEASE_SIGNED_SINCE` on a release without a signature is refused, so a forged
-   release cannot simply leave the signature out.
+   `install.sh` (`RELEASE_PUBKEY`). A downloaded release without a signature is refused whatever its version number says
+   (the number comes from the release page, so it cannot decide that a signature is not needed), so a forged release cannot
+   simply leave the signature out. Two exceptions, both your own decision: a local file (`HSTUN_TARBALL`) is checked against its
+   `SHA256SUMS` with a warning, and an older version you ask for by number (`--version`) that is older than `RELEASE_SIGNED_SINCE`
+   is installed with a warning. `update` also refuses to move to a release older than the installed one (`--force` or
+   `--version` overrides).
 
 The installer prints what it checked (`verified: checksum, build provenance, signature`), or a warning when it could check the
 checksum only.
 
 ### Release signing (maintainer, one time)
 
-The workflow signs only when the repository secret exists; until then releases are as before and the installer skips step 3.
+The workflow needs the repository secret and fails without it: an unsigned release would be refused by every installer, so it is
+not published. It also checks the new signature against the key pinned in `install.sh` before anything is uploaded, and checks
+that the tag matches the version in `cmd/hstun/main.go` and `INSTALLER_VERSION`, and that the tagged commit is on `main`.
 
 ```bash
 ssh-keygen -t ed25519 -N '' -C hstun-release -f hstun-release   # offline, on your own machine
