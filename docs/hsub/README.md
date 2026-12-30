@@ -16,7 +16,7 @@ agent import. It serves hstun only: no Xray, no 3x-ui, no other subscription sou
  users, quotas, expiry ─┘   (keys, usage, lines)   └──▶ one URL per user
 ```
 
-Version 0.3.0. Pre-release, not independently audited. Design notes: [panel-design.md](panel-design.md).
+Pre-release, not independently audited. Design notes: [panel-design.md](panel-design.md).
 
 ## What it does
 
@@ -154,18 +154,28 @@ Schema, limits and what is never collected: [reports.md](reports.md). Turn it of
 - `?format=plain`: the same lines, one per line.
 - `?format=json`: `[{"hstun": "hstun://...#name", "remarks": "name"}, ...]`, the form PTunnel also reads.
 
-## Upgrading from 0.2
+## Upgrading from hsub 0.2.x (the separate project)
 
-`hstun-ctl update` keeps your users and tokens: the first write of the users file keeps the old one as `users.json.bak-0.2` and drops
-what 0.3 does not use (upstream subscriptions, 3x-ui ids, stored usage). Hstun lines added by hand stay and are still served. Config
-keys that belonged to the 3x-ui sync (`[xui]`, `[cache]`, `[static]`, `user_agent`, `usage_max_age`) are read and ignored;
-`hstun-ctl panel check` lists them. The unit gets write access to `/etc/hstun-panel` (the panel keeps keys and usage in the users file).
-Then install the agents, add the nodes and `user attach` each user to the inbounds that user should have: a user whose key already
-exists on the exit under the same name keeps it.
+On the host that runs hsub 0.2.x: update hstun to 0.12.0 or later (`hstun-ctl update`; on a host with no exit install it with the one-line
+installer's `panel install`, or copy the `hstun` binary), then take the panel over:
+
+```bash
+hstun-ctl panel adopt-hsub --dry-run   # shows what it would move
+hstun-ctl panel adopt-hsub
+```
+
+It backs up `/etc/hsub` and `/var/lib/hsub` to `/etc/hsub.adopt-backup-*.tar.gz` (the file holds every subscription token: keep it private or
+delete it when you are satisfied), moves the config, users and reports to `/etc/hstun-panel` and `/var/lib/hstun-panel`, keeps the service account
+and every subscription URL, replaces `hsub.service` with `hstun-panel.service`, and leaves an `hsub-ctl` command that forwards to `hstun-ctl`.
+The first write of the users file keeps the old one as `users.json.bak-0.2` and drops what the panel does not use (upstream subscriptions, 3x-ui
+ids, stored usage). Lines added by hand stay and are still served. Config keys that belonged to the 3x-ui sync (`[xui]`, `[cache]`, `[static]`,
+`user_agent`, `usage_max_age`) are read and ignored; `hstun-ctl panel check` lists them.
+Then install the agents, add the nodes and `user attach` each user to the inbounds that user should have: a user whose key already exists on the
+exit under the same name keeps it (the panel's expiry and total quota replace the key's own limits).
 
 ## Config
 
-See [deploy/panel/hsub.example.toml](../../deploy/panel/hsub.example.toml): listen address (loopback by default), `base_path`, `public_base`, `mirrors`,
+See [deploy/panel/panel.example.toml](../../deploy/panel/panel.example.toml): listen address (loopback by default), `base_path`, `public_base`, `mirrors`,
 users file, `reconcile_interval` (how often the agents are read, default 30s), `trust_proxy` (`true` or `"cloudflared"`), report storage
 (`data_dir`, `reports`, `report_days`, `report_max_mb`, `asn_db`), rate limit, decoy. Unknown keys are an error.
 
@@ -176,7 +186,7 @@ users file, `reconcile_interval` (how often the agents are read, default 30s), `
 - **Put hsub behind TLS** (nginx, Caddy, cloudflared). hsub itself speaks plain HTTP and listens on loopback; it warns when
   configured otherwise.
 - The users file holds subscription tokens, the **agent tokens of the nodes** and the cached hstun lines (each holds a user's key):
-  mode 0600, owned by the `hsub` user. hsub warns when it is more open. Keep it out of backups that others can read. Whoever holds a node's
+  mode 0600, owned by the panel's service account (`hstunpanel`; `hsub` on a host that was taken over from the old project). The panel warns when it is more open. Keep it out of backups that others can read. Whoever holds a node's
   token can manage the hstun users of that host, so reach the agents only over a private network ([node-agent.md](node-agent.md)).
 - Tokens are 192 random bits and compared in constant time. They are never logged (logs name the user).
 - Diagnostics reports are opt-out (`reports = false`), never contain client addresses or destinations, and expire (see
@@ -194,5 +204,5 @@ scripts/test-install.sh      # installer in a temporary directory (builds and si
 ```
 
 Dependencies are vendored (only BurntSushi/toml). License: AGPL-3.0-or-later, see [LICENSE](../../LICENSE).
-Releases are signed with `ssh-keygen -Y` (namespace `hsub-release`); `install.sh` checks the signature once a public key is
+Releases are signed with `ssh-keygen -Y` (namespace `hstun-release`); `install.sh` checks the signature once a public key is
 pinned in `RELEASE_PUBKEY`.

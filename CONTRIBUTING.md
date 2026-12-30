@@ -9,6 +9,7 @@ internal/auth        key files, HMAC, HKDF
 internal/seal        AES-GCM sealed stream (tamper/replay/reflection tests, fuzzed)
 internal/netx        keepalive, idle conns, pipe, limit listener
 internal/carrier     TLS client config; ws/ and httpmode/ carriers
+internal/hsub        the panel and the node agent (was the project hsub): agent, panel, users, server, web, qr, cli...
 internal/mux         yamux settings
 internal/server      listening side: carriers, guard (per-IP, allow-list), limiter, /stats
 internal/client      dialing side: slots, reconnect, optional /stats
@@ -29,6 +30,7 @@ scripts/test.sh            # vet + race tests + short fuzz (about 2 minutes)
 scripts/test.sh -short     # skips the slow tests (wedge, throughput, 60 s idle)
 scripts/test-install.sh    # installer in a temp dir: exit + entry from the release tarball, echo through the tunnel, --purge (needs scripts/package.sh first)
 scripts/test-adopt.sh      # adopt/update/forget/purge on hand-made layouts in a temp dir (needs scripts/package.sh first)
+scripts/test-panel-install.sh  # hstun-ctl panel and node-agent: install, web page, update, uninstall, adopt-hsub (needs scripts/package.sh first)
 scripts/build.sh           # static build and sha256
 ```
 
@@ -36,7 +38,7 @@ scripts/build.sh           # static build and sha256
 ## Installer and releases
 
 `install.sh` is installed on hosts as `hstun-ctl`. Keep `INSTALLER_VERSION` equal to `var version` in `cmd/hstun/main.go`.
-After changing it run `shellcheck -S warning install.sh scripts/*.sh`, then `scripts/package.sh && scripts/test-install.sh && scripts/test-adopt.sh && scripts/test-ctl.sh`.
+After changing it run `shellcheck -S warning install.sh scripts/*.sh`, then `scripts/package.sh && scripts/test-install.sh && scripts/test-adopt.sh && scripts/test-ctl.sh && scripts/test-panel-install.sh`.
 Release: bump the version, `scripts/package.sh`, then `gh release create vX.Y.Z dist/hstun_*.tar.gz dist/SHA256SUMS --repo OWNER/hstun`; the installer downloads and verifies it.
 Go dependencies are vendored (`go mod vendor` after changing `go.mod`). yamux is carried in `third_party/yamux` with two small patches (see its `PATCHES.md`) and replaced in `go.mod`; run `go mod vendor` after touching it and its own tests with `cd third_party/yamux && go test -short ./...`; update `THIRD_PARTY_NOTICES.md` and the licenses copied in `scripts/package.sh` when they change.
 

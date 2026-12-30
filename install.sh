@@ -3456,7 +3456,7 @@ panel_table_get() { awk -v key="$1" '/^\[/ { inp = ($0 == "[panel]") } inp && $0
 render_panel_config() { # LISTEN PUBLIC_BASE TRUST_PROXY
   local base_path; base_path=$(rand_hex 8)
   cat >"$PANEL_ETC/panel.toml" <<EOT
-# hstun panel configuration (written by hstun-ctl panel install). Reference: $SHARE_DIR/deploy/panel/hsub.example.toml
+# hstun panel configuration (written by hstun-ctl panel install). Reference: $SHARE_DIR/deploy/panel/panel.example.toml
 listen = "$1"
 base_path = "$base_path"
 public_base = "$2"

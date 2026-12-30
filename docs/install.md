@@ -125,7 +125,7 @@ Useful flags: `--carrier ws|http|chunk` (`chunk` for a path that cuts long conne
 | `--secret-file FILE`, `--secret-from USER@HOST[:PORT]` | entry | secret from a file, or fetched over ssh (rarely needed; the pair code carries it) |
 | `--reconfigure`, `--reinstall`, `--new-cert`, `--customize` | exit/entry | change an installed instance; start from scratch; new self-signed certificate; ask the advanced questions |
 | `--ipv6`, `--no-ipv6` | exit | listen on IPv6 too (dual-stack) or IPv4 only; default: detected |
-| `--tls-fragment off\|tcp\|record\|both`, `--session-age auto\|off\|30m` | entry | split the first TLS record; replace carrier sessions on a timer (needs `--conns` 2 or more) |
+| `--tls-fragment off\|tcp`, `--session-age auto\|off\|30m` | entry | split the first TLS record; replace carrier sessions on a timer (needs `--conns` 2 or more) |
 | `--padding off\|light\|strong` | both | random filler on small records (default light; used when the peer supports it) |
 | `--max-mbit N`, `--max-new-streams N` | exit | per-key limits: megabits per second each direction, new streams per second (0 = off) |
 | `--drain-timeout 10s` | all | how long a stopping service lets connections in flight finish (0s = stop at once) |
@@ -138,3 +138,7 @@ Environment: `GITHUB_TOKEN` (private fork), `HSTUN_TARBALL=FILE` (offline), `HST
 
 `/usr/local/bin/{hstun,hstun-ctl}`, `/usr/share/hstun/` (examples, decoy, licenses), `/etc/hstun[-NAME]/` (config, secret, certificate, `install.conf`),
 `/var/www/hstun[-NAME]-decoy` (and `.prev` after a regenerate), units `hstun[-NAME]-{server,client,nginx,nginx-reload}`, service account `hstunsvc`.
+
+`hstun-ctl panel install` adds `/etc/hstun-panel/` (`panel.toml`, `users.json`, `panel-auth.json`, `settings.json`, `notify.conf`), `/var/lib/hstun-panel/` (reports, ASN table, audit log), units
+`hstun-panel.service`, `hstun-panel-asn.{service,timer}` and the account `hstunpanel`. `hstun-ctl node-agent install` adds `/etc/hstun-node-agent/` (`agent.toml`, `token`, `cert.pem`, `key.pem`, all 0600) and
+`hstun-node-agent.service`. See [hsub/README.md](hsub/README.md).

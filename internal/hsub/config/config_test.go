@@ -83,7 +83,7 @@ func TestTrustProxyForms(t *testing.T) {
 }
 
 func TestExampleConfigLoads(t *testing.T) {
-	c, err := Load("../../../deploy/panel/hsub.example.toml")
+	c, err := Load("../../../deploy/panel/panel.example.toml")
 	if err != nil {
 		t.Fatal(err)
 	}

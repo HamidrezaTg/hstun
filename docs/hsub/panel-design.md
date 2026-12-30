@@ -30,7 +30,7 @@ subscription sources stays in hsub (version 0.3.0 removes it).
 - `hstun panel serve` is the panel and the subscription server (as today). It stores nodes, users and attachments in its data directory and
   runs a **reconcile loop** that makes the exits match what the panel says.
 - No ssh keys are held by the panel. A node joins with a **join string** printed by the agent installer
-  (`hstun-node-agent install` prints `hsub-node://<host:port>#<token>.<spki>`); the operator pastes it into the panel or `hstun-ctl panel node add`.
+  (`hstun-ctl node-agent install` prints `hsub-node://<host:port>#<token>.<spki>`); the operator pastes it into the panel or `hstun-ctl panel node add`.
 
 ## Agent operations (HTTP, JSON)
 
@@ -45,7 +45,7 @@ subscription sources stays in hsub (version 0.3.0 removes it).
 | `POST/DELETE /v1/inbounds/{name}/paths` | `path add` / `path remove` / `path reset` |
 | `GET /v1/sessions` | live sessions from each instance's admin `/stats` (who is online now) |
 
-## Panel data model (`data_dir/panel.json`, 0600, atomic writes, flock)
+## Panel data model (the users file, `users.json`, 0600, atomic writes, flock)
 
 - `nodes[]`: id, name, agent URL, token, spki pin, last seen, last error.
 - `users[]`: name, token (URL secret), enabled, expire (Unix, 0 = never), total quota in bytes (0 = none), reset (`none`, `monthly`, a day of
@@ -76,7 +76,7 @@ subscription sources stays in hsub (version 0.3.0 removes it).
 - **Users**: table (name, state, attached inbounds, used / total bar, expiry, online); add, edit, delete, enable/disable, reset traffic,
   attach/detach inbounds with checkboxes, QR and copy of the subscription URL, bulk add.
 - **Settings**: panel (address, port, base path, TLS, admin password), subscription (public base URL, announcement per language, update
-  interval), Telegram alerts, backup and restore of `panel.json`.
+  interval), Telegram alerts, backup and restore of the users file.
 - **Logs**: audit log and the PTunnel diagnostics reports already stored by hsub.
 - Plain HTML and small JavaScript embedded in the binary (no build tools), English and Persian, light and dark.
 
