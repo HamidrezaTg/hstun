@@ -33,6 +33,12 @@ type ProbeOptions struct {
 	BulkDown    int           // bytes downloaded for the speed figure (0 = skip)
 	BulkUp      int           // bytes uploaded for the speed figure (0 = skip)
 	UDP         time.Duration // voice-like datagram echo for this long (0 = skip)
+	// Budget is how many small client writes the budget probe makes (0 = skip): the
+	// filter on Iranian paths cuts a flow after 20-35 client data packets, and
+	// none of the other steps spends that many. BudgetPull is how much the probe
+	// then pulls from the exit (0 = 128 KB).
+	Budget     int
+	BudgetPull int
 	// Control and Resolver are passed to SetDialer (a device keeps the probe's sockets out of its VPN).
 	Control  func(network, address string, rc syscall.RawConn) error
 	Resolver *net.Resolver
@@ -67,6 +73,8 @@ type ProbeResult struct {
 	SoakSent  int     `json:"soak_sent,omitempty"`
 	SoakLost  int     `json:"soak_lost,omitempty"`
 	SoakP50Ms float64 `json:"soak_p50_ms,omitempty"`
+	// Budget is the packet-budget probe (nil when skipped).
+	Budget *BudgetProbe `json:"budget,omitempty"`
 	// UDP is the datagram echo (nil when skipped).
 	UDP      *UDPProbe `json:"udp,omitempty"`
 	DownMbit float64   `json:"down_mbit,omitempty"`
@@ -140,6 +148,14 @@ func Probe(ctx context.Context, cfg *config.ClientFile, log *slog.Logger, po Pro
 	}
 	res.ExitProbe = true
 	defer echo.Close()
+	if po.Budget > 0 {
+		// First, before any other step spends part of the flow's packet budget.
+		b := budgetProbe(ctx, ms, po.Budget, po.BudgetPull)
+		res.Budget = &b
+		if !b.OK {
+			return res // a cut flow answers nothing more
+		}
+	}
 	sizes := po.Sizes
 	if sizes == nil {
 		sizes = DefaultSizes
@@ -207,6 +223,9 @@ func verdict(r ProbeResult) string {
 	}
 	if r.SoakLost > 0 {
 		return "unstable"
+	}
+	if r.Budget != nil && !r.Budget.OK {
+		return "unstable" // the session works, but the path cuts the flow after its packet budget
 	}
 	return "ok"
 }
@@ -348,4 +367,66 @@ func bulkUp(ms *yamux.Session, n int) (float64, error) {
 		return 0, fmt.Errorf("the exit counted %d of %d bytes: %v", binary.BigEndian.Uint64(b[:]), n, err)
 	}
 	return float64(n) * 8 / 1e6 / time.Since(t0).Seconds(), nil
+}
+
+// BudgetProbe is the result of the packet-budget probe.
+type BudgetProbe struct {
+	Writes int    `json:"writes"` // client writes asked for
+	Echoed int    `json:"echoed"` // answered before the first failure
+	Want   int    `json:"want"`   // bytes asked of the exit after the writes
+	Pulled int    `json:"pulled"` // bytes received
+	OK     bool   `json:"ok"`
+	Err    string `json:"err,omitempty"`
+}
+
+// budgetProbe spends the packet budget of a flow the way a busy session does and
+// then asks for a bulk transfer: writes small client writes, each waited for (so each
+// leaves as a packet of its own), then pull bytes downloaded. A path that cuts a flow
+// after 20-35 client packets lets the handshake and every other probe step through
+// and fails here (the DPI report of 2026-12-30: the Jery IP delivered 4 of 30 flows).
+func budgetProbe(ctx context.Context, ms *yamux.Session, writes, pull int) (res BudgetProbe) {
+	if pull <= 0 {
+		pull = 128 << 10
+	}
+	res = BudgetProbe{Writes: writes, Want: pull}
+	st, err := openProbe(ms, "echo")
+	if err != nil {
+		res.Err = "echo: " + err.Error()
+		return res
+	}
+	defer st.Close()
+	buf := make([]byte, 40)
+	got := make([]byte, len(buf))
+	for i := 0; i < writes; i++ {
+		if ctx.Err() != nil {
+			res.Err = ctx.Err().Error()
+			return res
+		}
+		_, _ = rand.Read(buf)
+		_ = st.SetDeadline(time.Now().Add(15 * time.Second))
+		if _, err := st.Write(buf); err != nil {
+			res.Err = fmt.Sprintf("write %d: %v", i+1, err)
+			return res
+		}
+		if _, err := io.ReadFull(st, got); err != nil || !bytes.Equal(got, buf) {
+			res.Err = fmt.Sprintf("echo %d: %v", i+1, err)
+			return res
+		}
+		res.Echoed++
+	}
+	src, err := openProbe(ms, "source:"+strconv.Itoa(pull))
+	if err != nil {
+		res.Err = "source: " + err.Error()
+		return res
+	}
+	defer src.Close()
+	_ = src.SetDeadline(time.Now().Add(45 * time.Second))
+	n, err := io.Copy(io.Discard, io.LimitReader(src, int64(pull)))
+	res.Pulled = int(n)
+	if err != nil || int(n) != pull {
+		res.Err = fmt.Sprintf("pulled %d of %d bytes: %v", n, pull, err)
+		return res
+	}
+	res.OK = true
+	return res
 }

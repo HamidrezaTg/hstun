@@ -78,9 +78,10 @@ type conn struct {
 	wbuf []byte
 	werr error
 
-	padMode string      // our policy
-	peerPad atomic.Bool // the peer reads padding frames
-	nframes int         // frames written so far (strong mode shapes the first ones)
+	padMode string       // our policy
+	peerPad atomic.Bool  // the peer reads padding frames
+	nframes int          // frames written so far (strong mode shapes the first ones)
+	qpad    atomic.Int32 // padding bytes the next Write adds (QueuePad)
 }
 
 // Conn is what Wrap returns; the padding controls are on it.
@@ -92,6 +93,11 @@ type Conn interface {
 	SetPeerPadding(ok bool)
 	// WritePad sends one padding frame of n random bytes (1..MaxPad) if the peer supports it.
 	WritePad(n int) error
+	// QueuePad asks that the next Write carry a padding frame of n random bytes behind
+	// its data, in the same record, instead of sending one of its own (WritePad is a
+	// record of its own, so a keepalive costs two packets; this costs one). It does
+	// nothing until the peer announced padding; an unused request is dropped by the next Write.
+	QueuePad(n int)
 	// WriteShaped writes p as one record of about target bytes on the carrier: one
 	// sealed frame followed by padding frames in the same carrier write (see
 	// mux.Shaper). It is Write when the peer reads no padding or p is too large
@@ -217,6 +223,13 @@ func (s *conn) sealPad(off, n int) int {
 	return off + hdrLen + len(out)
 }
 
+func (s *conn) QueuePad(n int) {
+	if !s.peerPad.Load() || n < 1 {
+		return
+	}
+	s.qpad.Store(int32(min(n, MaxPad)))
+}
+
 func (s *conn) WritePad(n int) error {
 	if !s.peerPad.Load() || n < 1 {
 		return nil
@@ -292,7 +305,11 @@ func (s *conn) Write(p []byte) (int, error) {
 		out := s.wr.Seal(s.wbuf[hdrLen:hdrLen], nonce(s.wctr), p[:n], s.wbuf[:hdrLen])
 		s.wctr++
 		end := hdrLen + len(out)
-		if pad := s.padFor(n); pad > 0 {
+		pad := s.padFor(n)
+		if q := int(s.qpad.Swap(0)); q > 0 {
+			pad = min(MaxPad, pad+q) // a keepalive's padding rides on the next record
+		}
+		if pad > 0 {
 			end = s.sealPad(end, pad) // same carrier message as the real frame
 		}
 		s.nframes++

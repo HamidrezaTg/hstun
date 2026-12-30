@@ -130,7 +130,9 @@ func TestShaperHidesTLSHandshakeRecordSizes(t *testing.T) {
 		plainC, shapedC, plainS, shapedS, padded)
 	t.Log(msg)
 	fmt.Println(msg)
-	inner := func(n int) int { return n + seal.FrameOverhead } // a body record without shaping
+	// A body record without shaping: yamux sends the frame header and the body in one
+	// write, so the record is the frame header plus the body plus the seal overhead.
+	inner := func(n int) int { return n + yamuxHdr + seal.FrameOverhead }
 	plainSet := map[int]bool{}
 	for _, n := range append(append([]int{}, innerClient...), innerServer...) {
 		plainSet[inner(n)] = true

@@ -349,6 +349,7 @@ func runProbe(args []string) {
 	idle := fs.Duration("idle", 10*time.Second, "quiet time before one more echo (0 = skip)")
 	bulk := fs.Int("bulk", 4<<20, "bytes moved each way for the speed figure (0 = skip)")
 	udp := fs.Duration("udp", 5*time.Second, "voice-like UDP echo (50 datagrams/s) for this long, rated for calls (0 = skip)")
+	budget := fs.Int("budget", 0, "packet-budget probe: this many small client writes, each answered, then a 128 KB pull, run first (0 = skip; 60 shows a path that cuts a flow after 20-35 client packets)")
 	asJSON := fs.Bool("json", false, "print one JSON object")
 	_ = fs.Parse(args)
 	if *path == "" {
@@ -369,7 +370,7 @@ func runProbe(args []string) {
 	defer stop()
 	res := client.Probe(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), client.ProbeOptions{
 		Carrier: carrierName, Fingerprint: *fp, Fragment: *frag,
-		Idle: *idle, Soak: *soak, BulkDown: *bulk, BulkUp: *bulk, UDP: *udp,
+		Idle: *idle, Soak: *soak, BulkDown: *bulk, BulkUp: *bulk, UDP: *udp, Budget: *budget,
 	})
 	if *asJSON {
 		_ = json.NewEncoder(os.Stdout).Encode(res)
@@ -475,6 +476,13 @@ func printProbe(r client.ProbeResult) {
 	if !r.ExitProbe {
 		fmt.Printf("  the exit does not answer probe streams (older than 0.5.0, or disable_probe); forward stream opens: %v\n", r.ForwardOK)
 		return
+	}
+	if b := r.Budget; b != nil {
+		if b.OK {
+			fmt.Printf("  packet budget: %d writes answered, %d bytes pulled: ok\n", b.Echoed, b.Pulled)
+		} else {
+			fmt.Printf("  packet budget: FAIL after %d of %d writes, %d of %d bytes pulled (%s): the path cuts a flow after a packet budget\n", b.Echoed, b.Writes, b.Pulled, b.Want, b.Err)
+		}
 	}
 	for _, s := range r.Steps {
 		if s.OK {

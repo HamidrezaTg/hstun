@@ -136,3 +136,24 @@ func TestProbeUDPEcho(t *testing.T) {
 	}
 	t.Logf("slow path: calls %s (%s), p50 %.0f ms p95 %.0f ms jitter %.0f ms loss %.1f%%", r.UDP.Calls, r.UDP.Why, r.UDP.P50Ms, r.UDP.P95Ms, r.UDP.JitterMs, r.UDP.LossPct)
 }
+
+// The budget probe spends a flow's client packets before any other step does: a healthy
+// path passes it, and a path that cuts the flow after a few client writes fails it
+// although the handshake (and the first echo steps) get through.
+func TestProbeBudget(t *testing.T) {
+	d := startDirectServer(t, []string{"ws"}, false)
+	po := client.ProbeOptions{Carrier: "ws", Budget: 60, Sizes: []int{1 << 10}}
+	r := runProbe(t, d.clientCfg("ws", 1, d.tunnel, d.certPath), po)
+	if r.Verdict != "ok" || r.Budget == nil || !r.Budget.OK || r.Budget.Echoed != 60 || r.Budget.Pulled != 128<<10 {
+		t.Fatalf("healthy path: %s, %+v", r.Verdict, r.Budget)
+	}
+
+	proxy, _ := testutil.BudgetProxy(t, d.tunnel, 3<<10, 1<<20) // cuts after a few KB of client writes
+	r = runProbe(t, d.clientCfg("ws", 1, proxy, d.certPath), po)
+	if r.Verdict != "unstable" || !r.Connected || r.Budget == nil || r.Budget.OK || r.Budget.Echoed >= 60 {
+		t.Fatalf("capped path: %s, %+v", r.Verdict, r.Budget)
+	}
+	if len(r.Steps) != 0 {
+		t.Errorf("steps ran after the budget probe failed: %+v", r.Steps)
+	}
+}

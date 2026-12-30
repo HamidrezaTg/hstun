@@ -66,6 +66,19 @@ second of 160 bytes through the tunnel to the exit, which sends each one back it
 not have `udp = "on"`, so calls cannot go through it at all). It measures the tunnel, not the exit's own internet path. An exit
 before 0.8 has no echo: the notes say "udp: not supported" and the column shows `no`; an hstun before 0.8 on the entry shows `-`.
 
+The **packet-budget probe** (`hstun probe -budget 60`, off by default) runs first, before any other step: 60 small client writes,
+each waited for (so each leaves as a packet of its own), then a 128 KB pull. Some paths from Iran cut a flow after 20-35 client
+data packets, which the echo ladder, the soak and the race never reach: the handshake and a 1 KB echo pass and a real session
+dies a few seconds later. A path like that fails this step (verdict `unstable`, the line says after how many writes), and the
+other steps are skipped, since a cut flow answers nothing more. Use `hstun probe -budget 60 -carrier ... -json` to compare
+carriers, exits or fingerprints.
+
+How many packets a session spends: since the release after 0.12.1, yamux writes a frame's header and body in one write (it was two records and two
+TCP segments per frame), frames that are already queued leave in the same write, a keepalive's padding rides on the ping's record
+(it was a record of its own), and a pooled `chunk_reuse` connection retires after 12-20 client writes as well as after its byte
+budget. The 3 ms coalescer window of realtime sessions now saves about a third of the records of a voice load instead of two thirds,
+because there is less to save.
+
 ## Allowing calls on an exit
 
 Calls, games and QUIC need UDP to every port, which goes through the SOCKS exit:

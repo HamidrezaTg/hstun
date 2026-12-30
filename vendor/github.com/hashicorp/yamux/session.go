@@ -475,52 +475,65 @@ func (s *Session) send() {
 	}
 }
 
+// sendBatchMax is how much the send loop gathers into one write to the
+// connection (hstun patch 4). A frame's header and body, and the frames that
+// are already queued behind it (window updates, small data), leave in one write,
+// so one TLS record and one TCP segment carry them instead of one each.
+const sendBatchMax = 16 << 10
+
 func (s *Session) sendLoop() error {
 	defer close(s.sendDoneCh)
-	var bodyBuf bytes.Buffer
+	var buf bytes.Buffer
+	var batch []*sendReady
+	// add copies a frame (header, then body) into buf. It copies the body so
+	// that no mutex is held during the write.
+	add := func(ready *sendReady) {
+		if ready.Hdr != nil {
+			buf.Write(ready.Hdr)
+		}
+		ready.mu.Lock()
+		if ready.Body != nil {
+			buf.Write(ready.Body)
+			ready.Body = nil
+		}
+		ready.mu.Unlock()
+		batch = append(batch, ready)
+	}
 	for {
-		bodyBuf.Reset()
+		buf.Reset()
+		batch = batch[:0]
 
 		select {
 		case ready := <-s.sendCh:
-			// Send a header if ready
-			if ready.Hdr != nil {
-				_, err := s.conn.Write(ready.Hdr)
-				if err != nil {
-					s.logger.Printf("[ERR] yamux: Failed to write header: %v", err)
-					asyncSendErr(ready.Err, err)
-					return err
+			add(ready)
+			// Whatever else is already waiting goes out in the same write, in order.
+		more:
+			for buf.Len() < sendBatchMax {
+				select {
+				case r := <-s.sendCh:
+					add(r)
+				default:
+					break more
 				}
 			}
 
-			ready.mu.Lock()
-			if ready.Body != nil {
-				// Copy the body into the buffer to avoid
-				// holding a mutex lock during the write.
-				_, err := bodyBuf.Write(ready.Body)
-				if err != nil {
-					ready.Body = nil
-					ready.mu.Unlock()
-					s.logger.Printf("[ERR] yamux: Failed to copy body into buffer: %v", err)
-					asyncSendErr(ready.Err, err)
-					return err
-				}
-				ready.Body = nil
-			}
-			ready.mu.Unlock()
-
-			if bodyBuf.Len() > 0 {
-				// Send data from a body if given
-				_, err := s.conn.Write(bodyBuf.Bytes())
-				if err != nil {
-					s.logger.Printf("[ERR] yamux: Failed to write body: %v", err)
-					asyncSendErr(ready.Err, err)
+			if buf.Len() > 0 {
+				if _, err := s.conn.Write(buf.Bytes()); err != nil {
+					s.logger.Printf("[ERR] yamux: Failed to write: %v", err)
+					for _, r := range batch {
+						asyncSendErr(r.Err, err)
+					}
 					return err
 				}
 			}
 
 			// No error, successful send
-			asyncSendErr(ready.Err, nil)
+			for _, r := range batch {
+				asyncSendErr(r.Err, nil)
+			}
+			for i := range batch {
+				batch[i] = nil
+			}
 		case <-s.shutdownCh:
 			return nil
 		}

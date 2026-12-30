@@ -226,3 +226,27 @@ func TestChunkReuseFallsBackToHTTP1(t *testing.T) {
 	}
 	t.Logf("chunk over http/1.1: %d requests on %d connections", r.h1.Load(), r.conns.Load())
 }
+
+// A pooled connection is retired by its client write count too: the filter counts packets,
+// and small requests spend them long before the byte budget.
+func TestPooledConnRetiresAfterItsWrites(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	go io.Copy(io.Discard, b)
+	pc := &pconn{maxWrite: 3}
+	c := countConn{Conn: a, p: pc}
+	for i := 0; i < 2; i++ {
+		_, _ = c.Write([]byte("x"))
+	}
+	if !pc.usable() {
+		t.Fatal("retired after 2 of 3 writes")
+	}
+	_, _ = c.Write([]byte("x"))
+	if pc.usable() {
+		t.Fatal("still usable after its 3rd write")
+	}
+	if min, max := reuseWritesMin, reuseWritesMax; min < 8 || max > 24 || min > max {
+		t.Fatalf("write range %d-%d is outside what the filter allows (20-35 packets, handshake included)", min, max)
+	}
+}
