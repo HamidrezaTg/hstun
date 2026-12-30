@@ -48,6 +48,9 @@ const (
 	DefaultWindow = 120 * time.Second
 	// maxReplay caps the hello nonces remembered (they are only added for hellos that verified).
 	maxReplay = 1 << 18
+	// maxReplayPerKey caps the nonces one key may hold at a time (about 34 hellos a second over the 240 s a nonce is
+	// remembered): a valid key holder that floods hellos is refused alone, and the cache stays free for everyone else.
+	maxReplayPerKey = 8192
 )
 
 // v3 labels. Every MAC and every KDF use has its own; Mac3 length-prefixes them.
@@ -67,6 +70,8 @@ var (
 	ErrProtocolTooOld = errors.New("protocol_too_old")
 	// ErrReplay is a hello whose nonce was already seen inside the window.
 	ErrReplay = errors.New("replayed_hello")
+	// ErrKeyBusy is a verified hello from a key that already holds its share of the replay cache.
+	ErrKeyBusy = errors.New("too_many_hellos_for_key")
 )
 
 // SkewError is a hello that verified (the client holds the key) but whose timestamp is
@@ -338,31 +343,59 @@ type serverV3 struct {
 // window before and after its timestamp, so a copy can arrive up to two windows after the
 // first). Nonces are added only for hellos that verified, so a prober cannot fill it.
 type replayCache struct {
-	m map[[NonceLen]byte]time.Time
-	q []replayEntry // oldest first; expiry is monotone because ttl is constant
+	m     map[[NonceLen]byte]time.Time
+	q     []replayEntry  // oldest first; expiry is monotone because ttl is constant
+	owned map[string]int // nonces held per owner (the key that sent the hello)
 }
 
 type replayEntry struct {
-	n   [NonceLen]byte
-	exp time.Time
+	n     [NonceLen]byte
+	exp   time.Time
+	owner string
 }
 
-// add reports false when n is already remembered or the cache is full.
+// replayVerdict is the answer of replayCache.addFor.
+type replayVerdict int
+
+const (
+	replayFresh replayVerdict = iota
+	replayDup                 // the nonce was seen before
+	replayBusy                // the owner holds its share, or the whole cache is full
+)
+
+// add reports false when n is already remembered or the cache is full (no owner).
 func (c *replayCache) add(n [NonceLen]byte, now time.Time, ttl time.Duration) bool {
+	return c.addFor("", n, now, ttl) == replayFresh
+}
+
+// addFor remembers n for owner. An owner may hold maxReplayPerKey nonces; beyond that only that owner is refused.
+func (c *replayCache) addFor(owner string, n [NonceLen]byte, now time.Time, ttl time.Duration) replayVerdict {
 	for len(c.q) > 0 && !now.Before(c.q[0].exp) {
-		delete(c.m, c.q[0].n)
+		e := c.q[0]
+		delete(c.m, e.n)
+		if e.owner != "" {
+			if c.owned[e.owner]--; c.owned[e.owner] <= 0 {
+				delete(c.owned, e.owner)
+			}
+		}
 		c.q = c.q[1:]
 	}
 	if _, dup := c.m[n]; dup {
-		return false
+		return replayDup
 	}
-	if len(c.m) >= maxReplay {
-		return false
+	if len(c.m) >= maxReplay || (owner != "" && c.owned[owner] >= maxReplayPerKey) {
+		return replayBusy
 	}
 	exp := now.Add(ttl)
 	c.m[n] = exp
-	c.q = append(c.q, replayEntry{n, exp})
-	return true
+	c.q = append(c.q, replayEntry{n, exp, owner})
+	if owner != "" {
+		if c.owned == nil {
+			c.owned = map[string]int{}
+		}
+		c.owned[owner]++
+	}
+	return replayFresh
 }
 
 type v3Candidate struct {
@@ -397,10 +430,13 @@ func (a *Acceptor) beginV3(hb []byte) (*ServerState, []byte, error) {
 		}
 	}
 	a.mu.Lock()
-	fresh := a.replay.add(h.NonceC, now, 2*a.window)
+	verdict := a.replay.addFor(name, h.NonceC, now, 2*a.window)
 	a.mu.Unlock()
-	if !fresh {
+	switch verdict {
+	case replayDup:
 		return nil, nil, fmt.Errorf("%w (%s)", ErrReplay, name)
+	case replayBusy:
+		return nil, nil, fmt.Errorf("%w (%s)", ErrKeyBusy, name)
 	}
 	esk, err := newShare()
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -147,7 +148,10 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	}
 	st, chal, err := s.h.Proto.Begin(body)
 	if err != nil {
-		s.h.Fail(ip)
+		// a replayed or over-quota hello came from a key holder (it verified): not a failed guess, so it does not count against the IP
+		if !errors.Is(err, proto.ErrReplay) && !errors.Is(err, proto.ErrKeyBusy) {
+			s.h.Fail(ip)
+		}
 		s.log.Warn("handshake failed", "ip", ip, "carrier", "http", "reason", err.Error())
 		decoy.NotFound(w, r)
 		return

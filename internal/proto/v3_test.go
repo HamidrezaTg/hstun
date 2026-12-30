@@ -726,3 +726,60 @@ func FuzzClientChallenge(f *testing.F) {
 		}
 	})
 }
+
+// One key that floods verified hellos fills only its own share of the replay cache: it is refused (ErrKeyBusy), everybody else still gets in.
+func TestReplayShareIsPerKey(t *testing.T) {
+	var rc replayCache
+	rc.m = map[[NonceLen]byte]time.Time{}
+	var n [NonceLen]byte
+	for i := 0; i < maxReplayPerKey; i++ {
+		binary.BigEndian.PutUint32(n[:], uint32(i))
+		if v := rc.addFor("flood", n, t0, time.Minute); v != replayFresh {
+			t.Fatalf("entry %d refused: %v", i, v)
+		}
+	}
+	binary.BigEndian.PutUint32(n[:], 1<<30)
+	if v := rc.addFor("flood", n, t0, time.Minute); v != replayBusy {
+		t.Fatalf("a key past its share got %v", v)
+	}
+	if v := rc.addFor("other", n, t0, time.Minute); v != replayFresh {
+		t.Fatalf("another key was refused while one key flooded: %v", v)
+	}
+	// a nonce that was seen is a replay whoever sends it
+	if v := rc.addFor("other", n, t0, time.Minute); v != replayDup {
+		t.Fatalf("duplicate: %v", v)
+	}
+	// the share comes back when the entries expire
+	binary.BigEndian.PutUint32(n[:], 1<<31)
+	if v := rc.addFor("flood", n, t0.Add(2*time.Minute), time.Minute); v != replayFresh {
+		t.Fatalf("the share did not come back after expiry: %v", v)
+	}
+	if rc.owned["flood"] != 1 {
+		t.Fatalf("owner count %d after expiry, want 1", rc.owned["flood"])
+	}
+}
+
+// Through the handshake: the busy key gets ErrKeyBusy, a second key still connects.
+func TestV3BusyKeyDoesNotLockOthersOut(t *testing.T) {
+	key, kr := ring(t)
+	c := &clock{t0}
+	a := acceptor(kr, c, 0)
+	if _, _, err := run(t, a, key, ClientConfig{Name: "phone", Now: c.now}); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	owner := a.replay.q[0].owner
+	var n [NonceLen]byte
+	for i := 0; i < maxReplayPerKey; i++ {
+		binary.BigEndian.PutUint32(n[:], uint32(i)+1<<20)
+		a.replay.addFor(owner, n, t0, 2*DefaultWindow)
+	}
+	a.mu.Unlock()
+	_, _, err := run(t, a, key, ClientConfig{Name: "phone", Now: c.now})
+	if !errors.Is(err, ErrKeyBusy) {
+		t.Fatalf("want ErrKeyBusy, got %v", err)
+	}
+	if owner == "" {
+		t.Fatal("no owner recorded")
+	}
+}

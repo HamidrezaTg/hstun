@@ -2,6 +2,7 @@ package mux
 
 import (
 	"encoding/binary"
+	"math"
 	"math/rand/v2"
 	"sync"
 	"sync/atomic"
@@ -119,7 +120,7 @@ func (s *Shaper) scan(b []byte) (first *vpadState, open bool) {
 		typ := s.hdr[1]
 		flags := binary.BigEndian.Uint16(s.hdr[2:4])
 		id := binary.BigEndian.Uint32(s.hdr[4:8])
-		length := int(binary.BigEndian.Uint32(s.hdr[8:12]))
+		length := int(min(binary.BigEndian.Uint32(s.hdr[8:12]), math.MaxInt32)) // a 32-bit int would turn a big length negative
 		if flags&(flagSYN|flagACK) != 0 && len(s.streams) < vpadMaxStreams {
 			s.streams[id] = &vpadState{} // a stream this side opens or accepts
 		}

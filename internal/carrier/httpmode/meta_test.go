@@ -3,6 +3,7 @@ package httpmode
 import (
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"io"
 	"log/slog"
 	"net"
@@ -204,5 +205,26 @@ func TestBrowserHeadersFollowTheProfile(t *testing.T) {
 				t.Errorf("go profile must send only the User-Agent: %v", got)
 			}
 		}
+	}
+}
+
+// A frame length that is huge as an unsigned number is refused as such: int(uint32) is negative on a 32-bit phone, where it would slip
+// past a "> downChunk" check and panic the slice.
+func TestFrameLenRefusesHugeLengths(t *testing.T) {
+	hdr := func(n uint32, payload int) []byte {
+		b := make([]byte, 12+payload)
+		binary.BigEndian.PutUint32(b[8:12], n)
+		return b
+	}
+	for _, n := range []uint32{0xFFFFFFFF, 0x80000000, 0x7FFFFFFF, downChunk + 1} {
+		if _, ok := frameLen(hdr(n, 16)); ok {
+			t.Fatalf("length %#x accepted", n)
+		}
+	}
+	if n, ok := frameLen(hdr(16, 16)); !ok || n != 16 {
+		t.Fatalf("a good frame was refused: %d %v", n, ok)
+	}
+	if _, ok := frameLen(hdr(17, 16)); ok {
+		t.Fatal("a length past the end of the body was accepted")
 	}
 }

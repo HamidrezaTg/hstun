@@ -9,6 +9,8 @@ package usage
 
 import (
 	"bufio"
+	"errors"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
@@ -29,6 +31,9 @@ type Policy struct {
 	ExpiresSet bool
 	// ResetMark is the Unix time of the last "user reset-usage"; usage counted before it is dropped.
 	ResetMark int64
+	// Bad is set when the quota or the expiry column holds something that is not a number: the user is refused (ErrPolicyInvalid) instead
+	// of silently getting no quota and no expiry override, which is what a typo in the file would otherwise mean.
+	Bad bool
 }
 
 // ParseUsers reads users.tsv: id, name, created, expires, mbit, quota bytes,
@@ -65,6 +70,8 @@ func ParseUsers(path string) (map[string]Policy, error) {
 		p := Policy{Name: c[1]}
 		if v, err := strconv.ParseUint(col(5), 10, 63); err == nil {
 			p.Quota = v
+		} else if col(5) != "" {
+			p.Bad = true
 		}
 		switch r := col(6); r {
 		case "daily", "weekly", "monthly":
@@ -76,6 +83,8 @@ func ParseUsers(path string) (map[string]Policy, error) {
 		if s := col(8); s != "" {
 			if v, err := strconv.ParseInt(s, 10, 64); err == nil && v >= 0 {
 				p.Expires, p.ExpiresSet = v, true
+			} else {
+				p.Bad = true
 			}
 		}
 		if v, err := strconv.ParseInt(col(9), 10, 64); err == nil && v > 0 {
@@ -97,7 +106,8 @@ type Policies struct {
 	size  int64
 	last  time.Time
 	// Err is the last read error (nil when the file was read); the previous list stays in use.
-	err error
+	err    error
+	loaded bool // the file was read successfully at least once
 }
 
 // NewPolicies loads path (empty = no policies). A missing file is not an error: no user has a quota until it appears.
@@ -129,7 +139,7 @@ func (p *Policies) reload(force bool) {
 		p.err = err
 		return
 	}
-	p.m, p.mtime, p.size, p.err = m, st.ModTime(), st.Size(), nil
+	p.m, p.mtime, p.size, p.err, p.loaded = m, st.ModTime(), st.Size(), nil, true
 }
 
 // Get returns the policy of a user id (12 hex characters).
@@ -151,6 +161,26 @@ func (p *Policies) All() map[string]Policy {
 		out[k] = v
 	}
 	return out
+}
+
+// Unavailable reports that the file exists but has never been read (for example it is not readable by the service account): quotas and
+// expiry overrides cannot be enforced, so users are refused until it can be read. A file that does not exist yet is not "unavailable":
+// a fresh install has none, and no user has a quota until it appears (the server logs that at start).
+func (p *Policies) Unavailable() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.reload(false)
+	if p.path == "" || p.loaded || p.err == nil || errors.Is(p.err, fs.ErrNotExist) {
+		return nil
+	}
+	return p.err
+}
+
+// Missing reports that a users file is configured and does not exist.
+func (p *Policies) Missing() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.path != "" && !p.loaded && errors.Is(p.err, fs.ErrNotExist)
 }
 
 // Err is why the file could not be read the last time (nil when it could).

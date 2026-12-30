@@ -17,6 +17,13 @@ import (
 // ErrOverQuota is why a user is refused: its data quota for the period is used up.
 var ErrOverQuota = errors.New("user data quota used up")
 
+// ErrPolicyInvalid refuses a user whose users.tsv row has a quota or expiry that is not a number; ErrPolicyUnavailable refuses every
+// user while users_file exists but cannot be read (the quotas could not be enforced).
+var (
+	ErrPolicyInvalid     = errors.New("users file: this user's quota or expiry column is not a number")
+	ErrPolicyUnavailable = errors.New("users file unreadable")
+)
+
 type pair struct{ up, down atomic.Uint64 }
 
 // entry is the counters of one key or user. up and down since the beginning
@@ -189,7 +196,13 @@ func (m *Meter) roll(e *entry, p Policy, ok bool, now time.Time) (start, end tim
 
 // Check refuses a user whose quota is used up (ErrOverQuota). Users without a policy or quota pass.
 func (m *Meter) Check(id string) error {
+	if err := m.pol.Unavailable(); err != nil {
+		return fmt.Errorf("%w: %v", ErrPolicyUnavailable, err)
+	}
 	p, ok := m.pol.Get(id)
+	if ok && p.Bad {
+		return ErrPolicyInvalid
+	}
 	if !ok || p.Quota == 0 {
 		return nil
 	}
@@ -200,6 +213,9 @@ func (m *Meter) Check(id string) error {
 	}
 	return nil
 }
+
+// Policies is the users file the meter enforces.
+func (m *Meter) Policies() *Policies { return m.pol }
 
 // ExpiryOverride returns the expiry users.tsv sets for the user in place of the one inside its key.
 func (m *Meter) ExpiryOverride(id string) (int64, bool) {

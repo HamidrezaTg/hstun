@@ -244,3 +244,32 @@ func sortStrings(s []string) []string {
 	}
 	return s
 }
+
+// GET on the tunnel path without its trailing slash is answered like any unknown URL: the subtree pattern of ServeMux would redirect it,
+// which tells a prober the path is live.
+func TestBareTunnelPathIsNotARedirect(t *testing.T) {
+	e := startServer(t, []string{"ws", "http"})
+	hc := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true}}
+	get := func(method, path string) (int, string, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, "https://"+e.tunnel+path, nil)
+		resp, err := hc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, resp.Header.Get("Location"), string(b)
+	}
+	wantCode, _, wantBody := get("GET", "/definitely-not-here")
+	for _, m := range []string{"GET", "POST", "HEAD"} {
+		code, loc, body := get(m, "/hs/h")
+		if loc != "" || code >= 300 && code < 400 {
+			t.Fatalf("%s /hs/h redirects: %d %q", m, code, loc)
+		}
+		if m == "GET" && (code != wantCode || body != wantBody) {
+			t.Fatalf("GET /hs/h answers %d, an unknown URL answers %d", code, wantCode)
+		}
+	}
+}
