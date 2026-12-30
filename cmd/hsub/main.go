@@ -41,6 +41,7 @@ const usage = `hsub ` + "%s" + `: subscription server for 3x-ui + hstun
   hsub report show NAME [--last N]       raw reports (pretty JSON, logs included)
   hsub report --notify                   send report flags (once per problem per day) to Telegram
   hsub notify set --telegram-token-file F --chat-id N | test | off | status
+  hsub agent init|serve|show-join|rotate-token|inbounds   the node agent (see: hsub agent help)
   hsub asn-update [--url URL]            download the IP-to-ASN table (iptoasn.com) into data_dir
   hsub version
 
@@ -72,6 +73,8 @@ func run(args []string, out, errw io.Writer) error {
 		return cmdReport(args[1:], out)
 	case "notify":
 		return cmdNotify(args[1:], out)
+	case "agent":
+		return cmdAgent(args[1:], out)
 	case "asn-update":
 		return cmdASNUpdate(args[1:], out)
 	case "version", "-v", "--version":

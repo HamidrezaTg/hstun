@@ -15,6 +15,7 @@ ssh-keygen -Y sign -q -f "$tmp/key" -n hsub-release "$rel/SHA256SUMS"
 tarball=$(ls "$rel"/hsub_*.tar.gz)
 
 export HSUB_TEST=1 HSUB_ETC="$tmp/etc" HSUB_BIN_DIR="$tmp/bin" HSUB_SHARE_DIR="$tmp/share" HSUB_SYSTEMD_DIR="$tmp/systemd" HSUB_DATA_DIR="$tmp/data"
+export HSUB_AGENT_ETC="$tmp/agent"
 export HSUB_TARBALL="$tarball" HSUB_TEST_RELEASE_PUBKEY
 HSUB_TEST_RELEASE_PUBKEY=$(cut -d' ' -f1,2 "$tmp/key.pub")
 mkdir -p "$HSUB_SYSTEMD_DIR"
@@ -86,6 +87,23 @@ echo "7. a missing signature is refused when a key is pinned"
 nos="$tmp/nos"; mkdir "$nos"; cp "$rel"/hsub_*.tar.gz "$rel/SHA256SUMS" "$nos/"
 if HSUB_TARBALL="$nos/$(basename "$tarball")" ctl update >"$tmp/out" 2>&1; then fail "unsigned release accepted"; fi
 grep -q 'no SHA256SUMS.sig' "$tmp/out" || fail "no message"
+
+echo "7b. node agent: install, join string, update, uninstall"
+ctl agent install >/dev/null 2>&1 && fail "agent install without --listen"
+ctl agent install --listen 127.0.0.1:18490 --advertise 100.64.0.9:18490 --allow 100.64.0.0/10 >"$tmp/out" 2>&1 || { cat "$tmp/out"; fail "agent install"; }
+grep -q '^hsub-node:' "$tmp/out" || fail "no join string"
+for f in agent.toml token key.pem cert.pem; do [ "$(stat -c %a "$tmp/agent/$f")" = 600 ] || fail "agent $f mode"; done
+grep -q '^allow = \["100.64.0.0/10"\]' "$tmp/agent/agent.toml" || fail "agent allow"
+grep -q "ExecStart=$tmp/bin/hsub agent serve -config $tmp/agent/agent.toml" "$tmp/systemd/hsub-agent.service" || fail "agent unit"
+ctl agent join | grep -q '^hsub-node:' || fail "agent join"
+if ctl agent install --listen 127.0.0.1:18490 >/dev/null 2>&1; then fail "agent install over an existing agent"; fi
+ctl agent rotate-token 2>/dev/null | grep -q '^hsub-node:' || fail "rotate-token"
+ctl agent update >/dev/null 2>&1 || fail "agent update"
+ctl agent uninstall --yes >/dev/null
+[ ! -e "$tmp/systemd/hsub-agent.service" ] && [ -f "$tmp/agent/agent.toml" ] || fail "agent uninstall keeps its files"
+ctl agent uninstall --purge --yes >/dev/null 2>&1 || true
+rm -rf "$tmp/agent"
+ctl install >/dev/null 2>&1 || fail "reinstall after the agent test"
 
 echo "8. uninstall keeps data, --purge removes it"
 ctl uninstall --yes >/dev/null

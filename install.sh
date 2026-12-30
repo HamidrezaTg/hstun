@@ -12,6 +12,9 @@
 #                                 hsub-ctl report --since 24h   (PTunnel diagnostics reports; docs/reports.md)
 #                                 hsub-ctl user set-usage NAME --file -   (usage from hstun-ctl user usage; README)
 #                                 hsub-ctl notify set|test|off|status, report --notify   (Telegram; docs/notify.md)
+#   agent install --listen HOST:PORT [--advertise HOST:PORT] [--allow IP|CIDR]... [--version X.Y.Z]
+#                                 on a host that runs hstun exits: install the node agent and print the join string for the panel
+#   agent update | status | logs [-f] | join | rotate-token | uninstall [--purge] [--yes]
 set -Eeuo pipefail
 pwd >/dev/null 2>&1 || cd / 2>/dev/null || true
 
@@ -30,6 +33,8 @@ SVC_USER="${HSUB_USER:-hsub}"
 UNIT="hsub.service"
 ASN_UNIT="hsub-asn.service"
 ASN_TIMER="hsub-asn.timer"
+AGENT_UNIT="hsub-agent.service"
+AGENT_ETC="${HSUB_AGENT_ETC:-/etc/hsub-agent}"
 DATA_DIR="${HSUB_DATA_DIR:-/var/lib/hsub}" # the unit's StateDirectory=hsub creates /var/lib/hsub
 
 # Release signature (ssh-keygen -Y, namespace hsub-release). The release workflow signs SHA256SUMS into
@@ -372,6 +377,7 @@ cmd_update() {
   "$BIN_DIR/hsub" check -config "$ETC/hsub.toml" >/dev/null || { rollback; die "the new binary rejects the config; the previous one is back"; }
   sysd restart "$UNIT"
   if have_systemd && ! health_ok; then rollback; sysd restart "$UNIT"; die "the new version did not come up; rolled back to $old"; fi
+  if [ -f "$SYSTEMD_DIR/$AGENT_UNIT" ]; then sysd restart "$AGENT_UNIT"; info "restarted the node agent too (same binary)"; fi
   info "updated: $old -> $("$BIN_DIR/hsub" version)"
 }
 
@@ -428,6 +434,132 @@ cmd_uninstall() {
   fi
 }
 
+# ---------- node agent (hsub agent): runs as root on a host with hstun exits, because hstun-ctl edits /etc/hstun* and restarts units ----------
+render_agent_unit() {
+  cat >"$SYSTEMD_DIR/$AGENT_UNIT" <<EOT
+[Unit]
+Description=hsub node agent (hstun exits of this host for the hsub panel)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=$BIN_DIR/hsub agent serve -config $AGENT_ETC/agent.toml
+Restart=always
+RestartSec=3
+LimitNOFILE=4096
+MemoryMax=256M
+TasksMax=256
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+ProtectClock=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+EOT
+}
+
+agent_up() { # the agent answers the decoy 404 on any request without the token
+  local t=0
+  until [ "$t" -ge 10 ]; do
+    if have_systemd && systemctl is-active --quiet "$AGENT_UNIT"; then sleep 1; systemctl is-active --quiet "$AGENT_UNIT" && return 0; fi
+    sleep 1; t=$((t + 1))
+  done
+  return 1
+}
+
+cmd_agent() {
+  local sub=${1:-help}
+  [ $# -eq 0 ] || shift
+  case "$sub" in
+    install)
+      local listen="" adv="" allow=() flags=()
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --listen) listen=${2:?--listen needs HOST:PORT}; shift 2 ;;
+          --advertise) adv=${2:?--advertise needs HOST:PORT}; shift 2 ;;
+          --allow) allow+=("${2:?--allow needs an address or CIDR}"); shift 2 ;;
+          --version) WANT_VERSION=${2:?--version needs a number}; shift 2 ;;
+          *) die "agent install: unknown flag $1" ;;
+        esac
+      done
+      [ -n "$listen" ] || die "agent install: --listen HOST:PORT is required (for example this host's Tailscale address and a free port)"
+      need_root
+      have hstun-ctl || warn "hstun-ctl is not installed on this host: the agent will find no inbounds until hstun is installed"
+      fetch_release
+      install_files
+      [ ! -e "$AGENT_ETC/agent.toml" ] || die "$AGENT_ETC/agent.toml exists: use 'hsub-ctl agent join' to see the join string again, or 'hsub-ctl agent uninstall --purge' first"
+      flags=(--dir "$AGENT_ETC" --listen "$listen")
+      [ -z "$adv" ] || flags+=(--advertise "$adv")
+      local a; for a in "${allow[@]+"${allow[@]}"}"; do flags+=(--allow "$a"); done
+      "$BIN_DIR/hsub" agent init "${flags[@]}"
+      render_agent_unit
+      sysd daemon-reload
+      sysd enable --now "$AGENT_UNIT"
+      if have_systemd; then agent_up || die "the agent did not stay up; see: hsub-ctl agent logs"; fi
+      info "the agent is running on $listen; paste the join string above into the panel"
+      ;;
+    update)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --version) WANT_VERSION=${2:?--version needs a number}; shift 2 ;;
+          *) die "agent update: unknown flag $1" ;;
+        esac
+      done
+      need_root
+      [ -f "$AGENT_ETC/agent.toml" ] || die "the agent is not installed (no $AGENT_ETC/agent.toml)"
+      fetch_release
+      local old; old=$("$BIN_DIR/hsub" version 2>/dev/null || echo unknown)
+      install_files
+      sysd restart "$AGENT_UNIT"
+      if have_systemd && ! agent_up; then rollback; sysd restart "$AGENT_UNIT"; die "the new version did not come up; rolled back to $old"; fi
+      info "agent updated: $old -> $("$BIN_DIR/hsub" version)"
+      ;;
+    status)
+      [ -f "$AGENT_ETC/agent.toml" ] || die "the agent is not installed (no $AGENT_ETC/agent.toml)"
+      info "binary $("$BIN_DIR/hsub" version 2>/dev/null || echo missing)"
+      have_systemd && printf 'service: %s (enabled: %s)\n' "$(systemctl is-active "$AGENT_UNIT" || true)" "$(systemctl is-enabled "$AGENT_UNIT" 2>/dev/null || true)"
+      "$BIN_DIR/hsub" agent inbounds -config "$AGENT_ETC/agent.toml" | sed -n 's/^      "id": /inbound: /p;s/^      "healthy": /  healthy: /p;s/^      "users": /  users: /p'
+      ;;
+    logs)
+      have journalctl || die "journalctl not found"
+      if [ "${1:-}" = "-f" ]; then journalctl -u "$AGENT_UNIT" -f -o cat; else journalctl -u "$AGENT_UNIT" -n 100 --no-pager -o cat; fi
+      ;;
+    join) need_root; "$BIN_DIR/hsub" agent show-join -config "$AGENT_ETC/agent.toml" ;;
+    rotate-token) need_root; "$BIN_DIR/hsub" agent rotate-token -config "$AGENT_ETC/agent.toml"; sysd restart "$AGENT_UNIT" ;;
+    uninstall)
+      local purge=0 yes=0
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --purge) purge=1; shift ;;
+          --yes | -y) yes=1; shift ;;
+          *) die "agent uninstall: unknown flag $1" ;;
+        esac
+      done
+      need_root
+      if [ "$yes" != 1 ]; then
+        [ -t 0 ] || die "not a terminal: pass --yes"
+        local ans; read -r -p "Remove the hsub node agent${purge:+ and its token and certificate}? Users stay on the exits. [y/N] " ans
+        case "$ans" in y | Y | yes) ;; *) info "nothing changed"; return 0 ;; esac
+      fi
+      sysd disable --now "$AGENT_UNIT" >/dev/null 2>&1 || true
+      rm -f "${SYSTEMD_DIR:?}/$AGENT_UNIT"
+      sysd daemon-reload
+      if [ "$purge" = 1 ]; then rm -rf "${AGENT_ETC:?}"; fi
+      # the binary is shared with the panel: keep it when the panel is installed
+      if [ ! -f "$ETC/hsub.toml" ]; then rm -f "$BIN_DIR/hsub" "$BIN_DIR/hsub.prev" "$BIN_DIR/hsub-ctl"; rm -rf "${SHARE_DIR:?}"; fi
+      info "agent removed$([ "$purge" = 1 ] && echo ", with $AGENT_ETC")"
+      ;;
+    help | -h | --help) sed -n '15,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) die "unknown agent command $sub (install, update, status, logs, join, rotate-token, uninstall)" ;;
+  esac
+}
+
 # run the hsub binary as the service user, so users.json stays owned by it
 run_hsub() {
   local bin="$BIN_DIR/hsub"
@@ -453,9 +585,10 @@ main() {
     restart) need_root; sysd restart "$UNIT"; info "restarted" ;;
     reload) need_root; sysd kill -s HUP "$UNIT"; info "sent SIGHUP (users are re-read; the server also polls every few seconds)" ;;
     uninstall) cmd_uninstall "$@" ;;
+    agent) cmd_agent "$@" ;;
     user | sync | check | report | notify | asn-update) run_hsub "$cmd" "$@" ;;
     version) printf 'hsub-ctl %s\n' "$INSTALLER_VERSION" ;;
-    help | -h | --help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' ;;
+    help | -h | --help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown command $cmd (try: hsub-ctl help)" ;;
   esac
 }
