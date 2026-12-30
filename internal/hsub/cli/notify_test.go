@@ -70,7 +70,7 @@ func TestNotifyAndReportFlags(t *testing.T) {
 		t.Fatal(out)
 	}
 	e.hsub("notify", "test")
-	if tg.count() != 1 || !strings.HasPrefix(tg.hits[0], "/bot"+fakeToken+"/sendMessage|-100123|hsub test") {
+	if tg.count() != 1 || !strings.HasPrefix(tg.hits[0], "/bot"+fakeToken+"/sendMessage|-100123|hstun panel test") {
 		t.Fatalf("test message: %v", tg.hits)
 	}
 
