@@ -306,7 +306,9 @@ func parsePaths(s string) []Path {
 	return out
 }
 
-// Users lists the per-user keys of one inbound with their usage.
+// Users lists the per-user keys of one inbound with their usage. When byte counting is on and the usage cannot be read, that is an error:
+// zeros would look like "nobody used anything" and the panel would stop enforcing the quota. When counting is off the users are returned
+// with Usage=false on each.
 func (c *Ctl) Users(ctx context.Context, id string) ([]User, error) {
 	if err := c.check(id); err != nil {
 		return nil, err
@@ -316,38 +318,57 @@ func (c *Ctl) Users(ctx context.Context, id string) ([]User, error) {
 		return nil, err
 	}
 	users := parseUserList(so)
-	// usage is optional: it is off until the first quota
-	if uo, _, err := c.ctl(ctx, id, "user", "usage", "--json"); err == nil {
-		var doc struct {
-			Users []struct {
-				ID         string `json:"id"`
-				Up         int64  `json:"up"`
-				Down       int64  `json:"down"`
-				Quota      int64  `json:"quota"`
-				Reset      string `json:"reset"`
-				PeriodEnd  int64  `json:"period_end"`
-				LastSeen   int64  `json:"last_seen"`
-				Sessions   int    `json:"sessions"`
-				OverQuota  bool   `json:"over_quota"`
-				LifetimeUp int64  `json:"lifetime_up"`
-				LifetimeDn int64  `json:"lifetime_down"`
-			} `json:"users"`
-		}
-		if json.Unmarshal([]byte(uo), &doc) == nil {
-			by := map[string]int{}
-			for i := range users {
-				by[users[i].ID] = i
-			}
-			for _, d := range doc.Users {
-				if i, ok := by[d.ID]; ok {
-					u := &users[i]
-					u.Up, u.Down, u.Quota, u.Reset, u.PeriodEnd = d.Up, d.Down, d.Quota, d.Reset, d.PeriodEnd
-					u.LastSeen, u.Sessions, u.OverQuota, u.LifetimeUp, u.LifetimeDn = d.LastSeen, d.Sessions, d.OverQuota, d.LifetimeUp, d.LifetimeDn
-				}
-			}
+	if !c.countingOn(id) {
+		return users, nil
+	}
+	uo, _, err := c.ctl(ctx, id, "user", "usage", "--json")
+	if err != nil {
+		return nil, fmt.Errorf("usage is on but cannot be read: %w", err)
+	}
+	var doc struct {
+		Users []struct {
+			ID         string `json:"id"`
+			Up         int64  `json:"up"`
+			Down       int64  `json:"down"`
+			Quota      int64  `json:"quota"`
+			Reset      string `json:"reset"`
+			PeriodEnd  int64  `json:"period_end"`
+			LastSeen   int64  `json:"last_seen"`
+			Sessions   int    `json:"sessions"`
+			OverQuota  bool   `json:"over_quota"`
+			LifetimeUp int64  `json:"lifetime_up"`
+			LifetimeDn int64  `json:"lifetime_down"`
+		} `json:"users"`
+	}
+	if err := json.Unmarshal([]byte(uo), &doc); err != nil {
+		return nil, errors.New("usage is on but its output could not be read")
+	}
+	by := map[string]int{}
+	for i := range users {
+		by[users[i].ID] = i
+	}
+	for _, d := range doc.Users {
+		if i, ok := by[d.ID]; ok {
+			u := &users[i]
+			u.Up, u.Down, u.Quota, u.Reset, u.PeriodEnd = d.Up, d.Down, d.Quota, d.Reset, d.PeriodEnd
+			u.LastSeen, u.Sessions, u.OverQuota, u.LifetimeUp, u.LifetimeDn = d.LastSeen, d.Sessions, d.OverQuota, d.LifetimeUp, d.LifetimeDn
+			u.Usage = true
 		}
 	}
 	return users, nil
+}
+
+// countingOn reports whether the instance's server.toml has byte counting (users_file and usage_file).
+func (c *Ctl) countingOn(id string) bool {
+	dirs, err := c.instanceDirs()
+	if err != nil {
+		return false
+	}
+	var st serverToml
+	if _, err := toml.DecodeFile(filepath.Join(dirs[id], "server.toml"), &st); err != nil {
+		return false
+	}
+	return st.Server.UsageFile != "" && st.Server.UsersFile != ""
 }
 
 func parseUserList(s string) []User {

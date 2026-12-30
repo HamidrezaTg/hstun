@@ -176,6 +176,10 @@ func realAgent(t *testing.T, name string, fc *fakeCtl) users.Node {
 	if err := os.WriteFile(filepath.Join(dir, "install.conf"), []byte("ROLE=exit\nMODE=cloudflared\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// byte counting on, as on every exit that has users with quotas
+	if err := os.WriteFile(filepath.Join(dir, "server.toml"), []byte("[server]\nusers_file = \"/x/users.tsv\"\nusage_file = \"/x/usage.json\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	ctl := &agent.Ctl{Etc: etc, CtlBin: "hstun-ctl", Run: fc, CacheTTL: 0}
 	api, err := agent.NewAPI(ctl, quiet(), strings.Repeat("a", 64), nil)
 	if err != nil {

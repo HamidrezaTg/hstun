@@ -40,6 +40,19 @@ type Info struct {
 	Uptime int64  `json:"uptime"`
 }
 
+// maxAnswer is the largest answer read from an agent (4 MiB); maxItems caps every list in one.
+const (
+	maxAnswer = 4 << 20
+	maxItems  = 20000
+)
+
+func tooMany(n int) error {
+	if n > maxItems {
+		return errors.New("the agent's list is too long")
+	}
+	return nil
+}
+
 // ErrNotFound is an inbound, user or path the agent does not know.
 var ErrNotFound = agent.ErrNotFound
 
@@ -82,9 +95,12 @@ func (h *HTTPNode) do(ctx context.Context, method, path string, in, out any) err
 		return fmt.Errorf("agent unreachable: %w", scrub(err))
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
 		return err
+	}
+	if len(b) > maxAnswer {
+		return errors.New("the agent's answer is too large")
 	}
 	if resp.StatusCode != 200 {
 		var e struct {
@@ -131,14 +147,22 @@ func (h *HTTPNode) Inbounds(ctx context.Context) ([]agent.Inbound, error) {
 	var o struct {
 		Inbounds []agent.Inbound `json:"inbounds"`
 	}
-	return o.Inbounds, h.do(ctx, "GET", "/v1/inbounds", nil, &o)
+	err := h.do(ctx, "GET", "/v1/inbounds", nil, &o)
+	if err == nil {
+		err = tooMany(len(o.Inbounds))
+	}
+	return o.Inbounds, err
 }
 
 func (h *HTTPNode) Users(ctx context.Context, in string) ([]agent.User, error) {
 	var o struct {
 		Users []agent.User `json:"users"`
 	}
-	return o.Users, h.do(ctx, "GET", "/v1/inbounds/"+esc(in)+"/users", nil, &o)
+	err := h.do(ctx, "GET", "/v1/inbounds/"+esc(in)+"/users", nil, &o)
+	if err == nil {
+		err = tooMany(len(o.Users))
+	}
+	return o.Users, err
 }
 
 func (h *HTTPNode) AddUser(ctx context.Context, in string, n agent.NewUser) (agent.User, error) {
@@ -194,7 +218,11 @@ func (h *HTTPNode) Sessions(ctx context.Context, in string) ([]agent.Session, er
 	var o struct {
 		Sessions []agent.Session `json:"sessions"`
 	}
-	return o.Sessions, h.do(ctx, "GET", "/v1/inbounds/"+esc(in)+"/sessions", nil, &o)
+	err := h.do(ctx, "GET", "/v1/inbounds/"+esc(in)+"/sessions", nil, &o)
+	if err == nil {
+		err = tooMany(len(o.Sessions))
+	}
+	return o.Sessions, err
 }
 
 // ParseNodeJoin turns a join string into a Node of the users file (name given by the operator).

@@ -21,6 +21,7 @@ func SetAttach(f *users.File, u *users.User, want []users.Attach, now int64) {
 			continue
 		}
 		seen[k] = true
+		f.DropRevoke(w.Node, w.Inbound, users.KeyName(u.Name))
 		n := users.Attach{Node: w.Node, Inbound: w.Inbound, Paths: append([]string(nil), w.Paths...)}
 		for _, old := range u.Attach {
 			if old.Same(w) {

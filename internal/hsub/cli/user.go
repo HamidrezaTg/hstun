@@ -380,6 +380,9 @@ func cmdUser(args []string, out io.Writer) error {
 			if f.Find(name) != nil {
 				return fmt.Errorf("user %s exists", name)
 			}
+			for _, a := range u.Attach {
+				f.DropRevoke(a.Node, a.Inbound, users.KeyName(name))
+			}
 			f.Users = append(f.Users, u)
 			return nil
 		}); err != nil {
@@ -414,8 +417,13 @@ func cmdUser(args []string, out io.Writer) error {
 			}
 			specs = append(specs, a)
 		}
-		if err := mutate(path, name, func(x *users.User) error {
+		if err := users.Update(path, func(f *users.File) error {
+			x := f.Find(name)
+			if x == nil {
+				return fmt.Errorf("no user %s", name)
+			}
 			for _, a := range specs {
+				f.DropRevoke(a.Node, a.Inbound, users.KeyName(name)) // attached again: the key stays
 				done := false
 				for i := range x.Attach {
 					if x.Attach[i].Same(a) {

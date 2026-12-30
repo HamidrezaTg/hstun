@@ -305,6 +305,17 @@ func (f *File) AddRevoke(node, inbound, name string, now int64) {
 	f.Revoke = append(f.Revoke, Revoke{Node: node, Inbound: inbound, Name: name, Since: now})
 }
 
+// DropRevoke removes a queued revocation (an inbound that is attached again keeps its key).
+func (f *File) DropRevoke(node, inbound, name string) {
+	keep := f.Revoke[:0]
+	for _, r := range f.Revoke {
+		if !(r.Node == node && r.Inbound == inbound && r.Name == name) {
+			keep = append(keep, r)
+		}
+	}
+	f.Revoke = keep
+}
+
 // UsedBytes is what the user used in the current period over all attached inbounds.
 func (u *User) UsedBytes() (up, down int64) {
 	for _, a := range u.Attach {

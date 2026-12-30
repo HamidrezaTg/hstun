@@ -14,6 +14,7 @@ import (
 
 // fakeNode is an in-memory agent: the same rules as the real one, as far as the reconciler depends on them.
 type fakeNode struct {
+	onUsers  func() // called when the panel reads the users of an inbound, after the data was taken
 	mu       sync.Mutex
 	down     error
 	inbounds map[string]*fakeInbound
@@ -22,8 +23,11 @@ type fakeNode struct {
 }
 
 type fakeInbound struct {
-	users []agent.User
-	paths []agent.Path
+	users      []agent.User
+	paths      []agent.Path
+	noCounting bool   // byte counting is off on this exit
+	onUsers    func() // called when the panel reads the users (to change the file in the middle of a pass)
+	usageErr   error  // the users of this inbound cannot be read
 }
 
 func newFakeNode(inbounds ...string) *fakeNode {
@@ -71,7 +75,7 @@ func (n *fakeNode) Inbounds(context.Context) ([]agent.Inbound, error) {
 	}
 	var out []agent.Inbound
 	for id, i := range n.inbounds {
-		out = append(out, agent.Inbound{ID: id, Role: "exit", Healthy: true, Paths: i.paths})
+		out = append(out, agent.Inbound{ID: id, Role: "exit", Healthy: true, Paths: i.paths, Counting: !i.noCounting})
 	}
 	return out, nil
 }
@@ -83,7 +87,20 @@ func (n *fakeNode) Users(_ context.Context, id string) ([]agent.User, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append([]agent.User(nil), i.users...), nil
+	if i.usageErr != nil {
+		return nil, i.usageErr
+	}
+	out := append([]agent.User(nil), i.users...)
+	for j := range out {
+		out[j].Usage = !i.noCounting
+	}
+	if n.onUsers != nil {
+		hook := n.onUsers
+		n.mu.Unlock()
+		hook()
+		n.mu.Lock()
+	}
+	return out, nil
 }
 
 func (n *fakeNode) AddUser(_ context.Context, id string, nu agent.NewUser) (agent.User, error) {
@@ -223,4 +240,11 @@ func agentNew(name, exp string) agent.NewUser { return agent.NewUser{Name: name,
 
 func agentPatch(q *int64, reset *string) agent.UserPatch {
 	return agent.UserPatch{Quota: q, Reset: reset}
+}
+
+func (n *fakeNode) keyID(id, name string) string {
+	if k := n.key(id, name); k != nil {
+		return k.ID
+	}
+	return ""
 }

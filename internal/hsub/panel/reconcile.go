@@ -2,6 +2,8 @@ package panel
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -30,9 +32,10 @@ type Reconciler struct {
 	Interval time.Duration
 
 	kick    chan struct{}
-	clients map[string]NodeAPI // by address, token and pin: one HTTP client (and its connection) per node, not one per pass
-	cmu     sync.Mutex         // guards clients
-	mu      sync.Mutex         // one tick at a time
+	counted map[string]time.Time // inbounds where a pass tried to turn byte counting on (at most once an hour each)
+	clients map[string]NodeAPI   // by address, token and pin: one HTTP client (and its connection) per node, not one per pass
+	cmu     sync.Mutex           // guards clients
+	mu      sync.Mutex           // one tick at a time
 	own     atomic.Pointer[users.Stamp]
 	snap    atomic.Pointer[[]NodeState]
 }
@@ -121,6 +124,7 @@ type view struct {
 	ibs      []agent.Inbound
 	inbounds map[string]agent.Inbound
 	users    map[string][]agent.User
+	inErr    map[string]error // an inbound whose users could not be read (the others of the node are fine)
 }
 
 // result is what one user's pass decided, to be merged into the file.
@@ -130,7 +134,8 @@ type result struct {
 	over      bool
 	nextReset int64
 	oldNext   int64
-	resetSpec string // Reset of the user when the pass began; a changed schedule is not overwritten
+	resetSpec string          // Reset of the user when the pass began; a changed schedule is not overwritten
+	origNeed  map[string]bool // NeedReset of each attachment when the pass began: a request made during the pass is kept
 }
 
 // Tick runs one pass.
@@ -175,14 +180,25 @@ func (r *Reconciler) Tick(ctx context.Context) error {
 		results = append(results, r.syncUser(ctx, &f.Users[i], views, now))
 	}
 	var done []users.Revoke
+	wanted := map[string]bool{} // node/inbound/key name that a user has attached right now
+	for _, u := range f.Users {
+		for _, a := range u.Attach {
+			wanted[a.Node+"/"+a.Inbound+"/"+users.KeyName(u.Name)] = true
+		}
+	}
 	for _, rv := range f.Revoke {
-		v := views[rv.Node]
-		if v == nil || f.FindNode(rv.Node) == nil || !f.FindNode(rv.Node).Enabled {
+		n := f.FindNode(rv.Node)
+		if n == nil {
 			done = append(done, rv) // the node is gone: nothing left to revoke
 			continue
 		}
-		if v.err != nil {
+		if wanted[rv.Node+"/"+rv.Inbound+"/"+rv.Name] {
+			done = append(done, rv) // attached again since: the key must stay
 			continue
+		}
+		v := views[rv.Node]
+		if !n.Enabled || v == nil || v.err != nil {
+			continue // a disabled or unreachable node keeps its revocations until it can do them
 		}
 		err := v.api.Revoke(ctx, rv.Inbound, rv.Name)
 		if err == nil || errors.Is(err, ErrNotFound) {
@@ -233,7 +249,7 @@ func (r *Reconciler) fetch(ctx context.Context, f *users.File, need map[string]m
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			v := &view{api: api, inbounds: map[string]agent.Inbound{}, users: map[string][]agent.User{}}
+			v := &view{api: api, inbounds: map[string]agent.Inbound{}, users: map[string][]agent.User{}, inErr: map[string]error{}}
 			cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 			defer cancel()
 			ibs, err := v.api.Inbounds(cctx)
@@ -253,10 +269,14 @@ func (r *Reconciler) fetch(ctx context.Context, f *users.File, need map[string]m
 					}
 					us, err := v.api.Users(cctx, in)
 					if err != nil {
-						v.err = err
-						break
+						if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+							v.err = err // the whole node is too slow: nothing else is read
+							break
+						}
+						v.inErr[in] = err
+						continue
 					}
-					v.users[in] = us
+					v.users[in] = sanitizeUsers(us)
 				}
 			}
 			mu.Lock()
@@ -280,6 +300,54 @@ func (r *Reconciler) api(n users.Node) NodeAPI {
 	a := r.NewNode(n)
 	r.clients[k] = a
 	return a
+}
+
+// mayTurnCountingOn is true at most once an hour for an inbound: turning counting on restarts the exit, which must not repeat every pass.
+func (r *Reconciler) mayTurnCountingOn(key string, now time.Time) bool {
+	if r.counted == nil {
+		r.counted = map[string]time.Time{}
+	}
+	if t, ok := r.counted[key]; ok && now.Sub(t) < time.Hour {
+		return false
+	}
+	r.counted[key] = now
+	return true
+}
+
+// maxBytes bounds a counter an agent reports (a petabyte): anything above is a bug or a lie.
+const maxBytes = int64(1) << 50
+
+func clamp(n int64) int64 {
+	if n < 0 {
+		return 0
+	}
+	if n > maxBytes {
+		return maxBytes
+	}
+	return n
+}
+
+// sanitizeUsers keeps what an agent says about usage inside sane bounds, so one wrong node cannot cut or free a user on every other node.
+func sanitizeUsers(us []agent.User) []agent.User {
+	for i := range us {
+		u := &us[i]
+		u.Up, u.Down, u.Quota = clamp(u.Up), clamp(u.Down), clamp(u.Quota)
+		u.LifetimeUp, u.LifetimeDn = clamp(u.LifetimeUp), clamp(u.LifetimeDn)
+		if u.Sessions < 0 {
+			u.Sessions = 0
+		}
+	}
+	return us
+}
+
+// pathsSig is a short signature of the paths of an inbound: cached lines are fetched again when it changes.
+func pathsSig(ps []agent.Path) string {
+	var b strings.Builder
+	for _, p := range ps {
+		fmt.Fprintf(&b, "%s,%s,%s,%s,%s,%s;", p.ID, p.Address, p.TLS, strings.Join(p.Carriers, "+"), strings.Join(p.Edges, "+"), p.Label)
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:6])
 }
 
 func activeKey(us []agent.User, name string) *agent.User {
@@ -342,6 +410,11 @@ func (r *Reconciler) syncUser(ctx context.Context, u *users.User, views map[stri
 
 	// pass 1: read the keys, apply resets
 	keys := make([]*agent.User, len(res.attach))
+	unknown := make([]bool, len(res.attach))
+	res.origNeed = map[string]bool{}
+	for _, a := range u.Attach {
+		res.origNeed[a.Node+"/"+a.Inbound] = a.NeedReset
+	}
 	for i := range res.attach {
 		a := &res.attach[i]
 		v := views[a.Node]
@@ -355,6 +428,10 @@ func (r *Reconciler) syncUser(ctx context.Context, u *users.User, views map[stri
 		}
 		if _, ok := v.inbounds[a.Inbound]; !ok {
 			a.State, a.Err = "error", "the inbound is not on this node"
+			continue
+		}
+		if err := v.inErr[a.Inbound]; err != nil {
+			a.State, a.Err = "error", trim(err.Error()) // the numbers of the last good read stay
 			continue
 		}
 		k := activeKey(v.users[a.Inbound], key)
@@ -374,14 +451,22 @@ func (r *Reconciler) syncUser(ctx context.Context, u *users.User, views map[stri
 		keys[i] = k
 		a.Seen = now.Unix()
 		if k != nil {
-			a.KeyID, a.Up, a.Down, a.LifeUp, a.LifeDown, a.Online, a.LastSeen = k.ID, k.Up, k.Down, k.LifetimeUp, k.LifetimeDn, k.Sessions, k.LastSeen
+			a.KeyID, a.LifeUp, a.LifeDown, a.Online, a.LastSeen = k.ID, k.LifetimeUp, k.LifetimeDn, k.Sessions, k.LastSeen
+			if k.Usage {
+				a.Up, a.Down = k.Up, k.Down
+			} else {
+				unknown[i] = true // not in the exit's counters: the numbers stay as they were, zeros would read as "unused"
+			}
 		} else {
 			a.KeyID, a.Up, a.Down, a.Online = "", 0, 0, 0
 		}
 	}
 	var used int64
 	for _, a := range res.attach {
-		used += a.Up + a.Down
+		if a.NeedReset {
+			continue // its counters are about to be zeroed (its node was not reachable): do not let stale numbers hold the user cut
+		}
+		used += clamp(a.Up) + clamp(a.Down)
 	}
 	over := u.Total > 0 && used >= u.Total
 	res.over = over
@@ -395,8 +480,8 @@ func (r *Reconciler) syncUser(ctx context.Context, u *users.User, views map[stri
 		if v == nil || v.err != nil {
 			continue
 		}
-		if _, ok := v.inbounds[a.Inbound]; !ok {
-			continue
+		if _, ok := v.inbounds[a.Inbound]; !ok || v.inErr[a.Inbound] != nil {
+			continue // pass 1 already marked it; nothing is changed on an inbound that could not be read
 		}
 		k := keys[i]
 		a.Err = ""
@@ -435,13 +520,26 @@ func (r *Reconciler) syncUser(ctx context.Context, u *users.User, views map[stri
 				continue
 			}
 		}
+		if u.Total > 0 && (unknown[i] || !v.inbounds[a.Inbound].Counting) {
+			a.Err = "byte counting is off on this exit: the total quota cannot be enforced there"
+			if !cut && !v.inbounds[a.Inbound].Counting && r.mayTurnCountingOn(a.Node+"/"+a.Inbound, now) {
+				// `user set` on an active key turns counting on (the exit restarts once, clients reconnect by themselves)
+				none, zero := "none", int64(0)
+				if _, err := v.api.PatchUser(ctx, a.Inbound, key, agent.UserPatch{Quota: &zero, Reset: &none}); err != nil {
+					a.Err = trim("turning byte counting on: " + err.Error())
+				} else {
+					r.Log.Info("byte counting turned on", "node", a.Node, "inbound", a.Inbound)
+					a.Err = "byte counting was just turned on on this exit"
+				}
+			}
+		}
 		a.State = "ok"
 		if cut {
 			a.State = "cut"
 		}
 		// share lines
 		lab := label(u, *a)
-		wantFor := a.KeyID + "|" + strings.Join(a.Paths, ",") + "|" + lab
+		wantFor := a.KeyID + "|" + strings.Join(a.Paths, ",") + "|" + lab + "|" + pathsSig(v.inbounds[a.Inbound].Paths)
 		if a.LinesFor != wantFor || len(a.Lines) == 0 || now.Sub(time.Unix(a.LinesAt, 0)) > linesMaxAge {
 			ls, err := v.api.Lines(ctx, a.Inbound, key, a.Paths, lab)
 			if err != nil {
@@ -489,7 +587,16 @@ func (r *Reconciler) store(f0 *users.File, results []result, done []users.Revoke
 					n := *cur
 					n.KeyID, n.Lines, n.LinesAt, n.LinesFor = ra.KeyID, ra.Lines, ra.LinesAt, ra.LinesFor
 					n.State, n.Err, n.Up, n.Down, n.LifeUp, n.LifeDown = ra.State, ra.Err, ra.Up, ra.Down, ra.LifeUp, ra.LifeDown
-					n.Online, n.LastSeen, n.NeedReset = ra.Online, ra.LastSeen, ra.NeedReset
+					n.Online, n.LastSeen = ra.Online, ra.LastSeen
+					// a reset asked for during the pass stays asked for; this pass clears or sets only what it did itself
+					orig := res.origNeed[ra.Node+"/"+ra.Inbound]
+					n.NeedReset = cur.NeedReset
+					if orig && !ra.NeedReset {
+						n.NeedReset = false
+					}
+					if !orig && ra.NeedReset {
+						n.NeedReset = true
+					}
 					n.Seen = cur.Seen
 					if !reflect.DeepEqual(n, *cur) || now.Unix()-cur.Seen > 600 {
 						n.Seen = ra.Seen
