@@ -178,6 +178,10 @@ type ClientSection struct {
 	ChunkConnRequests   string `toml:"chunk_conn_requests"`
 	ChunkConnAge        string `toml:"chunk_conn_age"`
 	ChunkNewConnsPerSec *int   `toml:"chunk_new_conns_per_sec"`
+	// SetupHold ("3ms" by default, "0s" = off): how long the first writes of a new
+	// connection may wait for the next ones, so that a session's setup uses fewer
+	// packets (the filter on some paths counts client packets per flow).
+	SetupHold string `toml:"setup_hold"`
 	// ChunkReuseGap is the longest random idle gap before a kept connection's
 	// next request (0 = 30 ms, negative = none); not a config key, set by tests and benchmarks.
 	ChunkReuseGap time.Duration `toml:"-"`
@@ -526,6 +530,7 @@ func DefaultClient() *ClientFile {
 	f.Client.TLSVerify = "system"
 	f.Client.TLSFingerprint = "chrome"
 	f.Client.Ping = "25s"
+	f.Client.SetupHold = "3ms"
 	f.Client.IdleTimeout = "10m"
 	f.Client.DrainTimeout = "10s"
 	f.Client.Padding = "light"
@@ -618,6 +623,13 @@ func (f *ClientFile) validate() error {
 	}
 	if _, err := ParseDurRange(c.ChunkConnAge, 2*time.Second, 5*time.Minute); err != nil {
 		return fmt.Errorf("client: chunk_conn_age: %w", err)
+	}
+	hold := c.SetupHold
+	if hold == "" {
+		hold = "3ms"
+	}
+	if d, err := time.ParseDuration(hold); err != nil || d < 0 || d > 50*time.Millisecond {
+		return fmt.Errorf("client: setup_hold must be a duration from 0s to 50ms, got %q", c.SetupHold)
 	}
 	if n := c.ChunkNewConnsPerSec; n != nil && (*n < 0 || *n > 1000) {
 		return errors.New("client: chunk_new_conns_per_sec must be 0 (no cap) or 1..1000")
