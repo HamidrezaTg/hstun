@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -264,5 +265,70 @@ func TestExpiryOverride(t *testing.T) {
 	}
 	if _, ok := m.ExpiryOverride("ffffffffffff"); ok {
 		t.Fatal("no override expected")
+	}
+}
+
+// A quota or expiry column that is not a number refuses the user; it must not read as "no quota, no expiry override".
+func TestBadPolicyColumnRefusesTheUser(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "users.tsv")
+	rows := "aaaaaaaaaaaa\tgood\t2026-01-01\t0\t0\t1000\n" +
+		"bbbbbbbbbbbb\ttypo-quota\t2026-01-01\t0\t0\t10GB\n" +
+		"cccccccccccc\ttypo-expiry\t2026-01-01\t0\t0\t-\t-\t-\ttomorrow\n"
+	if err := os.WriteFile(path, []byte(rows), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(NewPolicies(path), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Check("aaaaaaaaaaaa"); err != nil {
+		t.Fatalf("a good row: %v", err)
+	}
+	for _, id := range []string{"bbbbbbbbbbbb", "cccccccccccc"} {
+		if err := m.Check(id); !errors.Is(err, ErrPolicyInvalid) {
+			t.Fatalf("%s: want ErrPolicyInvalid, got %v", id, err)
+		}
+	}
+}
+
+// A users file that exists but cannot be read refuses users (the quotas could not be enforced); a file that does not exist yet does not.
+func TestUnreadablePolicyFileFailsClosed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "users.tsv")
+	if err := os.WriteFile(path, []byte("aaaaaaaaaaaa\tgood\t2026-01-01\t0\t0\t1000\n"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	pol := NewPolicies(path)
+	m, _ := New(pol, "")
+	if err := m.Check("aaaaaaaaaaaa"); !errors.Is(err, ErrPolicyUnavailable) {
+		t.Fatalf("want ErrPolicyUnavailable, got %v", err)
+	}
+	missing := NewPolicies(filepath.Join(dir, "none.tsv"))
+	if !missing.Missing() {
+		t.Fatal("a configured file that does not exist must be reported")
+	}
+	m2, _ := New(missing, "")
+	if err := m2.Check("aaaaaaaaaaaa"); err != nil {
+		t.Fatalf("a file that does not exist yet must not refuse users: %v", err)
+	}
+	// once it was read, a later read error keeps the last good list
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pol2 := NewPolicies(path)
+	m3, _ := New(pol2, "")
+	if err := m3.Check("aaaaaaaaaaaa"); err != nil {
+		t.Fatalf("a readable file: %v", err)
+	}
+	_ = os.Chmod(path, 0o000)
+	pol2.mu.Lock()
+	pol2.last = time.Time{}
+	pol2.mu.Unlock()
+	if err := m3.Check("aaaaaaaaaaaa"); err != nil {
+		t.Fatalf("the last good list must stay in use: %v", err)
 	}
 }

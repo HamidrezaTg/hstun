@@ -32,6 +32,7 @@ const clockSlack = 20 * time.Second
 type exitMemo struct {
 	mu     sync.Mutex
 	legacy bool          // the exit answered v2 only
+	v3ok   bool          // the exit completed a v3 handshake in this process: it is never taken for a v2 exit afterwards
 	skew   time.Duration // added to the local clock for hello timestamps
 }
 
@@ -40,6 +41,18 @@ var memos sync.Map // exit address -> *exitMemo
 func (c *Client) memo() *exitMemo {
 	m, _ := memos.LoadOrStore(c.cfg.Client.Server+"|"+c.cfg.Client.HTTPPath+"|"+c.cfg.Client.WSPath, &exitMemo{})
 	return m.(*exitMemo)
+}
+
+func (m *exitMemo) spokeV3() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.v3ok
+}
+
+func (m *exitMemo) markV3() {
+	m.mu.Lock()
+	m.v3ok = true
+	m.mu.Unlock()
 }
 
 func (m *exitMemo) state() (legacy bool, skew time.Duration) {
@@ -94,6 +107,19 @@ func oldExitAnswer(err error) bool {
 	return errors.As(err, &na) && na.Clean()
 }
 
+// refuseV2Fallback is the error that ends a dial which would otherwise retry with a v2 hello, or nil when v2 may be tried. An exit that has
+// already completed a v3 handshake in this process does not turn into a v2 exit: whoever sits between this device and the exit could make
+// it look like one (a dropped or reset hello) to force a handshake without forward secrecy.
+func refuseV2Fallback(m *exitMemo, minP int, v3err error) error {
+	if m.spokeV3() {
+		return fmt.Errorf("the exit spoke protocol 3 before and now does not answer a v3 hello: not falling back to protocol 2 (restart the app if the exit was really downgraded): %w", v3err)
+	}
+	if minP >= proto.HelloV3 {
+		return fmt.Errorf("the exit did not answer a protocol 3 hello and min_protocol = 3 forbids falling back to protocol 2 (an exit older than 0.10, a wrong key, or a device clock that is off): %w", v3err)
+	}
+	return nil
+}
+
 // dialCarrierOnce opens one carrier session with the handshake version negotiation above.
 func (c *Client) dialCarrierOnce(ctx context.Context, name string) (seal.Conn, net.Conn, int, error) {
 	m := c.memo()
@@ -107,6 +133,9 @@ func (c *Client) dialCarrierOnce(ctx context.Context, name string) (seal.Conn, n
 	}
 	tap := &dateTap{clock: c.localNow}
 	s, raw, v, err := c.dialVersion(ctx, name, proto.HelloV3, skew, tap)
+	if err == nil {
+		m.markV3()
+	}
 	if err == nil || !oldExitAnswer(err) {
 		return s, raw, v, err
 	}
@@ -120,14 +149,17 @@ func (c *Client) dialCarrierOnce(ctx context.Context, name string) (seal.Conn, n
 			m.skew = d
 			m.mu.Unlock()
 			s, raw, v, err = c.dialVersion(ctx, name, proto.HelloV3, d, tap)
+			if err == nil {
+				m.markV3()
+			}
 			if err == nil || !oldExitAnswer(err) {
 				return s, raw, v, err
 			}
 			v3err = err
 		}
 	}
-	if minP >= proto.HelloV3 {
-		return nil, nil, 0, fmt.Errorf("the exit did not answer a protocol 3 hello and min_protocol = 3 forbids falling back to protocol 2 (an exit older than 0.10, a wrong key, or a device clock that is off): %w", v3err)
+	if err := refuseV2Fallback(m, minP, v3err); err != nil {
+		return nil, nil, 0, err
 	}
 	s, raw, v, err = c.dialVersion(ctx, name, proto.HelloV2, 0, nil)
 	if err != nil {

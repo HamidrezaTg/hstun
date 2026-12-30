@@ -248,6 +248,9 @@ lines` still derives the same key.
 
 `users.tsv` columns (tab separated, `-` = unset; the first five are unchanged and old files keep working): id, name, created, expires
 (of the key), mbit, quota bytes, reset period, anchor date, expiry override (Unix seconds, 0 = never), usage reset mark (Unix seconds).
+A quota or expiry-override column that is not a number refuses that user (the log says why) instead of reading as "no quota"; a
+`users_file` that exists but cannot be read refuses every user key until it can (after it has been read once, a later read error keeps
+the last good list); a `users_file` that does not exist yet is logged at start and enforces nothing until it appears.
 
 The admin listener (loopback, `admin_listen`) has `GET /usage` next to `/stats`:
 

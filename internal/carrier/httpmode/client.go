@@ -781,14 +781,25 @@ func (c *clientConn) pollOnce(fresh bool) (status int, reuse int, err error) {
 	c.passed(carrier.Down, len(body) >= full(c.curDown()), reused.Load())
 	for len(body) >= 12 {
 		seq := binary.BigEndian.Uint64(body[:8])
-		n := int(binary.BigEndian.Uint32(body[8:12]))
-		if n > downChunk || 12+n > len(body) {
+		n, ok := frameLen(body)
+		if !ok {
 			return 0, 0, errors.New("malformed downstream frame")
 		}
 		c.deliver(seq, body[12:12+n])
 		body = body[12+n:]
 	}
 	return resp.StatusCode, reuse, nil
+}
+
+// frameLen is the payload length of the downstream frame at the start of body (a 12-byte header: seq, length), and false when it is
+// larger than a chunk or than what is left. It compares as uint64: int(uint32) is negative on a 32-bit phone, where a hostile length
+// would slip past the bound and panic the slice.
+func frameLen(body []byte) (int, bool) {
+	n := uint64(binary.BigEndian.Uint32(body[8:12]))
+	if n > downChunk || 12+n > uint64(len(body)) {
+		return 0, false
+	}
+	return int(n), true
 }
 
 // failed records a failed request in direction d. On a reused connection

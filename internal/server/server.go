@@ -127,6 +127,11 @@ func New(cfg *config.ServerFile, logger *slog.Logger) (*Server, error) {
 	if merr != nil {
 		logger.Error("usage_file: starting the byte counters again", "err", merr)
 	}
+	if cfg.Server.UsersFile != "" {
+		if pol := meter.Policies(); pol.Missing() {
+			logger.Error("users_file does not exist: quotas and expiry overrides are not enforced until it does", "users_file", cfg.Server.UsersFile)
+		}
+	}
 	if kr.Users != nil {
 		kr.Users.Check = meter.Check
 		kr.Users.Expiry = meter.ExpiryOverride
@@ -322,6 +327,11 @@ func (s *Server) Serve(ctx context.Context) error {
 		return fmt.Errorf("decoy: %w", err)
 	}
 	mux.Handle("/", site)
+	if s.hasCarrier("http") {
+		// The subtree pattern HTTPPath+"/" makes ServeMux answer a request for HTTPPath itself with a redirect, which tells a prober
+		// the path is live. The exact path goes to the site like any unknown URL.
+		mux.Handle(s.cfg.Server.HTTPPath, site)
+	}
 	srv := &http.Server{
 		// every NotFound below (rejected tunnel requests too) answers with the site's own 404 page
 		Handler:           site.Wrap(mux),
@@ -541,7 +551,9 @@ func (s *Server) onWS(c net.Conn, r *http.Request) {
 	res, err := s.acc.Handshake(c)
 	if err != nil {
 		s.hsFail.Add(1)
-		s.fail.fail(ip)
+		if !errors.Is(err, proto.ErrReplay) && !errors.Is(err, proto.ErrKeyBusy) { // from a verified key holder: not a failed guess
+			s.fail.fail(ip)
+		}
 		s.log.Warn("handshake failed", "ip", ip, "carrier", "ws", "reason", err.Error())
 		time.Sleep(proto.RejectDelay())
 		_ = c.Close()

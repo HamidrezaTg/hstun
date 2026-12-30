@@ -115,8 +115,14 @@ func (e *Entry) serveForward(ctx context.Context, name string, l net.Listener) {
 		if err != nil {
 			return
 		}
+		release, ok := e.acquire(c)
+		if !ok {
+			_ = c.Close()
+			continue
+		}
 		netx.Tune(c)
 		go func() {
+			defer release()
 			sctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 			st, _, err := e.Hub.OpenStream(sctx, proto.OpenHeader{Kind: proto.KindForward, Payload: name})
 			cancel()
@@ -137,8 +143,14 @@ func (e *Entry) serveSocks(ctx context.Context, l net.Listener) {
 		if err != nil {
 			return
 		}
+		release, ok := e.acquire(c)
+		if !ok {
+			_ = c.Close()
+			continue
+		}
 		netx.Tune(c)
 		go func() {
+			defer release()
 			_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 			cmd, addr, err := socks5.ReadCommandAuth(c, e.socksAuth())
 			if err != nil {
@@ -171,6 +183,15 @@ func (e *Entry) serveSocks(ctx context.Context, l net.Listener) {
 			netx.Pipe(c, st, e.idle)
 		}()
 	}
+}
+
+// acquire takes a slot of the per-source cap (forward_max_conns_per_ip). A source on this machine is never capped: a local client talking to
+// its own listener has no other source to tell apart.
+func (e *Entry) acquire(c net.Conn) (func(), bool) {
+	if a, ok := c.RemoteAddr().(*net.TCPAddr); ok && a.IP.IsLoopback() {
+		return func() {}, true
+	}
+	return e.perIP.Acquire(c)
 }
 
 // socksAuth is the credentials the SOCKS5 listener requires, or nil.

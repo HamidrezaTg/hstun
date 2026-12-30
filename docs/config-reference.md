@@ -32,7 +32,7 @@ answers every missing path; empty = a site generated in memory from the host's n
 allowed for rotation), `trust_proxy = "cloudflare"` + `cf_ranges_file` (or `"loopback"` behind a local nginx, or `"cloudflared"` behind a local cloudflared, see below)
 (`CF-Connecting-IP` is trusted only from those ranges), connection and auth-failure
 limits (`max_conns`, `max_conns_per_ip`, `auth_fail_per_min_per_ip`,
-`forward_max_conns_per_ip` for the entry forward/SOCKS ports, optional
+`forward_max_conns_per_ip` for the entry forward/SOCKS ports (a source on the same machine is never capped), optional
 `allow_from` source CIDRs), `admin_listen` (`/stats`, loopback), `[[forward]]`, `[socks]`
 or `[socks_exit]` depending on the role.
 
@@ -54,7 +54,7 @@ Handshake version (0.10, see [protocol-v3.md](protocol-v3.md)):
 |---|---|---|---|
 | `min_protocol` | `[server]` | `2` | `2` accepts the v2 hello of 0.9.x peers and v3; `3` refuses v2 hellos with the answer a missing path gets. Set it once every client is 0.10 or later (`hstun-ctl ... --min-protocol 3`). A refused client, an old one, sees the exit as "not there" |
 | `hello_window` | `[server]` | `120s` | how far a v3 hello's timestamp may be from the exit's clock (10s to 1h). Clients with a wrong clock correct themselves from the exit's `Date` header, so this rarely needs a change; keep the exit's own clock right (NTP) |
-| `min_protocol` | `[client]` | `2` | `2` tries v3 and falls back to v2 against an exit that does not know it (remembered for the process); `3` never falls back, and refuses to talk to an exit that cannot do v3 or a middlebox that forces the downgrade |
+| `min_protocol` | `[client]` | `2` | `2` tries v3 and falls back to v2 against an exit that does not know it (remembered for the process; an exit that has completed a v3 handshake in this process is never taken for a v2 exit afterwards, so a reset hello cannot force the downgrade); `3` never falls back, and refuses to talk to an exit that cannot do v3 or a middlebox that forces the downgrade |
 | `max_protocol` | `[client]` | `3` | `2` sends only the legacy v2 hello (to tell whether a problem is the new handshake); cannot be combined with `min_protocol = 3` |
 | `hello_key` | `[client]` | none | 64 hex characters, per-user clients only (the pair code's `hello_key=` line from `hstun-ctl user add`): the user token is sealed in the hello. Without it the token is sent in clear inside the authenticated hello |
 | `subscription` | `[client]` | none | entry role: a URL that lists the exit's paths (hstun lines, [subscriptions](subscriptions.md)). The client becomes an agent: it needs no `server` or `secret_file`, picks the best path, fails over to the next and measures them; see [agent.md](agent.md). The URL can hold a token: keep the file 0640 |
