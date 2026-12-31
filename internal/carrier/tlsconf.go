@@ -90,6 +90,10 @@ type Options struct {
 	// Hello says what the handshake's hello contains (see HelloOptions).
 	Hello HelloOptions
 
+	// ECH, when set, makes every TLS handshake use Encrypted Client Hello with these keys
+	// (tls_ech; see ech.go). nil = no ECH.
+	ECH *ECHKeys
+
 	// SetupHold is how long the first writes of a new connection (below TLS) may wait
 	// for the ones behind them so that they leave in one packet (setup_hold; 0 = off,
 	// netx.SetupCoalesce). Ignored with tls_fragment, which splits the first writes on purpose.

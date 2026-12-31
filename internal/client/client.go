@@ -153,6 +153,7 @@ func NewWith(cfg *config.ClientFile, logger *slog.Logger, opt Options) (*Client,
 	idle, _ := time.ParseDuration(cfg.Client.IdleTimeout)
 	stagger, _ := time.ParseDuration(cfg.Client.DialStagger)
 	drain, _ := time.ParseDuration(cfg.Client.DrainTimeout)
+	echKeys, _ := carrier.ParseECH(cfg.Client.TLSECH) // the config check has accepted it
 	reqRange, _ := config.ParseIntRange(cfg.Client.ChunkConnRequests, 1, 1000)
 	ageRange, _ := config.ParseDurRange(cfg.Client.ChunkConnAge, 2*time.Second, 5*time.Minute)
 	c := &Client{
@@ -165,7 +166,7 @@ func NewWith(cfg *config.ClientFile, logger *slog.Logger, opt Options) (*Client,
 			ChunkDown: cfg.Client.ChunkDownBytes, ChunkPar: cfg.Client.ChunkParallel,
 			ChunkNoReuse: cfg.Client.ChunkReuse == "off", ChunkWarm: cfg.Client.ChunkWarm,
 			ChunkConnRequests: reqRange, ChunkConnAge: ageRange, NewConns: cfg.Client.NewConnLimiter(), ChunkReuseGap: cfg.Client.ChunkReuseGap,
-			SetupHold: setupHold(cfg.Client.SetupHold),
+			SetupHold: setupHold(cfg.Client.SetupHold), ECH: echKeys,
 		},
 	}
 	c.drain.Store(int64(drain))

@@ -266,6 +266,19 @@ func (o Options) DialTLSFetch(ctx context.Context, network, addr string, d net.D
 }
 
 func (o Options) dialTLS(ctx context.Context, network, addr string, d net.Dialer, tlsTimeout time.Duration, wrap func(net.Conn) net.Conn, fetch bool) (net.Conn, error) {
+	c, err := o.dialTLSOnce(ctx, network, addr, d, tlsTimeout, wrap, fetch)
+	if err != nil && o.ECH != nil {
+		// The keys are out of date: the server sent the current ones with its refusal. Take
+		// them and dial once more (a new connection; the refused one is gone).
+		if list := retryList(err); len(list) > 0 {
+			o.ECH.set(list)
+			return o.dialTLSOnce(ctx, network, addr, d, tlsTimeout, wrap, fetch)
+		}
+	}
+	return c, err
+}
+
+func (o Options) dialTLSOnce(ctx context.Context, network, addr string, d net.Dialer, tlsTimeout time.Duration, wrap func(net.Conn) net.Conn, fetch bool) (net.Conn, error) {
 	target := addr
 	if o.Edges != nil {
 		target = o.Edges.Pick()
@@ -297,7 +310,9 @@ func (o Options) dialTLS(ctx context.Context, network, addr string, d net.Dialer
 	tc, err := o.handshake(hctx, c, fetch && FetchHello(o.Fingerprint))
 	if err != nil {
 		_ = c.Close()
-		report(err)
+		if len(retryList(err)) == 0 { // a refusal that brings new ECH keys is not the edge's fault
+			report(err)
+		}
 		return nil, err
 	}
 	report(nil)

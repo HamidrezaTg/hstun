@@ -42,6 +42,9 @@ type Code struct {
 	// Connect is a comma list of ip:port to dial instead of resolving Server (clean CDN edge
 	// addresses, see hstun-ctl scan-edges); empty = resolve the name.
 	Connect string
+	// ECH (optional) turns on Encrypted Client Hello for this exit: "cloudflare" (the built-in key of
+	// cloudflare-ech.com) or a base64 ECHConfigList. Old apps skip the field.
+	ECH string
 	// Name is the label of a share line (the fragment after #); empty for plain codes.
 	Name string
 }
@@ -110,6 +113,8 @@ func Parse(s string) (*Code, error) {
 			c.HelloKey = v
 		case "connect":
 			c.Connect = v
+		case "ech":
+			c.ECH = v
 		}
 	}
 	if strings.HasPrefix(s, PrefixPair) && c.Secret == "" {
@@ -168,6 +173,15 @@ func (c *Code) Validate() error {
 	default:
 		return fmt.Errorf("pair: tls must be system or spki, got %q", c.TLS)
 	}
+	if c.ECH != "" && c.ECH != "cloudflare" {
+		b, err := base64.StdEncoding.DecodeString(c.ECH)
+		if err != nil {
+			b, err = base64.RawStdEncoding.DecodeString(c.ECH)
+		}
+		if err != nil || len(b) < 8 || len(b) > 4096 {
+			return errors.New("pair: ech must be cloudflare or a base64 ECHConfigList")
+		}
+	}
 	for _, p := range []string{c.WSPath, c.HTTPPath} {
 		if p != "" && !strings.HasPrefix(p, "/") {
 			return fmt.Errorf("pair: path %q must start with /", p)
@@ -216,6 +230,9 @@ func (c *Code) String() string {
 	}
 	if c.Connect != "" {
 		fmt.Fprintf(&b, "connect=%s\n", c.Connect)
+	}
+	if c.ECH != "" {
+		fmt.Fprintf(&b, "ech=%s\n", c.ECH)
 	}
 	return prefix + base64.StdEncoding.EncodeToString([]byte(b.String()))
 }

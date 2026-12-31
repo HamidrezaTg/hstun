@@ -58,6 +58,7 @@ type profile struct {
 	Code         string   `json:"code"`
 	Carrier      string   `json:"carrier"`
 	Fingerprint  string   `json:"fingerprint"`
+	ECH          string   `json:"ech"` // "cloudflare" or a base64 ECHConfigList (Encrypted Client Hello)
 	Padding      string   `json:"padding"`
 	Fragment     string   `json:"fragment"`
 	HTTP2        string   `json:"http2"` // auto (default) or off
@@ -177,6 +178,7 @@ func buildClientConfig(p *profile) (*config.ClientFile, error) {
 	}
 	cl.TLSVerify = orStr(c.TLS, "system")
 	cl.SPKISHA256 = c.SPKI
+	cl.TLSECH = orStr(p.ECH, c.ECH)                                               // the profile wins over the code
 	cl.Connect, cl.SNI = config.ParseAddrList(orStr(p.Connect, c.Connect)), p.SNI // the profile wins over the code
 	cl.Conns = 2
 	if p.Conns > 0 {

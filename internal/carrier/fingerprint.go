@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	_ "embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"sort"
@@ -193,6 +194,9 @@ func ALPN(c net.Conn) string {
 
 func (o Options) handshake(ctx context.Context, raw net.Conn, fetch bool) (net.Conn, error) {
 	raw = newFragmentConn(raw, o.Fragment)
+	if list := o.ECH.Get(); len(list) > 0 {
+		return o.handshakeECH(ctx, raw, fetch, list)
+	}
 	name := o.Fingerprint
 	if name == "" {
 		name = DefaultFingerprint
@@ -215,6 +219,29 @@ func (o Options) handshake(ctx context.Context, raw net.Conn, fetch bool) (net.C
 		return nil, err
 	}
 	return uc, nil
+}
+
+// handshakeECH runs the TLS handshake with Encrypted Client Hello (see ech.go): the outer
+// hello names the provider's public name, the inner one the real server name (o.TLS.ServerName).
+// If the server refuses ECH the handshake fails (never a silent fall back to a clear SNI);
+// the error carries the server's retry_configs when it sent any.
+func (o Options) handshakeECH(ctx context.Context, raw net.Conn, fetch bool, list []byte) (net.Conn, error) {
+	cfg := o.TLS.Clone()
+	cfg.EncryptedClientHelloConfigList = list
+	cfg.MinVersion = tls.VersionTLS13
+	cfg.NextProtos = []string{"http/1.1"}
+	if fetch {
+		cfg.NextProtos = []string{"h2", "http/1.1"}
+	}
+	c := tls.Client(raw, cfg)
+	if err := c.HandshakeContext(ctx); err != nil {
+		return nil, err
+	}
+	if !c.ConnectionState().ECHAccepted {
+		_ = c.Close()
+		return nil, echError(errors.New("the server did not accept ECH"))
+	}
+	return c, nil
 }
 
 // sessionCaches keeps one TLS session cache per client configuration, so later
