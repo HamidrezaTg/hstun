@@ -66,9 +66,9 @@
     <string name="carrier">حامل</string>
     <string name="fingerprint">اثر انگشت مرورگر</string>
     <string name="ech">پنهان کردن نام سرور (ECH)</string>
-    <string name="ech_cloudflare">روشن (کلودفلر)</string>
+    <string name="ech_cloudflare">روشن (Cloudflare)</string>
     <string name="ech_off">خاموش</string>
-    <string name="ech_note">Encrypted Client Hello نام سرور را از دید شبکه پنهان می‌کند. فقط برای سرورهای پشت کلودفلر کار می‌کند و برنامه در این حالت یک TLS hello متفاوت از مرورگر می‌فرستد.</string>
+    <string name="ech_note">Encrypted Client Hello نام سرور را از دید شبکه پنهان می‌کند. فقط برای سرورهای پشت Cloudflare کار می‌کند و برنامه در این حالت یک TLS hello متفاوت از مرورگر می‌فرستد.</string>
     <string name="padding">لایه‌گذاری (padding)</string>
     <string name="dns_server">سرور DNS از درون تونل</string>
     <string name="restart_note">تغییرات از اتصال بعدی اعمال می‌شوند.</string>
