@@ -1,0 +1,1 @@
+New ECH setting per server (Default / On / Off): with ECH the real server name is hidden inside the TLS handshake, so Cloudflare servers pass Iran's name filter. Servers whose line carries ech= use it by themselves. Also the panel refresh fix and the 0.12.4 to 0.12.6 core.
