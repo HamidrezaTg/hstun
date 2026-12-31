@@ -65,6 +65,10 @@
     <string name="advanced">Advanced</string>
     <string name="carrier">Carrier</string>
     <string name="fingerprint">Browser fingerprint</string>
+    <string name="ech">Hide the server name (ECH)</string>
+    <string name="ech_cloudflare">On (Cloudflare)</string>
+    <string name="ech_off">Off</string>
+    <string name="ech_note">Encrypted Client Hello keeps the server\'s name out of sight of the network. It only works for servers behind Cloudflare, and the app then sends a TLS hello that differs from the browser one.</string>
     <string name="padding">Padding</string>
     <string name="dns_server">DNS server through the tunnel</string>
     <string name="restart_note">Changes apply the next time you connect.</string>

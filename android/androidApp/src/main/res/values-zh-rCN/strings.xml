@@ -65,6 +65,10 @@
     <string name="advanced">高级</string>
     <string name="carrier">载体</string>
     <string name="fingerprint">浏览器指纹</string>
+    <string name="ech">隐藏服务器名称 (ECH)</string>
+    <string name="ech_cloudflare">开启 (Cloudflare)</string>
+    <string name="ech_off">关闭</string>
+    <string name="ech_note">Encrypted Client Hello 对网络隐藏服务器名称。仅适用于 Cloudflare 后面的服务器，此时应用发送的 TLS hello 与浏览器的不同。</string>
     <string name="padding">填充</string>
     <string name="dns_server">通过隧道的 DNS 服务器</string>
     <string name="restart_note">更改将在下次连接时生效。</string>

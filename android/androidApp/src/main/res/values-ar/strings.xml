@@ -65,6 +65,10 @@
     <string name="advanced">متقدم</string>
     <string name="carrier">الناقل</string>
     <string name="fingerprint">بصمة المتصفح</string>
+    <string name="ech">إخفاء اسم الخادم (ECH)</string>
+    <string name="ech_cloudflare">مفعّل (Cloudflare)</string>
+    <string name="ech_off">معطّل</string>
+    <string name="ech_note">يخفي Encrypted Client Hello اسم الخادم عن الشبكة. يعمل فقط مع الخوادم خلف Cloudflare، ويرسل التطبيق عندها TLS hello يختلف عن حزمة المتصفح.</string>
     <string name="padding">الحشو</string>
     <string name="dns_server">خادم DNS عبر النفق</string>
     <string name="restart_note">تُطبَّق التغييرات عند الاتصال التالي.</string>

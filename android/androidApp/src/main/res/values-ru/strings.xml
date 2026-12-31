@@ -65,6 +65,10 @@
     <string name="advanced">Дополнительно</string>
     <string name="carrier">Носитель</string>
     <string name="fingerprint">Отпечаток браузера</string>
+    <string name="ech">Скрыть имя сервера (ECH)</string>
+    <string name="ech_cloudflare">Включено (Cloudflare)</string>
+    <string name="ech_off">Выключено</string>
+    <string name="ech_note">Encrypted Client Hello скрывает имя сервера от сети. Работает только для серверов за Cloudflare; при этом приложение отправляет TLS hello, отличный от браузерного.</string>
     <string name="padding">Заполнение</string>
     <string name="dns_server">DNS-сервер через туннель</string>
     <string name="restart_note">Изменения применятся при следующем подключении.</string>

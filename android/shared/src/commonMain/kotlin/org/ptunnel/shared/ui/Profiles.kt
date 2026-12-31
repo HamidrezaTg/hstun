@@ -264,6 +264,8 @@ fun EditScreen(
             TextButton(onClick = { p = p.copy(connect = suggested) }) { Text(str("use_suggested")) }
         }
         Choice(str("fingerprint"), p.fingerprint, listOf("" to def, "chrome" to "Chrome", "chrome_nopq" to "Chrome (small hello)", "firefox" to "Firefox", "safari" to "Safari", "android" to "Android", "ios" to "iOS")) { p = p.copy(fingerprint = it) }
+        Choice(str("ech"), p.ech, listOf("" to def, "cloudflare" to str("ech_cloudflare"), "off" to str("ech_off"))) { p = p.copy(ech = it) }
+        Text(str("ech_note"), style = MaterialTheme.typography.bodySmall)
         Choice(str("padding"), p.padding, listOf("" to def, "off" to "off", "light" to "light", "strong" to "strong")) { p = p.copy(padding = it) }
         OutlinedTextField(value = p.dns, onValueChange = { p = p.copy(dns = it.trim()) }, label = { Text(str("dns_server")) }, placeholder = { Text("1.1.1.1:53") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         saveError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
