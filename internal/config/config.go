@@ -213,6 +213,12 @@ type ClientSection struct {
 	// (small TCP segments a few ms apart), record (several TLS records) or both. It
 	// defeats filters that read only the first packet; it adds a few ms per connection.
 	TLSFragment string `toml:"tls_fragment"`
+	// TLSECH turns on Encrypted Client Hello for every handshake: "" = off, "cloudflare" = the
+	// built-in key of Cloudflare's public name cloudflare-ech.com, or a base64 ECHConfigList. The
+	// network then sees only the outer name; the key is carried here because the DNS lookup that
+	// would fetch it is blocked in Iran. Uses Go's TLS hello (not the Chrome profile) and refuses
+	// to connect without ECH.
+	TLSECH string `toml:"tls_ech"`
 	// HTTP2 (http and chunk carriers, Chrome profiles): "auto" (default) offers h2 in
 	// Chrome's fetch hello and speaks HTTP/2 when the server or its front chooses it,
 	// HTTP/1.1 otherwise; "off" sends the WebSocket-type hello and HTTP/1.1 only.
@@ -623,6 +629,9 @@ func (f *ClientFile) validate() error {
 	}
 	if _, err := ParseDurRange(c.ChunkConnAge, 2*time.Second, 5*time.Minute); err != nil {
 		return fmt.Errorf("client: chunk_conn_age: %w", err)
+	}
+	if err := carrier.ValidECH(c.TLSECH); err != nil {
+		return fmt.Errorf("client: %w", err)
 	}
 	hold := c.SetupHold
 	if hold == "" {

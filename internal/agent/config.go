@@ -49,6 +49,7 @@ func ConfigFor(base *config.ClientFile, p paths.Path, connect []string) (*config
 	if c.TLS == "spki" {
 		cl.TLSVerify = "spki"
 	}
+	cl.TLSECH = c.ECH
 	cl.SNI, cl.AutoOrder = "", nil
 	edges := connect
 	if len(edges) == 0 {

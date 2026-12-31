@@ -1,6 +1,7 @@
 package pair
 
 import (
+	"encoding/base64"
 	"os/exec"
 	"strings"
 	"testing"
@@ -158,4 +159,34 @@ func TestShareLine(t *testing.T) {
 	if _, err := Parse(PrefixLine + "#x"); err == nil {
 		t.Fatal("an empty line was accepted")
 	}
+}
+
+// The ech field is optional, survives a round trip and a share line, and a bad value is refused.
+func TestECHField(t *testing.T) {
+	c := &Code{Server: "cdn.example:443", Carrier: "chunk", TLS: "system", Secret: testSecret, ECH: "cloudflare"}
+	back, err := Parse(c.String())
+	if err != nil || back.ECH != "cloudflare" {
+		t.Fatalf("ech round trip: %v %+v", err, back)
+	}
+	line := PrefixLine + strings.TrimPrefix(c.String(), PrefixPair) + "#name"
+	if l, err := Parse(line); err != nil || l.ECH != "cloudflare" {
+		t.Fatalf("ech in a share line: %v %+v", err, l)
+	}
+	if plain := (&Code{Server: "cdn.example:443", Carrier: "ws", TLS: "system", Secret: testSecret}); strings.Contains(string(mustDecode(t, plain.String())), "ech=") {
+		t.Fatal("a code without ECH must not carry an ech line (old apps and the installer match it)")
+	}
+	c.ECH = "!!not base64!!"
+	if _, err := Parse(c.String()); err == nil {
+		t.Fatal("a bad ech value was accepted")
+	}
+}
+
+func mustDecode(t *testing.T, code string) []byte {
+	t.Helper()
+	i := strings.IndexByte(code, ':')
+	b, err := base64.StdEncoding.DecodeString(code[i+1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

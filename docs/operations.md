@@ -148,7 +148,7 @@ hstun-ctl user revoke ali-phone                          # takes effect within s
 hstun-ctl user add ali-phone --connect 104.16.0.1:443,104.21.43.22:443   # exit behind Cloudflare: clean edge IPs go into the code
 ```
 
-For an exit behind Cloudflare, `--connect` puts edge addresses into the code (a `connect=` line); the app and `install.sh entry --join`
+For an exit behind Cloudflare, `--connect` puts edge addresses into the code (a `connect=` line; `ech=cloudflare` there turns on ECH for a Cloudflare exit); the app and `install.sh entry --join`
 dial them instead of resolving the name, which from Iran often returns addresses that lose or cut traffic. Find good ones from an entry
 in Iran with `hstun-ctl scan-edges`; the app has "Find fast edge IPs" in the profile editor, which tests from the phone itself.
 

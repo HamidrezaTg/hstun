@@ -64,3 +64,29 @@ slow. It uses standard TLS and HTTP with one fixed SNI. Use it only where ws can
 Tests: `internal/e2e` runs it through a proxy that cuts connections after 24 KB up and 48 KB down (the plain http carrier fails there),
 through a 5% connection-swallowing, delayed path with four concurrent streams, and `internal/testutil.BudgetProxy` is the harness.
 
+
+
+## Encrypted Client Hello (ECH)
+
+The firewall in Iran keeps a blocklist of server names read from the TLS hello, and a hostname that carries a tunnel behind Cloudflare is
+listed within hours to days once it carries traffic (reports, December 2026; see `Jery/reports/iran-dpi-cloudflare-2026-12-31.md` in the
+operations notes). ECH encrypts the inner hello: the network sees only the outer name `cloudflare-ech.com`, which is the same for every
+Cloudflare customer.
+
+```toml
+[client]
+tls_ech = "cloudflare"          # or a base64 ECHConfigList; "" = off
+```
+
+- **Where the key comes from.** Browsers fetch it from a DNS HTTPS record; the Iranian firewall blocks those lookups (and the public encrypted
+  DNS servers), which is why ECH proxies that fetch the key stopped working in autumn 2026. hstun carries the key: `"cloudflare"` is the key
+  Cloudflare publishes for `cloudflare-ech.com` (the same for every proxied hostname, unchanged for months); a pair code or share line can
+  carry its own with an `ech=` field (old apps skip it).
+- **A stale key corrects itself.** Cloudflare answers the handshake with the current key when the client's is out of date (`retry_configs`);
+  the client keeps it for the next connections and redials once. A server that does not do ECH is refused, never reached with a clear name.
+- **What it does not do.** ECH does not lift the per-connection packet budget that the firewall applies to every non-listed name on a
+  Cloudflare address (about 24-35 KB upstream per connection): `carrier = "chunk"` stays the right carrier. It also changes the hello
+  from the Chrome profile to Go's (the vendored uTLS has only GREASE ECH); fingerprint blocking of Go hellos is not reported in Iran.
+- **Measured** (2026-12-31, from an Iranian data-centre host to Cloudflare): ECH hellos accepted every time; names that the filter resets in
+  the clear (`discord.com`, `signal.org`) passed with ECH; with `tls_ech` on, a capture of a chunk session shows `cloudflare-ech.com` and
+  never the real hostname (off: the hostname in every connection). Speeds equal within noise. Not measured: phone networks.
