@@ -65,6 +65,10 @@
     <string name="advanced">Gelişmiş</string>
     <string name="carrier">Taşıyıcı</string>
     <string name="fingerprint">Tarayıcı parmak izi</string>
+    <string name="ech">Sunucu adını gizle (ECH)</string>
+    <string name="ech_cloudflare">Açık (Cloudflare)</string>
+    <string name="ech_off">Kapalı</string>
+    <string name="ech_note">Encrypted Client Hello, sunucunun adını ağdan gizler. Yalnızca Cloudflare arkasındaki sunucularda çalışır; uygulama bu durumda tarayıcıdan farklı bir TLS hello gönderir.</string>
     <string name="padding">Dolgu</string>
     <string name="dns_server">Tünel üzerinden DNS sunucusu</string>
     <string name="restart_note">Değişiklikler bir sonraki bağlanışınızda uygulanır.</string>

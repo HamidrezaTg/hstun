@@ -178,7 +178,14 @@ func buildClientConfig(p *profile) (*config.ClientFile, error) {
 	}
 	cl.TLSVerify = orStr(c.TLS, "system")
 	cl.SPKISHA256 = c.SPKI
-	cl.TLSECH = orStr(p.ECH, c.ECH)                                               // the profile wins over the code
+	switch p.ECH { // the profile wins over the code; "off" turns a code's ECH off
+	case "":
+		cl.TLSECH = c.ECH
+	case "off":
+		cl.TLSECH = ""
+	default:
+		cl.TLSECH = p.ECH
+	}
 	cl.Connect, cl.SNI = config.ParseAddrList(orStr(p.Connect, c.Connect)), p.SNI // the profile wins over the code
 	cl.Conns = 2
 	if p.Conns > 0 {

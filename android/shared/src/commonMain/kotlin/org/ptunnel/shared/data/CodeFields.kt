@@ -4,7 +4,7 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 /** The keys of a pair code in the order the installer writes them (internal/pair/pair.go); keys the app does not know follow them. */
-val CODE_FIELDS = listOf("server", "carrier", "ws_path", "http_path", "tls", "spki", "secret", "user", "hello_key", "connect")
+val CODE_FIELDS = listOf("server", "carrier", "ws_path", "http_path", "tls", "spki", "secret", "user", "hello_key", "connect", "ech")
 
 /** The fields that are keys: the edit screen hides their text until it is asked to show it. */
 val SECRET_CODE_FIELDS = setOf("secret", "user", "hello_key")

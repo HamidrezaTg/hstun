@@ -36,6 +36,8 @@ data class Profile(
     val server: String = "",
     val carrier: String = "",
     val fingerprint: String = "",
+    /** Encrypted Client Hello: "" = the code's setting, "cloudflare" = on with Cloudflare's key, "off" = off (the core's tls_ech; the server name is then hidden from the network). */
+    val ech: String = "",
     val padding: String = "",
     val dns: String = "",
     /** CDN edge addresses to dial instead of resolving the server name ("ip:443,ip:443"); empty = the code's list or the name. */
@@ -85,6 +87,7 @@ data class Profile(
         put("code", code)
         if (carrier.isNotEmpty()) put("carrier", carrier)
         if (fingerprint.isNotEmpty()) put("fingerprint", fingerprint)
+        if (ech.isNotEmpty()) put("ech", ech)
         if (padding.isNotEmpty()) put("padding", padding)
         val edges = connectOverride ?: (if (storedEdges) Settings.current().storedEdges(NetworkId.current(), id).joinToString(",") else "").ifEmpty { connect }
         if (edges.isNotEmpty()) put("connect", edges)
@@ -113,6 +116,7 @@ data class Profile(
         put("apps", JsonArray(apps.toList().map { JsonPrimitive(it) }))
         put("udp", udp); put("quic", quic)
         // only when set, so profiles saved by the Android app stay exactly as they were
+        if (ech.isNotEmpty()) put("ech", ech)
         if (systemProxy) put("systemProxy", true)
         if (!proxyAuth) put("proxyAuth", false)
         if (directRegion.isNotEmpty()) put("directRegion", directRegion)
@@ -138,6 +142,7 @@ data class Profile(
                 server = o.str("server"),
                 carrier = o.str("carrier"),
                 fingerprint = o.str("fingerprint"),
+                ech = o.str("ech"),
                 padding = o.str("padding"),
                 dns = o.str("dns"),
                 connect = o.str("connect"),

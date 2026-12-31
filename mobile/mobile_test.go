@@ -488,3 +488,37 @@ func TestCodeConnectAndScanEdges(t *testing.T) {
 		t.Fatalf("ParsePair does not show the connect list: %s", info)
 	}
 }
+
+// ECH reaches the core's config from the code and from the profile; the profile wins, and "off" turns a code's ECH off.
+func TestProfileECH(t *testing.T) {
+	code := exitFor(t)
+	c, _ := pair.Parse(code)
+	build := func(codeECH, profileECH string) string {
+		c.ECH = codeECH
+		m := map[string]any{"code": c.String()}
+		if profileECH != "" {
+			m["ech"] = profileECH
+		}
+		cfg, _, err := buildConfig(profileJSON(t, m))
+		if err != nil {
+			t.Fatalf("code ech %q, profile ech %q: %v", codeECH, profileECH, err)
+		}
+		return cfg.Client.TLSECH
+	}
+	if got := build("", ""); got != "" {
+		t.Errorf("no ECH asked for, got %q", got)
+	}
+	if got := build("cloudflare", ""); got != "cloudflare" {
+		t.Errorf("the code's ech was not used: %q", got)
+	}
+	if got := build("", "cloudflare"); got != "cloudflare" {
+		t.Errorf("the profile's ech was not used: %q", got)
+	}
+	if got := build("cloudflare", "off"); got != "" {
+		t.Errorf("the profile's off must turn the code's ECH off: %q", got)
+	}
+	c.ECH = ""
+	if _, _, err := buildConfig(profileJSON(t, map[string]any{"code": c.String(), "ech": "not a key!"})); err == nil {
+		t.Error("a bad ech value was accepted")
+	}
+}
