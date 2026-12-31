@@ -23,6 +23,7 @@ type pairInfo struct {
 	TLS       string `json:"tls"`
 	SPKI      string `json:"spki,omitempty"`
 	Connect   string `json:"connect,omitempty"`
+	ECH       string `json:"ech,omitempty"` // "cloudflare", or "custom" for a key of the path's own (the key itself is not secret but long)
 	Name      string `json:"name,omitempty"`
 	HasSecret bool   `json:"has_secret"`
 	KeyID     string `json:"key_id,omitempty"` // first byte of sha256(secret), like hstun keygen prints
@@ -39,6 +40,13 @@ func infoOf(s string) (*pairInfo, error) {
 	}
 	i := &pairInfo{Server: c.Server, Carrier: c.Carrier, WSPath: c.WSPath, HTTPPath: c.HTTPPath, TLS: c.TLS, SPKI: c.SPKI,
 		Connect: c.Connect, Name: c.Name, HasSecret: c.HasSecret(), HelloKey: c.HelloKey != ""}
+	switch c.ECH {
+	case "":
+	case "cloudflare":
+		i.ECH = "cloudflare"
+	default:
+		i.ECH = "custom"
+	}
 	if i.TLS == "" {
 		i.TLS = "system"
 	}
@@ -76,6 +84,7 @@ func (i *pairInfo) text() string {
 	f("tls", i.TLS)
 	f("spki", i.SPKI)
 	f("connect", i.Connect)
+	f("ech", i.ECH)
 	f("name", i.Name)
 	f("key_id", i.KeyID)
 	f("user_id", i.UserID)

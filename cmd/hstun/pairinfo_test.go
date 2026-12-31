@@ -39,6 +39,14 @@ func TestPairInfoHidesSecret(t *testing.T) {
 			t.Fatalf("pair-info printed a secret value:\n%s", out)
 		}
 	}
+	c.ECH = "cloudflare"
+	if i, err := infoOf(c.String()); err != nil || i.ECH != "cloudflare" || !strings.Contains(i.text(), "ech=cloudflare\n") {
+		t.Fatalf("ech=cloudflare is not shown: %v %+v", err, i)
+	}
+	c.ECH = "AEX+DQBBQQAgACDzD130aZ1fCYSMTWxKq9r4rV47KYyOyGl5OEvuBxFvQAAEAAEAAQASY2xvdWRmbGFyZS1lY2guY29tAAA="
+	if i, err := infoOf(c.String()); err != nil || i.ECH != "custom" {
+		t.Fatalf("a custom ech key is shown as %q (%v)", i.ECH, err)
+	}
 	if _, err := infoOf("hstun-pair:???"); err == nil {
 		t.Fatal("a damaged code was accepted")
 	}

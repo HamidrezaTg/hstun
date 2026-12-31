@@ -369,6 +369,34 @@ if "$CTL" path remove direct >/dev/null 2>&1; then fail "path remove removed the
 if "$CTL" path remove cf >/dev/null 2>&1; then fail "path remove of a missing id succeeded"; fi
 [ "$("$CTL" user lines phone2 2>/dev/null | grep -c '^hstun://')" = 2 ] || fail "lines after removing the paths"
 "$CTL" path add cf cf.example.org:443 >/dev/null 2>&1 && "$CTL" path reset >/dev/null 2>&1 && ! grep -q '^cf ' <("$CTL" path list 2>&1) || fail "path reset"
+# --- ech on a path: its lines carry ech=..., path set changes it, entries saved before it (six fields) still read ---
+"$CTL" path add cfe cfe.example.org:443 --carriers chunk --connect "104.16.0.1:443" --label CFE --ech cloudflare >"$T/pe.log" 2>&1 || { cat "$T/pe.log"; fail "path add --ech cloudflare"; }
+grep -Eq '^cfe .* cloudflare$' "$T/pe.log" || { cat "$T/pe.log"; fail "path list does not show the ECH setting of the path"; }
+echoline=$("$CTL" user lines phone2 --path cfe 2>/dev/null)
+[ "$(pf "$echoline" ech)" = cloudflare ] && [ "$(pf "$echoline" server)" = cfe.example.org:443 ] || { pinfo "$echoline"; fail "the line of an ECH path must carry ech=cloudflare"; }
+[ "$(pf "$(sed -n 1p <("$CTL" user lines phone2 --path direct 2>/dev/null))" ech)" = "" ] || fail "a path without ECH got an ech field"
+"$CTL" user lines phone2 --json >"$T/ule.json" 2>/dev/null
+python3 - "$T/ule.json" <<'PY' || fail "user lines --json does not show the ech of each path"
+import json, sys
+d = json.load(open(sys.argv[1]))
+by = {l["path"]: l["ech"] for l in d["lines"]}
+assert by["cfe"] == "cloudflare" and by["direct"] == "", by
+PY
+"$CTL" path set cfe --ech off >/dev/null 2>&1 || fail "path set --ech off"
+[ "$(pf "$("$CTL" user lines phone2 --path cfe 2>/dev/null)" ech)" = "" ] || fail "path set --ech off left ech on the line"
+customkey=AEX+DQBBQQAgACDzD130aZ1fCYSMTWxKq9r4rV47KYyOyGl5OEvuBxFvQAAEAAEAAQASY2xvdWRmbGFyZS1lY2guY29tAAA=
+"$CTL" path set cfe --ech "$customkey" >/dev/null 2>&1 || fail "path set --ech with a base64 key"
+[ "$(pf "$("$CTL" user lines phone2 --path cfe 2>/dev/null)" ech)" = custom ] || fail "a custom ech key is not carried"
+"$CTL" path set cfe --ech cloudflare >"$T/ps.log" 2>&1 || { cat "$T/ps.log"; fail "path set --ech cloudflare"; }
+grep -qF 'CFE\|cloudflare' "$T/etc/hstun/install.conf" || { grep SHARE_PATHS "$T/etc/hstun/install.conf"; fail "path set --ech cloudflare is not saved in install.conf"; }
+for bad in "x9 host:443 --ech not!base64" "x9 host:443 --ech cloud-flare"; do
+  # shellcheck disable=SC2086
+  if "$CTL" path add $bad >/dev/null 2>&1; then fail "path add accepted: $bad"; fi
+done
+if "$CTL" path set nope --ech cloudflare >/dev/null 2>&1; then fail "path set of a missing id succeeded"; fi
+if "$CTL" path set cfe >/dev/null 2>&1; then fail "path set without --ech succeeded"; fi
+"$CTL" path remove cfe >/dev/null 2>&1 && "$CTL" path reset >/dev/null 2>&1 || fail "path remove cfe, path reset"
+ok "path ech: lines carry ech, path set changes it (off, custom, cloudflare), bad values refused, listed and in the JSON"
 # a server without the ws carrier refuses a ws path
 cp "$T/etc/hstun/server.toml" "$T/server.toml.keep"
 sed -i 's/^carriers     = \["ws", "http"\]/carriers     = ["http"]/' "$T/etc/hstun/server.toml"
