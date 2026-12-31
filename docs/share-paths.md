@@ -34,7 +34,8 @@ nothing disappears; `path reset` goes back to the defaults. The server must enab
 
 ```
 hstun-ctl [--name N] path list
-hstun-ctl [--name N] path add ID HOST:PORT [--carriers ws,http,chunk] [--connect IP:PORT,...] [--tls system|spki] [--label TEXT]
+hstun-ctl [--name N] path add ID HOST:PORT [--carriers ws,http,chunk] [--connect IP:PORT,...] [--tls system|spki] [--label TEXT] [--ech cloudflare]
+hstun-ctl [--name N] path set ID --ech cloudflare|BASE64|off     # change the ECH setting of a saved path
 hstun-ctl [--name N] path remove ID          # the last path cannot be removed
 hstun-ctl [--name N] path reset
 hstun-ctl [--name N] user lines NAME [--path ID[,ID]] [--carrier ws|http|chunk] [--label TEXT] [--json]
@@ -76,6 +77,12 @@ hstun-ctl --name jery path add cf img.example.org:443 --carriers chunk --connect
 hstun-ctl --name jery user lines ali --label Jery
 # Jery · ws direct, Jery · http direct, Jery · chunk CF   (three lines, one key)
 ```
+
+**Hiding the hostname with ECH.** A path through Cloudflare can carry `--ech cloudflare` (or `path set ID --ech cloudflare`): its lines then
+carry `ech=cloudflare`, and a client (hstun 0.12.4 or later, PTunnel after the next app release) uses Encrypted Client Hello with Cloudflare's
+built-in key, so the network sees `cloudflare-ech.com` instead of your hostname. Apps that do not know the field ignore it and connect as before.
+`--ech BASE64` carries a key of its own; `off` removes the setting. Only for paths through Cloudflare: a direct server refuses the hello, and
+a client that is asked for ECH never connects without it. `path list` shows an ECH column. Background: `docs/advanced-cloudflare.md#encrypted-client-hello-ech`.
 
 A cloudflared exit already has `cf` (chunk only); `path add` can enable `ws` or `http` on it too if the tunnel passes them
 (`path remove cf` then `path add cf HOST:443 --carriers ws,http,chunk ...`).

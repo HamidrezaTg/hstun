@@ -313,7 +313,7 @@ SCAN_TRIES="" DOCTOR_RUNNING="" SCAN_ARGS=()
 FOLLOW=0 PURGE=0 ALL=0 IPV6="" FINISH=0 SECRET_OVERRIDE="" EDIT_MODE=0 FILE="" FILE_TEST=0 FORCE=0 RECONFIGURE=0 REINSTALL=0 NEW_CERT=0 CUSTOMIZE=0 SKIP_LOAD="" DRY_RUN=0 ADOPT_ONLY=""
 ADOPTED="" ADOPT_UNITS="" ADOPT_BIN="" UMASTER="" UREVOKED=""
 NO_WATCH=0 WATCH_ACT="" WATCH_FAILS="" QUIET=0
-ARG_CONNECT="" SHARE_PATHS="" PATH_SUB="" PATH_ID="" PATH_ADDR="" PATH_CARS="" PATH_TLS="" PATH_LABEL="" LABEL_ARG="" LINE_PATH="" LINE_CARRIER="" JSON=0 WITH_LINES=0
+ARG_CONNECT="" SHARE_PATHS="" PATH_SUB="" PATH_ID="" PATH_ADDR="" PATH_CARS="" PATH_TLS="" PATH_LABEL="" PATH_ECH="" LABEL_ARG="" LINE_PATH="" LINE_CARRIER="" JSON=0 WITH_LINES=0
 CLEAN="" DECOY_KIND="" DECOY_SEED="" DECOY_SUB="" CLEAN_HTTP_PORT="${HSTUN_CLEAN_HTTP_PORT:-80}"
 SUBSCRIPTION="" FORWARD_SPEC="" SUB_ACT="" # entry from a subscription (the agent)
 
@@ -790,12 +790,17 @@ cmd_user() {
 }
 
 # ---------- share paths: every public way to reach this exit, listed in one subscription ----------
-# SHARE_PATHS in install.conf (empty = the defaults below) holds entries "id|host:port|edges|tls|carriers|label"
+# SHARE_PATHS in install.conf (empty = the defaults below) holds entries "id|host:port|edges|tls|carriers|label[|ech]"
 # separated by ";". edges = comma list of ip:port the app dials instead of resolving the host (CDN edges), tls =
 # system|spki, carriers = comma list of ws, http, chunk (chunk = the http carrier in chunk mode, for paths that
-# cut long connections such as a CDN). hstun-ctl user lines prints one hstun:// line per path and carrier.
-SP_LIST=() SP_SAVED=0 P_ID="" P_ADDR="" P_EDGES="" P_TLS="" P_CARS="" P_LABEL=""
-sp_fields() { IFS='|' read -r P_ID P_ADDR P_EDGES P_TLS P_CARS P_LABEL <<<"$1"; }
+# cut long connections such as a CDN). ech (optional, last) = cloudflare or a base64 ECHConfigList: the lines of that path
+# carry ech=..., so a client hides the real hostname from the network (Encrypted Client Hello); only for a path through
+# Cloudflare. hstun-ctl user lines prints one hstun:// line per path and carrier.
+SP_LIST=() SP_SAVED=0 P_ID="" P_ADDR="" P_EDGES="" P_TLS="" P_CARS="" P_LABEL="" P_ECH=""
+sp_fields() { P_ECH=""; IFS='|' read -r P_ID P_ADDR P_EDGES P_TLS P_CARS P_LABEL P_ECH <<<"$1"; }
+sp_check_ech() { # cloudflare, or a base64 ECHConfigList (an old entry has none)
+  [ "$1" = cloudflare ] || [[ "$1" =~ ^[A-Za-z0-9+/]{8,4000}={0,2}$ ]]
+}
 sp_server_carriers() { # the carriers server.toml enables (ws, http); a hand-made file without the key counts as both
   local c=""
   if [ -f "$ETC/server.toml" ]; then c=$(toml_val "$ETC/server.toml" carriers server | tr -d '[]" '); fi
@@ -831,12 +836,13 @@ sp_check_addr() { # host:port or ip:port, IPv6 in brackets
   [[ "$1" =~ ^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9._-]+):([0-9]{1,5})$ ]] && [ "${BASH_REMATCH[2]}" -ge 1 ] && [ "${BASH_REMATCH[2]}" -le 65535 ]
 }
 sp_check_edge() { [[ "$1" =~ ^(\[[0-9a-fA-F:.]+\]|[0-9.]+):([0-9]{1,5})$ ]] && [ "${BASH_REMATCH[2]}" -ge 1 ] && [ "${BASH_REMATCH[2]}" -le 65535 ]; }
+sp_ech_show() { case "$1" in "") printf -- '-' ;; cloudflare) printf cloudflare ;; *) printf custom ;; esac; }
 sp_show() {
   local e
-  printf '%-10s %-34s %-7s %-16s %-30s %s\n' ID ADDRESS TLS CARRIERS EDGES LABEL
+  printf '%-10s %-34s %-7s %-16s %-30s %-14s %s\n' ID ADDRESS TLS CARRIERS EDGES LABEL ECH
   for e in "${SP_LIST[@]}"; do
     sp_fields "$e"
-    printf '%-10s %-34s %-7s %-16s %-30s %s\n' "$P_ID" "$P_ADDR" "$P_TLS" "$P_CARS" "${P_EDGES:--}" "$P_LABEL"
+    printf '%-10s %-34s %-7s %-16s %-30s %-14s %s\n' "$P_ID" "$P_ADDR" "$P_TLS" "$P_CARS" "${P_EDGES:--}" "$P_LABEL" "$(sp_ech_show "$P_ECH")"
   done
 }
 cmd_path() {
@@ -846,13 +852,13 @@ cmd_path() {
   [ "$ROLE" = exit ] || die "share paths are for an exit"
   PATH_LABEL=${PATH_LABEL:-$LABEL_ARG}
   sp_load
-  local e keep=() found=0 cars c edges tls label sc bak
+  local e keep=() found=0 cars c edges tls label sc bak ech
   case "$PATH_SUB" in
     list | "")
       [ "$SP_SAVED" = 1 ] || info "no saved paths: these are the defaults derived from this install (path add saves them together with the new one)"
       sp_show ;;
     add)
-      [ -n "$PATH_ID" ] && [ -n "$PATH_ADDR" ] || die "usage: hstun-ctl path add ID HOST:PORT [--carriers ws,http,chunk] [--connect IP:PORT,...] [--tls system|spki] [--label TEXT]"
+      [ -n "$PATH_ID" ] && [ -n "$PATH_ADDR" ] || die "usage: hstun-ctl path add ID HOST:PORT [--carriers ws,http,chunk] [--connect IP:PORT,...] [--tls system|spki] [--label TEXT] [--ech cloudflare|BASE64]"
       [[ "$PATH_ID" =~ ^[a-z0-9_-]{1,16}$ ]] || die "a path id is 1-16 lowercase letters, digits, dash or underscore"
       sp_check_addr "$PATH_ADDR" || die "the address must be HOST:PORT (IPv6 in brackets), got: $PATH_ADDR"
       cars=${PATH_CARS:-chunk}; cars=${cars//[[:space:]]/}
@@ -876,7 +882,23 @@ cmd_path() {
       label=${PATH_LABEL:-$PATH_ID}
       [[ "$label" =~ ^[A-Za-z0-9._+\ -]{1,24}$ ]] || die "--label is 1-24 letters, digits, space, dot, dash, plus or underscore"
       for e in "${SP_LIST[@]}"; do sp_fields "$e"; [ "$P_ID" != "$PATH_ID" ] || die "path $PATH_ID exists (hstun-ctl path remove $PATH_ID first)"; done
-      SP_LIST+=("$PATH_ID|$PATH_ADDR|$edges|$tls|$cars|$label")
+      ech=${PATH_ECH//[[:space:]]/}; [ "$ech" != off ] || ech=""
+      [ -z "$ech" ] || sp_check_ech "$ech" || die "--ech is cloudflare or a base64 ECHConfigList"
+      [ -z "$ech" ] || [ "$MODE" = cloudflared ] || [[ "$PATH_ADDR" != *.* ]] || info "note: ECH only works for a path through Cloudflare (a direct server refuses the hello)"
+      SP_LIST+=("$PATH_ID|$PATH_ADDR|$edges|$tls|$cars|$label${ech:+|$ech}")
+      sp_save
+      sp_show ;;
+    set)
+      # change the ECH setting of a saved path: hstun-ctl path set ID --ech cloudflare|BASE64|off
+      [ -n "$PATH_ID" ] && [ -n "$PATH_ECH" ] || die "usage: hstun-ctl path set ID --ech cloudflare|BASE64|off"
+      ech=${PATH_ECH//[[:space:]]/}; [ "$ech" != off ] || ech=""
+      [ -z "$ech" ] || sp_check_ech "$ech" || die "--ech is cloudflare, a base64 ECHConfigList or off"
+      for e in "${SP_LIST[@]}"; do
+        sp_fields "$e"
+        if [ "$P_ID" = "$PATH_ID" ]; then found=1; keep+=("$P_ID|$P_ADDR|$P_EDGES|$P_TLS|$P_CARS|$P_LABEL${ech:+|$ech}"); else keep+=("$e"); fi
+      done
+      [ "$found" = 1 ] || die "no path $PATH_ID (hstun-ctl path list)"
+      SP_LIST=("${keep[@]}")
       sp_save
       sp_show ;;
     remove)
@@ -893,7 +915,7 @@ cmd_path() {
       cp -p "$ETC/install.conf" "$bak"; SHARE_PATHS=""; save_conf
       info "saved paths removed; the defaults apply again (backup: $bak)"
       sp_load; sp_show ;;
-    *) die "usage: hstun-ctl path list | add ID HOST:PORT [flags] | remove ID | reset" ;;
+    *) die "usage: hstun-ctl path list | add ID HOST:PORT [flags] | set ID --ech VALUE | remove ID | reset" ;;
   esac
 }
 urlenc() { # percent-encode like Go's url.PathEscape for the share line name
@@ -917,12 +939,12 @@ emit_lines() {
     if [ -n "$LINE_PATH" ]; then case ",$LINE_PATH," in *",$P_ID,"*) ;; *) continue ;; esac; fi
     for c in ${P_CARS//,/ }; do
       if [ -n "$LINE_CARRIER" ] && [ "$LINE_CARRIER" != "$c" ]; then continue; fi
-      code=$(PATH_SRV=$P_ADDR PATH_CAR=$c PATH_TLS=$P_TLS USER_SECRET_HEX=$sec USER_TOKEN_OUT=$tok USER_HELLO_KEY_OUT=$hk USER_CONNECT_OUT=$P_EDGES make_join secret)
+      code=$(PATH_SRV=$P_ADDR PATH_CAR=$c PATH_TLS=$P_TLS USER_SECRET_HEX=$sec USER_TOKEN_OUT=$tok USER_HELLO_KEY_OUT=$hk USER_CONNECT_OUT=$P_EDGES USER_ECH_OUT=$P_ECH make_join secret)
       lname="$prefix $dot $c $P_LABEL"; body=${code#hstun-pair:}
       line="hstun://$body#$(urlenc "$lname")"
       if [ "$JSON" = 1 ]; then
         [ "$first" = 1 ] || printf ','
-        printf '{"name":"%s","path":"%s","carrier":"%s","server":"%s","connect":"%s","tls":"%s","line":"%s"}' "$(json_esc "$lname")" "$P_ID" "$c" "$P_ADDR" "$P_EDGES" "$P_TLS" "$line"
+        printf '{"name":"%s","path":"%s","carrier":"%s","server":"%s","connect":"%s","tls":"%s","ech":"%s","line":"%s"}' "$(json_esc "$lname")" "$P_ID" "$c" "$P_ADDR" "$P_EDGES" "$P_TLS" "$(sp_ech_show "$P_ECH" | sed 's/^-$//')" "$line"
       else printf '%s\n' "$line"; fi
       first=0; n=$((n + 1))
     done
@@ -1843,6 +1865,7 @@ make_join() { # [secret]: prints the join string (everything the entry needs, se
     if [ -n "${USER_TOKEN_OUT:-}" ]; then text=$(printf '%s\nuser=%s\n' "$text" "$USER_TOKEN_OUT"); fi
     if [ -n "${USER_HELLO_KEY_OUT:-}" ]; then text=$(printf '%s\nhello_key=%s\n' "$text" "$USER_HELLO_KEY_OUT"); fi
     if [ -n "${USER_CONNECT_OUT:-}" ]; then text=$(printf '%s\nconnect=%s\n' "$text" "$USER_CONNECT_OUT"); fi
+    if [ -n "${USER_ECH_OUT:-}" ]; then text=$(printf '%s\nech=%s\n' "$text" "$USER_ECH_OUT"); fi
   fi
   printf 'hstun-%s:%s' "$kind" "$(printf '%s\n' "$text" | base64 -w0)"
 }
@@ -3414,7 +3437,7 @@ hstun installer/manager $INSTALLER_VERSION
                (also on an adopted exit: its server.toml gets targeted edits, checked and undone if anything fails)
     user add NAME --lines | user lines NAME [--path P[,P]] [--carrier ws|http|chunk] [--label TEXT] [--json]
                one hstun:// line per public path and carrier for one user, with the user's existing key (private; docs/share-paths.md)
-    path list | add ID HOST:PORT [--carriers ws,http,chunk] [--connect IP:PORT,...] [--tls system|spki] [--label TEXT] | remove ID | reset
+    path list | add ID HOST:PORT [--carriers ws,http,chunk] [--connect IP:PORT,...] [--tls system|spki] [--label TEXT] [--ech cloudflare] | set ID --ech cloudflare|off | remove ID | reset
                the public paths of this exit (a CDN hostname, a second port, ...) that user lines lists; saved in install.conf, no restart
     watch [--fails N] [--quiet] | watch --enable | --disable | --status
                test every instance (the timer does it every 5 min); after N (3) failures in a row one warning in the
@@ -4243,6 +4266,7 @@ while [ $# -gt 0 ]; do
     --tries) SCAN_TRIES=$2; shift ;;
     --carriers) PATH_CARS=$2; shift ;;
     --tls) PATH_TLS=$2; shift ;;
+    --ech) PATH_ECH=$2; shift ;;
     --label) if [ "$CMD" = path ]; then PATH_LABEL=$2; else LABEL_ARG=$2; fi; shift ;;
     --path) LINE_PATH=$2; shift ;;
     --json) JSON=1 ;;

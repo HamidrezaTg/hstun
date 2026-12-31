@@ -16,6 +16,8 @@ type Path struct {
 	Carriers []string `json:"carriers"`
 	Edges    []string `json:"edges,omitempty"`
 	Label    string   `json:"label"`
+	// ECH: "cloudflare", "custom" (a key of its own) or empty; the lines of this path then carry ech=... (hstun-ctl path add --ech).
+	ECH string `json:"ech,omitempty"`
 }
 
 // Inbound is one hstun exit instance on this host.
@@ -93,6 +95,8 @@ type NewPath struct {
 	Edges    []string `json:"edges,omitempty"`
 	TLS      string   `json:"tls,omitempty"`
 	Label    string   `json:"label,omitempty"`
+	// ECH is "cloudflare", "custom" (a key of its own) or empty: the lines of this path carry ech=..., so a client hides the hostname.
+	ECH string `json:"ech,omitempty"`
 }
 
 // Lines is what "user lines" prints: private, it holds the user's key.

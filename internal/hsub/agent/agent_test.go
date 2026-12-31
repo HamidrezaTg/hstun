@@ -341,6 +341,25 @@ func TestParseStatusAndPaths(t *testing.T) {
 	}
 }
 
+// path list: the table before and after the ECH column was added; a label with spaces stays whole.
+func TestParsePathsWithAndWithoutECH(t *testing.T) {
+	old := "ID         ADDRESS                            TLS     CARRIERS         EDGES                          LABEL\n" +
+		"direct     203.0.113.5:443                    spki    ws,http          -                              direct\n" +
+		"cf         cf.example.org:443                 system  chunk            104.16.0.1:443                 CF main\n"
+	got := parsePaths(old)
+	if len(got) != 2 || got[1].Label != "CF main" || got[1].ECH != "" || got[1].Edges[0] != "104.16.0.1:443" {
+		t.Fatalf("old table: %+v", got)
+	}
+	cur := "ID         ADDRESS                            TLS     CARRIERS         EDGES                          LABEL          ECH\n" +
+		"direct     203.0.113.5:443                    spki    ws,http          -                              direct         -\n" +
+		"cf         cf.example.org:443                 system  chunk            104.16.0.1:443                 CF main        cloudflare\n" +
+		"cf2        cf2.example.org:443                system  chunk            -                              CF two         custom\n"
+	got = parsePaths(cur)
+	if len(got) != 3 || got[0].ECH != "" || got[0].Label != "direct" || got[1].ECH != "cloudflare" || got[1].Label != "CF main" || got[2].ECH != "custom" || got[2].Label != "CF two" {
+		t.Fatalf("table with the ECH column: %+v", got)
+	}
+}
+
 // ---- HTTP, auth, join string ----
 
 func testAPI(t *testing.T) (*httptest.Server, *fakeRunner) {

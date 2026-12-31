@@ -70,6 +70,7 @@ var (
 	expiresRe  = regexp.MustCompile(`^(\d{1,5}[dh]|\d{4}-\d{2}-\d{2}|never)$`)
 	addrRe     = regexp.MustCompile(`^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9._-]+):\d{1,5}$`)
 	labelRe    = regexp.MustCompile(`^[A-Za-z0-9._+ -]{1,32}$`)
+	echKeyRe   = regexp.MustCompile(`^[A-Za-z0-9+/]{8,}={0,2}$`) // a base64 ECHConfigList; the length is checked where it is used
 	unitLineRe = regexp.MustCompile(`^(\S+\.(?:service|path|timer))\s+(\S+)\s*$`)
 )
 
@@ -294,14 +295,29 @@ func splitList(s string) []string {
 	return out
 }
 
+// parsePaths reads "hstun-ctl path list". A newer hstun-ctl adds a last column ECH (the header says so); before it the label ran to the end of the line.
 func parsePaths(s string) []Path {
 	var out []Path
+	hasECH := false
 	for _, l := range strings.Split(s, "\n") {
 		f := strings.Fields(l)
-		if len(f) < 5 || f[0] == "ID" || strings.HasPrefix(l, "[hstun]") {
+		if len(f) > 0 && f[0] == "ID" {
+			hasECH = f[len(f)-1] == "ECH"
 			continue
 		}
-		out = append(out, Path{ID: f[0], Address: f[1], TLS: f[2], Carriers: splitList(f[3]), Edges: splitList(f[4]), Label: strings.Join(f[5:], " ")})
+		if len(f) < 5 || strings.HasPrefix(l, "[hstun]") {
+			continue
+		}
+		p := Path{ID: f[0], Address: f[1], TLS: f[2], Carriers: splitList(f[3]), Edges: splitList(f[4])}
+		rest := f[5:]
+		if hasECH && len(rest) > 0 {
+			if e := rest[len(rest)-1]; e != "-" {
+				p.ECH = e
+			}
+			rest = rest[:len(rest)-1]
+		}
+		p.Label = strings.Join(rest, " ")
+		out = append(out, p)
 	}
 	return out
 }
@@ -660,6 +676,12 @@ func (c *Ctl) AddPath(ctx context.Context, id string, p NewPath) ([]Path, error)
 			return nil, bad("label is 1-24 letters, digits, space, dot, dash, plus or underscore")
 		}
 		args = append(args, "--label", p.Label)
+	}
+	if p.ECH != "" {
+		if p.ECH != "cloudflare" && (len(p.ECH) > 6000 || !echKeyRe.MatchString(p.ECH)) {
+			return nil, bad("ech is cloudflare or a base64 ECHConfigList")
+		}
+		args = append(args, "--ech", p.ECH)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
