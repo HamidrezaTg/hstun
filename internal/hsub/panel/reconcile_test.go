@@ -569,3 +569,15 @@ func TestAgentAnswersAreCapped(t *testing.T) {
 		t.Error("a redirect from an agent must not be followed")
 	}
 }
+
+func TestPathsSigChangesWithECH(t *testing.T) {
+	base := []agent.Path{{ID: "cf", Address: "a.example:443", TLS: "system", Carriers: []string{"chunk"}}}
+	withECH := []agent.Path{base[0]}
+	withECH[0].ECH = "cloudflare"
+	if pathsSig(base) == pathsSig(withECH) {
+		t.Fatal("switching a path's ECH on must make the cached lines stale")
+	}
+	if pathsSig(base) != pathsSig([]agent.Path{base[0]}) {
+		t.Fatal("same paths must give the same signature")
+	}
+}

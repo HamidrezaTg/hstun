@@ -344,7 +344,7 @@ func sanitizeUsers(us []agent.User) []agent.User {
 func pathsSig(ps []agent.Path) string {
 	var b strings.Builder
 	for _, p := range ps {
-		fmt.Fprintf(&b, "%s,%s,%s,%s,%s,%s;", p.ID, p.Address, p.TLS, strings.Join(p.Carriers, "+"), strings.Join(p.Edges, "+"), p.Label)
+		fmt.Fprintf(&b, "%s,%s,%s,%s,%s,%s,%s;", p.ID, p.Address, p.TLS, strings.Join(p.Carriers, "+"), strings.Join(p.Edges, "+"), p.Label, p.ECH)
 	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:6])
